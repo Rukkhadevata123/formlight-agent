@@ -1,0 +1,39 @@
+using System.Text.Json;
+
+namespace Formlight.Agent.Core;
+
+/// <summary>The name and instructions exposed to the model.</summary>
+public sealed record ToolDefinition(string Name, string Description);
+
+/// <summary>One complete call with its original ID and assembled JSON arguments.</summary>
+public sealed record ToolCall(string Id, string Name, string Arguments);
+
+/// <summary>Terminal state of one accepted call.</summary>
+public enum ToolStatus
+{
+    /// <summary>The tool returned its result.</summary>
+    Completed,
+    /// <summary>The operation failed and supplied a diagnostic.</summary>
+    Failed,
+    /// <summary>The operation observed cancellation while running.</summary>
+    Cancelled,
+    /// <summary>The turn stopped before this operation could start.</summary>
+    Skipped
+}
+
+/// <summary>Tool output or a diagnostic that can be sent to the model.</summary>
+public sealed record ToolResult(ToolStatus Status, string Content);
+
+/// <summary>An operation with validated arguments, ready for dispatch.</summary>
+public delegate Task<ToolResult> ToolOperation(CancellationToken cancellationToken);
+
+/// <summary>Separates argument validation from execution so a whole batch can be validated first.</summary>
+public interface IAgentTool
+{
+    /// <summary>Describes the tool in each model request.</summary>
+    ToolDefinition Definition { get; }
+
+    /// <summary>Bind arguments without side effects. Only the returned operation may perform work.</summary>
+    /// <exception cref="JsonException">The argument object is invalid for this tool.</exception>
+    ToolOperation Prepare(JsonElement arguments);
+}

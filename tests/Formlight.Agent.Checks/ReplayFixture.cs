@@ -1,0 +1,63 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Formlight.Agent.Cli;
+using Formlight.Agent.Core;
+
+namespace Formlight.Agent.Checks;
+
+internal sealed class RecordingModel(params ModelEvent[][] responses) : IModelClient
+{
+    internal List<ModelRequest> Requests { get; } = [];
+
+    public async IAsyncEnumerable<ModelEvent> StreamAsync(
+        ModelRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var index = Requests.Count;
+        Requests.Add(request);
+        foreach (var update in responses[index])
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Yield();
+            yield return update;
+        }
+    }
+}
+
+// Count actual executions separately from preparation, including failed reads.
+internal sealed class RecordingReader : IAgentTool
+{
+    private readonly MemoryFileReader _reader = new(new Dictionary<string, string[]>
+    {
+        ["first"] = ["alpha", "第二行", "omega"],
+        ["last"] = ["third result"]
+    });
+
+    internal List<string> Started { get; } = [];
+    internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal bool ObservedCancellation { get; private set; }
+    public ToolDefinition Definition => _reader.Definition;
+
+    public ToolOperation Prepare(JsonElement arguments)
+    {
+        var read = _reader.Prepare(arguments);
+        var path = arguments.GetProperty("path").GetString()!;
+        return async token =>
+        {
+            Started.Add(path);
+            if (path == "blocked")
+            {
+                Entered.SetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    ObservedCancellation = true;
+                    throw;
+                }
+            }
+            return path == "io-error" ? throw new IOException("Read error.") : await read(token);
+        };
+    }
+}

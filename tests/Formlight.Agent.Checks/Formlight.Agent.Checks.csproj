@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Formlight.Agent.Core/Formlight.Agent.Core.csproj" />
+    <ProjectReference Include="../../src/Formlight.Agent.Cli/Formlight.Agent.Cli.csproj" />
+  </ItemGroup>
+</Project>

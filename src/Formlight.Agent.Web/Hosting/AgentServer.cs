@@ -33,7 +33,10 @@ public static class AgentServer
         });
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
-        builder.Services.AddAntiforgery(o => o.Cookie.Name = $"Formlight.Agent.Csrf.{options.Port}");
+        // A restart retires the protection key. Never deserialize another run's antiforgery token.
+        var csrfScope = $"Formlight.Agent.Csrf.{options.Port}";
+        var csrfCookie = $"{csrfScope}.{Guid.NewGuid():N}";
+        builder.Services.AddAntiforgery(o => o.Cookie.Name = csrfCookie);
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
         {
             o.LoginPath = "/login";
@@ -64,6 +67,14 @@ public static class AgentServer
             context.Response.Headers.XFrameOptions = "DENY";
             context.Response.Headers.CacheControl = "no-cache, no-store";
             context.Response.Headers.Pragma = "no-cache";
+            if (HttpMethods.IsGet(request.Method) && request.Path == "/login")
+            {
+                foreach (var name in request.Cookies.Keys)
+                {
+                    if (name != csrfCookie && (name == csrfScope || name.StartsWith(csrfScope + ".", StringComparison.Ordinal)))
+                        context.Response.Cookies.Delete(name);
+                }
+            }
             await next(context);
         });
         app.UseAuthentication();

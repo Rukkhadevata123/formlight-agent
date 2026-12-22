@@ -95,6 +95,22 @@ try {
     $logs = $web.StandardOutput.ReadToEndAsync()
     $rejected = Invoke-WebRequest $url -Headers @{Origin='https://foreign.invalid'} -SkipHttpErrorCheck
     if ($rejected.StatusCode -ne 403) { throw 'Foreign origin accepted' }
+    # A browser can retain cookies after a restart on the same port, or use several hosts at once.
+    $session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
+    $csrf = "Formlight.Agent.Csrf.$port"
+    $other = "Formlight.Agent.Csrf.$($port - 1).other"
+    foreach ($name in $csrf, "$csrf.retired", $other) {
+        $session.Cookies.Add([uri]$url, [Net.Cookie]::new($name, 'stale', '/'))
+    }
+    $null = Invoke-WebRequest "${url}login" -WebSession $session
+    $cookies = $session.Cookies.GetCookies($url)
+    $current = @($cookies | Where-Object { $_.Name.StartsWith("$csrf.") })
+    if ($current.Count -ne 1 -or $current[0].Value -eq 'stale' -or $cookies[$csrf] -or !$cookies[$other]) {
+        throw 'Retired CSRF cookies were reused or another port was affected.'
+    }
+    $invalid = Invoke-WebRequest "${url}login" -WebSession $session -Method Post -Body @{accessCode='invalid'} -SkipHttpErrorCheck
+    if ($invalid.StatusCode -ne 400) { throw 'Missing antiforgery token was accepted.' }
+    'PASS fresh antiforgery cookie, port-scoped cleanup and rejection of missing token'
 
     $profile = Join-Path $fixture.FullName 'chrome'
     $browser = Start-TestProcess $Chrome @('--headless=new','--disable-background-networking','--disable-extensions',
@@ -196,8 +212,17 @@ document.querySelector('.panel form').requestSubmit()
     Wait-PageState $a "document.querySelector('article:last-child .user-message').textContent.length > 100000"
     Save-View $a 'partial'
     'PASS output limit, safe Markdown and partial answer after reload'
+    # A small wheel movement leaves the reader close to the end. Opening settings must not pull them back.
+    $null = Invoke-BrowserCommand $a Page.bringToFront
+    $remaining = '(() => { const v=document.querySelector(".scroll");return v.scrollHeight-v.clientHeight-v.scrollTop })()'
+    Wait-PageState $a "$remaining <= 2"
+    $wheel = @{type='mouseWheel';x=360;y=290;deltaX=0;deltaY=-40}
+    $null = Invoke-BrowserCommand $a Input.dispatchMouseEvent $wheel
+    Wait-PageState $a "$remaining >= 38"
+    $distance = Invoke-Page $a $remaining
     $null = Invoke-Page $a "document.querySelector('.manage').click()"
     Wait-PageState $a "document.querySelector('.budget')?.innerText.includes('4096')"
+    if ([Math]::Abs((Invoke-Page $a $remaining) - $distance) -gt 2) { throw 'Reader position lost on provider panel update' }
     $null = Invoke-Page $a "document.querySelector('.budget').click()"
     Wait-PageState $a "!!document.querySelector('.limit .defaults')"
     $null = Invoke-Page $a "document.querySelector('.limit .defaults').click()"
@@ -209,6 +234,10 @@ document.querySelector('.panel form').requestSubmit()
     $saved = dotnet $cli providers --settings $config | ConvertFrom-Json
     if ($saved.maxInputTokens -ne 272000 -or $saved.maxOutputTokens -ne 128000) { throw 'Token budget mismatch' }
     'PASS long paste and restore shared 272000 / 128000 token defaults'
+    $wheel.deltaY = 180
+    $null = Invoke-BrowserCommand $a Input.dispatchMouseEvent $wheel
+    Wait-PageState $a "$remaining <= 2 && document.querySelector('article:last-child .facts').getBoundingClientRect().bottom <= document.querySelector('.compose-area').getBoundingClientRect().top"
+    'PASS wheel scroll respects reader position and reaches the last message'
     $null = Invoke-Page $a "document.querySelector('.trash').click()"
     Wait-PageState $a "!!document.querySelector('.confirm')"
     $null = Invoke-Page $a "document.querySelector('.confirm button').click()"

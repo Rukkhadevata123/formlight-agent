@@ -18,16 +18,24 @@ document.addEventListener('keydown', event => {
     }
 });
 
-// Follow streaming text only while the reader is near the bottom.
-let viewport, follow;
-new MutationObserver(() => {
+// Only follow new messages while pinned to the end. Allow for fractional scroll offsets.
+let viewport, thread, follow;
+function trackReader() {
+    follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 2;
+}
+new MutationObserver(records => {
     const next = document.querySelector('.scroll');
+    const changed = next !== viewport || next?.dataset.thread !== thread;
     if (next !== viewport) {
+        viewport?.removeEventListener('scroll', trackReader);
         viewport = next;
-        follow = true;
-        next?.addEventListener('scroll', () => {
-            follow = next.scrollHeight - next.scrollTop - next.clientHeight < 70;
-        });
+        viewport?.addEventListener('scroll', trackReader);
     }
-    if (viewport && follow) viewport.scrollTop = viewport.scrollHeight;
-}).observe(page, { subtree: true, childList: true, characterData: true });
+    if (!viewport) return;
+    if (changed) {
+        thread = viewport.dataset.thread;
+        follow = true;
+    }
+    if (follow && (changed || records.some(record => viewport.contains(record.target))))
+        viewport.scrollTop = viewport.scrollHeight;
+}).observe(page, { subtree: true, childList: true, characterData: true, attributeFilter: ['data-thread'] });

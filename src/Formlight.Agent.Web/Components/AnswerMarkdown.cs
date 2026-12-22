@@ -33,7 +33,9 @@ internal static class AnswerMarkdown
             else
                 link.GetAttributes().AddProperty("rel", "noreferrer noopener");
         }
-        return document.ToHtml(Pipeline);
+        // Raw HTML is disabled above. Only decorate fenced and indented blocks created by Markdig.
+        return document.ToHtml(Pipeline).Replace("<pre><code",
+            """<pre><button class="copy-code" aria-label="复制代码"></button><code""", StringComparison.Ordinal);
     }
 
     private static bool SafeLink(string? value)

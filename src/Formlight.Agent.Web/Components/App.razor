@@ -12,8 +12,12 @@
     <ImportMap />
 </head>
 <body>
-    <Routes />
+    <Routes @rendermode="@(HttpContext.AcceptsInteractiveRouting() ? new InteractiveServerRenderMode(prerender: false) : null)" />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 </html>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+}

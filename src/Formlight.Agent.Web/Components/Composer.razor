@@ -1,9 +1,11 @@
+@inject ComposerDrafts Drafts
+
 <div class="composer">
     @if (Review)
     {
-        <label class="warning"><input type="checkbox" @bind="_confirmed" />上次调用的结果未知。我已核实文件和操作记录，可以继续。</label>
+        <label class="warning"><input type="checkbox" @bind="Confirmed" />上次调用的结果未知。我已核实文件和操作记录，可以继续。</label>
     }
-    <textarea rows="3" maxlength="@(Active is null ? AgentDesk.MaxPromptCharacters : 8192)" aria-label="消息" placeholder="@Placeholder" @bind="_prompt" @bind:event="oninput"></textarea>
+    <textarea rows="2" maxlength="@(Active is null ? AgentDesk.MaxPromptCharacters : 8192)" aria-label="消息" placeholder="@Placeholder" @bind="Prompt" @bind:event="oninput"></textarea>
     <div class="toolbar">
         @if (Active is null)
         {
@@ -21,7 +23,7 @@
                     <Icon Name="model" />
                     <select aria-label="模型提供方" value="@Selected" @onchange="e => Select.InvokeAsync(e.Value?.ToString())">
                         @if (Selected is null) { <option value="">选择模型</option> }
-                        @foreach (var p in Providers) { <option @key="p.Label" value="@p.Label">@p.Label</option> }
+                        @foreach (var p in Providers) { <option @key="p.Label" value="@p.Label">@p.Model · @p.Id</option> }
                     </select>
                     <Icon Name="down"/>
                 </label>
@@ -30,10 +32,10 @@
         else
         {
             var turn = Active.Turn.TurnId;
-            <small>@(Active.Cancelling ? "正在停止…" : "可追加本轮指令")</small>
+            <small>@(Active.Cancelling ? "正在停止…" : "追加到本轮")</small>
             <button @key="turn" class="cancel" disabled="@Active.Cancelling" @onclick="() => Stop.InvokeAsync(turn)"><Icon Name="stop" />停止</button>
         }
-        <button class="send" disabled="@Disabled" aria-label="发送" title="发送 (Enter)" @onclick="Send"><Icon Name="arrow" /></button>
+        <button @key="(Active?.Turn.TurnId, ReviewTurn)" class="send" disabled="@Disabled" aria-label="发送" title="发送 (Enter)" @onclick="Send"><Icon Name="play" /></button>
     </div>
 </div>
 @if (Empty)
@@ -47,7 +49,8 @@
 
 @code {
     [Parameter] public bool Empty { get; set; }
-    [Parameter] public bool Review { get; set; }
+    [Parameter] public Guid? ReviewTurn { get; set; }
+    [Parameter, EditorRequired] public (string Project, Guid? Conversation) DraftKey { get; set; }
     [Parameter] public ActiveView? Active { get; set; }
     [Parameter] public string? Selected { get; set; }
     [Parameter] public IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
@@ -57,9 +60,12 @@
     [Parameter] public EventCallback<Message> Submitted { get; set; }
 
     public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn);
-    private string _prompt = "";
-    private bool _editing, _confirmed, _sending;
-    private bool Disabled => _sending || Active?.Cancelling == true || (Review && !_confirmed) || string.IsNullOrWhiteSpace(_prompt);
+    private string Prompt { get => Drafts[DraftKey]; set => Drafts[DraftKey] = value; }
+    private bool Review => ReviewTurn.HasValue;
+    private Guid? _confirmedTurn;
+    private bool Confirmed { get => Review && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
+    private bool _editing, _sending;
+    private bool Disabled => _sending || Active?.Cancelling == true || (Review && !Confirmed) || string.IsNullOrWhiteSpace(Prompt);
     private string Placeholder => Active is not null ? "补充指令，正在执行的工具会先完成…" :
         _editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";
 
@@ -75,20 +81,14 @@
         _sending = true;
         try
         {
-            await Submitted.InvokeAsync(new Message(_prompt.Trim(), _editing, Review && _confirmed, Active?.Turn.TurnId));
+            await Submitted.InvokeAsync(new Message(Prompt.Trim(), _editing, Confirmed, Active?.Turn.TurnId));
         }
         finally { _sending = false; }
     }
 
-    public void Clear()
-    {
-        _prompt = "";
-        _confirmed = false;
-    }
-
     private void Suggest(int index)
     {
-        _prompt = index switch
+        Prompt = index switch
         {
             0 => "请梳理这个仓库的目录结构和核心模块，指出程序入口和测试命令。",
             1 => "从程序入口开始，追踪一次典型请求的调用链，给出关键文件和行号。",

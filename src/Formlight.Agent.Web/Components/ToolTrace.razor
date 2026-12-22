@@ -1,0 +1,40 @@
+<div class="trace">
+    @for (var i = 0; i < Calls.Count;)
+    {
+        var first = Calls[i];
+        var end = i + 1;
+        if (first.Name is "read_file" or "bash" && !first.Attention && !first.Pending)
+        {
+            while (end < Calls.Count && Calls[end].Name == first.Name && !Calls[end].Attention && !Calls[end].Pending)
+                end++;
+        }
+        @if (first.Name == "start_job" && first.Exchange.Result.Status != ToolStatus.Skipped)
+        {
+            <JobView @key="first.Anchor" Conversation="Conversation" Tool="first" />
+        }
+        else if (end == i + 1)
+        {
+            <ToolCallView @key="first.Anchor" Tool="first" />
+        }
+        else
+        {
+            <details class="tool-group" @key="first.Anchor">
+                <summary>
+                    <Icon Name="@first.Icon" />
+                    @(first.Name == "read_file" ? $"文件查阅 · {end - i} 次" : $"已运行 {end - i} 条命令")
+                    <small class="success">全部通过</small><Icon Name="down" />
+                </summary>
+                @for (var n = i; n < end; n++)
+                {
+                    <ToolCallView @key="Calls[n].Anchor" Tool="Calls[n]" />
+                }
+            </details>
+        }
+        i = end;
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid Conversation { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<ToolDisplay> Calls { get; set; } = [];
+}

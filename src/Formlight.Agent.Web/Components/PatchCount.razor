@@ -1,0 +1,7 @@
+@using Formlight.Execution.Patching
+
+<span class="patch-count"><span class="success">+@Stats.AddedLines</span><span class="danger">−@Stats.RemovedLines</span></span>
+
+@code {
+    [Parameter, EditorRequired] public PatchStatistics Stats { get; set; } = default!;
+}

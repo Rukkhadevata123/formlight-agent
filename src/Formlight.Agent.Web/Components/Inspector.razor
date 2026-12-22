@@ -1,0 +1,74 @@
+<aside class="inspector" aria-label="会话详情">
+    <header>
+        <strong>会话详情</strong>
+        <button class="icon-button" aria-label="关闭会话详情" @onclick="Close"><Icon Name="close" /></button>
+    </header>
+    <div class="inspector-content">
+        @if (Details.Calls.Length > 0)
+        {
+            <section>
+                <h2><Icon Name="list"/>本轮工具 <small>@Details.Calls.Length 次</small></h2>
+                <div class="activity-list">
+                    @foreach (var call in Details.Calls)
+                    {
+                        <button @key="call.Anchor" class="activity" data-reveal="@call.Anchor" title="@call.Summary">
+                            <Icon Name="@call.Icon"/>
+                            <span>@(call.Name == "read_file" ? call.Summary : call.Name)</span>
+                            <small class="@(call.Attention ? "danger" : call.Pending ? "accent" : "")">@call.Status</small>
+                        </button>
+                    }
+                </div>
+            </section>
+        }
+        @if (Details.Calls.Any(c => c.Patch?.Commit?.State == "Committed"))
+        {
+            <section class="writes">
+                <h2><Icon Name="stack" />已写入的补丁</h2>
+                @foreach (var call in Details.Calls.Where(c => c.Patch?.Commit?.State == "Committed"))
+                {
+                    @foreach (var file in call.Patch!.Changes)
+                    {
+                        var path = file.Summary.MoveTo ?? file.Summary.Path;
+                        <button class="file-row" data-reveal="@call.Anchor" title="@path">
+                            <Icon Name="file" /><span>@path</span><PatchCount Stats="file.Statistics" />
+                        </button>
+                    }
+                }
+            </section>
+        }
+        <section>
+            <h2><Icon Name="dash"/>本轮用量 <small>token</small></h2>
+            @if (Details.Usage is { } usage)
+            {
+                <div class="usage"><b>@usage.Input.ToString("N0")</b> 输入 <b>@usage.Output.ToString("N0")</b> 输出</div>
+            }
+            else
+            {
+                <small>尚无完整用量</small>
+            }
+            @if ((Details.Record.Result.Partial?.Usage ?? Details.Record.Result.Steps.LastOrDefault()?.Usage) is { } last)
+            {
+                <div class="kv"><span>最近一次回报</span><span>↑ @last.Input.ToString("N0")　↓ @last.Output.ToString("N0")</span></div>
+            }
+        </section>
+        <section>
+            <h2><Icon Name="activity" />运行信息</h2>
+            <div class="kv"><span>执行端</span><span>本机 · Execution</span></div>
+            <div class="kv"><span>工作区</span><span>@Root</span></div>
+            @if (Details.Reference is { } reference)
+            {
+                <div class="kv"><span>本轮起点</span><span>@reference</span></div>
+            }
+            <div class="kv"><span>模型</span><span>@Details.Record.Model</span></div>
+            <div class="kv"><span>模式</span><span>@(Details.Record.Editing ? "编辑" : "问答")</span></div>
+            <div class="kv"><span>模型请求</span><span>@Details.Record.Result.RequestNumber 次</span></div>
+            <div class="kv"><span>开始时间</span><span>@Details.Record.StartedAt.ToLocalTime().ToString("MM-dd HH:mm:ss")</span></div>
+        </section>
+    </div>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
+    [Parameter, EditorRequired] public string Root { get; set; } = "";
+    [Parameter] public EventCallback Close { get; set; }
+}

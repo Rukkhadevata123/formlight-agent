@@ -68,6 +68,9 @@ function Wait-PageState($Tab, [string]$Js) {
 function Save-View($Tab, $Name) {
     if (!$Screenshots) { return }
     $null = [IO.Directory]::CreateDirectory($Screenshots)
+    # Wait for finite transitions, not the running indicator.
+    $null = Invoke-BrowserCommand $Tab Page.bringToFront
+    Wait-PageState $Tab "!document.getAnimations().some(a=>a.playState==='running' && a.effect.getTiming().iterations!==Infinity)"
     $png = Invoke-BrowserCommand $Tab Page.captureScreenshot @{format='png'}
     [IO.File]::WriteAllBytes((Join-Path $Screenshots "$Name.png"), [Convert]::FromBase64String($png.data))
 }
@@ -189,8 +192,11 @@ document.querySelector('.panel form').requestSubmit()
     Remove-Item -LiteralPath $signal
     Send-Prompt $a
     Wait-PageState $b "!!document.querySelector('.cancel') && document.querySelector('article:last-child').dataset.turn!=='$old'"
+    $null = Invoke-Page $a "var draft=document.querySelector('textarea');draft.value='也检查文档';draft.dispatchEvent(new Event('input',{bubbles:true}))"
+    Wait-PageState $a "!!document.querySelector('.send:enabled')"
     $null = Invoke-Page $b "document.querySelector('.cancel').click()"
     Wait-PageState $a "document.querySelectorAll('.facts').length===3 && document.querySelector('article:last-child .facts')?.innerText.includes('Cancelled')"
+    if (!(Invoke-Page $a "document.querySelector('textarea').value==='也检查文档'")) { throw 'Draft lost at turn boundary' }
     'PASS cross-tab steering, skipped operations and cancellation'
     $null = Invoke-Page $a "document.querySelector('.manage').click()"
     Wait-PageState $a "document.querySelector('.budget')?.innerText.includes('272000') && document.querySelector('.budget').innerText.includes('128000')"
@@ -210,6 +216,12 @@ document.querySelector('.panel form').requestSubmit()
     $null = Invoke-BrowserCommand $a Page.reload
     Wait-PageState $a "!!document.querySelector('.prose table') && !!document.querySelector('.prose h2') && !!document.querySelector('.prose li strong') && !!document.querySelector('.prose pre code') && !window.injected && !document.querySelector('.prose script')"
     Wait-PageState $a "document.querySelector('article:last-child .user-message').textContent.length > 100000"
+    $null = Invoke-BrowserCommand $a Page.bringToFront
+    # Intercept clipboard writes in the disposable page. Leave the user's system clipboard alone.
+    $null = Invoke-Page $a "Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied=text}});document.querySelector('.copy-code').click()"
+    Wait-PageState $a "window.copied?.trim()==='ctest --preset release-win'"
+    $null = Invoke-Page $a "document.querySelector('article:last-child .copy-answer').click()"
+    Wait-PageState $a "window.copied?.includes('项目结构') && window.copied.includes('ctest --preset release-win')"
     Save-View $a 'partial'
     'PASS output limit, safe Markdown and partial answer after reload'
     # A small wheel movement leaves the reader close to the end. Opening settings must not pull them back.
@@ -219,7 +231,12 @@ document.querySelector('.panel form').requestSubmit()
     $wheel = @{type='mouseWheel';x=360;y=290;deltaX=0;deltaY=-40}
     $null = Invoke-BrowserCommand $a Input.dispatchMouseEvent $wheel
     Wait-PageState $a "$remaining >= 38"
+    Wait-PageState $a "!!document.querySelector('.jump:not([hidden])')"
     $distance = Invoke-Page $a $remaining
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome')"
+    $null = Invoke-Page $a "document.querySelector('.thread').click()"
+    Wait-PageState $a "!!document.querySelector('.partial') && Math.abs($remaining - $distance) <= 2"
     $null = Invoke-Page $a "document.querySelector('.manage').click()"
     Wait-PageState $a "document.querySelector('.budget')?.innerText.includes('4096')"
     if ([Math]::Abs((Invoke-Page $a $remaining) - $distance) -gt 2) { throw 'Reader position lost on provider panel update' }
@@ -237,6 +254,11 @@ document.querySelector('.panel form').requestSubmit()
     $wheel.deltaY = 180
     $null = Invoke-BrowserCommand $a Input.dispatchMouseEvent $wheel
     Wait-PageState $a "$remaining <= 2 && document.querySelector('article:last-child .facts').getBoundingClientRect().bottom <= document.querySelector('.compose-area').getBoundingClientRect().top"
+    Wait-PageState $a "document.querySelector('.jump').hidden"
+    $null = Invoke-BrowserCommand $a Input.dispatchMouseEvent @{type='mouseWheel';x=360;y=290;deltaX=0;deltaY=-300}
+    Wait-PageState $a "!!document.querySelector('.jump:not([hidden])')"
+    $null = Invoke-Page $a "document.querySelector('.jump').click()"
+    Wait-PageState $a "$remaining <= 2 && document.querySelector('.jump').hidden"
     'PASS wheel scroll respects reader position and reaches the last message'
     $null = Invoke-Page $a "document.querySelector('.trash').click()"
     Wait-PageState $a "!!document.querySelector('.confirm')"
@@ -305,6 +327,77 @@ true
     Save-View $a 'geometry'
     Save-View $b 'geometry-mobile'
     'PASS recorded OCCT/Slang units, extrema and crease count in desktop and mobile views'
+    # Internal navigation keeps the current tab's drafts separate from other conversations and new projects.
+    $null = Invoke-BrowserCommand $a Page.bringToFront
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome')"
+    $null = Invoke-Page $a @'
+function typeDraft(value) {
+    const input=document.querySelector('textarea');
+    input.value=value;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+}
+function pickProject(id) {
+    const select=document.querySelector('.top select');
+    select.value=id;
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+}
+typeDraft('本机项目草稿');
+'@
+    Wait-PageState $a "!!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $a "pickProject('second')"
+    Wait-PageState $a "document.querySelector('textarea').value==='' && document.querySelector('.top .picker').title.endsWith('second-project')"
+    $null = Invoke-Page $a "typeDraft('另一个目录的草稿')"
+    Wait-PageState $a "!!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $a "pickProject('local')"
+    Wait-PageState $a "document.querySelector('textarea').value==='本机项目草稿'"
+    $null = Invoke-Page $a "document.querySelector('.thread').click()"
+    Wait-PageState $a "document.querySelector('textarea').value==='' && document.querySelector('.top select').disabled"
+    $null = Invoke-Page $a "typeDraft('旧对话草稿')"
+    Wait-PageState $a "!!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "document.querySelector('textarea').value==='本机项目草稿'"
+    $null = Invoke-Page $a "document.querySelector('.thread').click()"
+    Wait-PageState $a "document.querySelector('textarea').value==='旧对话草稿'"
+    if ((Invoke-Page $b "document.querySelector('textarea').value") -ne '') { throw 'Shared an unsent draft across tabs' }
+    'PASS independent project and conversation drafts in one tab'
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome')"
+    $null = Invoke-Page $a "document.querySelector('.modes button:last-child').click()"
+    Wait-PageState $a "document.querySelector('.modes button:last-child').getAttribute('aria-pressed')==='true'"
+    Send-Prompt $a 'ui-patch 修改入口说明并检查结果'
+    Wait-PageState $a "document.querySelectorAll('.tool-group .tool').length===2 && !!document.querySelector('.facts') && !!document.querySelector('.writes')"
+    Wait-PageState $a "document.querySelector('[data-call=verify][open]')?.innerText.includes('exit 17') && document.querySelector('.output pre.danger')?.textContent.includes('check wording')"
+    Wait-PageState $a "document.querySelectorAll('.writes .file-row').length===1 && document.querySelector('.writes .patch-count').textContent==='+1−1' && document.querySelector('.usage')?.innerText.includes('115')"
+    if ((Get-Content -Raw -LiteralPath (Join-Path $root 'guide.txt')).Trim() -ne 'Start at Program.cs.') { throw 'Guide did not change' }
+    Save-View $a 'edit'
+    $null = Invoke-Page $a "document.querySelector('.toggle-details').click();document.querySelector('.rail .desktop').click()"
+    Wait-PageState $a "document.querySelector('.inspector').offsetWidth===0 && document.querySelector('.rail').offsetWidth===0"
+    Save-View $a 'focus'
+    $null = Invoke-Page $a "document.querySelector('.toggle-details').click();document.querySelector('.show-rail.desktop').click()"
+    Wait-PageState $a "document.querySelector('.inspector').offsetWidth>240 && document.querySelector('.rail').offsetWidth>200"
+    $null = Invoke-Page $a "document.querySelector('.writes .file-row').click()"
+    Wait-PageState $a "!!document.querySelector('[data-call=commit][open] .diff .added') && !!document.querySelector('[data-call=commit] .diff .removed') && !document.querySelector('[data-call=preview]').open"
+    Save-View $a 'diff'
+    $null = Invoke-BrowserCommand $b Page.navigate @{url=(Invoke-Page $a 'location.href')}
+    $null = Invoke-BrowserCommand $b Page.bringToFront
+    Wait-PageState $b "!!document.querySelector('.writes')"
+    $null = Invoke-Page $b "document.querySelector('.open-details').click()"
+    Wait-PageState $b "!!document.querySelector('.inspecting') && document.querySelector('.inspector').getBoundingClientRect().right <= innerWidth+1 && document.documentElement.scrollWidth <= innerWidth"
+    Save-View $b 'inspector-mobile'
+    $null = Invoke-Page $b "document.querySelector('.activity').click()"
+    Wait-PageState $b "!document.querySelector('.inspecting') && !!document.querySelector('.tool-group[open] .tool[open]')"
+    $null = Invoke-BrowserCommand $b Emulation.setDeviceMetricsOverride @{width=320;height=675;deviceScaleFactor=1;mobile=$true}
+    Wait-PageState $b "document.querySelector('.scroll').scrollWidth<=innerWidth && document.querySelector('.send').getBoundingClientRect().right<=innerWidth"
+    Save-View $b 'edit-small'
+    Wait-PageState $b "document.querySelector('[data-call=verify] strong').getBoundingClientRect().height < 28"
+    $null = Invoke-BrowserCommand $b Emulation.setEmulatedMedia @{features=@(@{name='prefers-reduced-motion'; value='reduce'})}
+    $null = Invoke-BrowserCommand $b Input.dispatchKeyEvent @{type='keyDown';key='k';code='KeyK';modifiers=2}
+    Wait-PageState $b "document.activeElement.matches('.find input') && getComputedStyle(document.querySelector('.rail')).transitionDuration==='0s'"
+    $null = Invoke-BrowserCommand $b Input.dispatchKeyEvent @{type='keyUp';key='k';code='KeyK';modifiers=2}
+    $null = Invoke-Page $b "document.querySelector('.curtain').click()"
+    Wait-PageState $b "!document.querySelector('.expanded')"
+    'PASS grouped tool calls, nonzero exit, committed diff, usage and narrow inspector'
 }
 finally {
     foreach ($client in $clients) { $client.Dispose() }

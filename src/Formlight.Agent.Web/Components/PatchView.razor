@@ -1,0 +1,40 @@
+@using Formlight.Execution.Patching
+
+@foreach (var file in Patch.Changes)
+{
+    <div class="file-row"><Icon Name="file" />
+        <span>@file.Summary.Path @if (file.Summary.MoveTo is { } destination) { <text>→ @destination</text> }</span>
+        <PatchCount Stats="file.Statistics" />
+    </div>
+}
+<pre class="diff">@foreach (var line in _lines)
+{<span class="@Color(line)">@line@("\n")</span>}</pre>
+@if (Patch.Commit is { } receipt)
+{
+    <footer>
+        @receipt.State · 变更 @receipt.ChangeId · 运行 @receipt.RunId
+        @if (receipt.CleanupIncomplete) { <strong class="danger">清理未完成</strong> }
+    </footer>
+}
+
+@code {
+    [Parameter, EditorRequired] public PatchApplyResult Patch { get; set; } = default!;
+    private string? _previous;
+    private string[] _lines = [];
+
+    protected override void OnParametersSet()
+    {
+        if (_previous == Patch.Diff)
+            return;
+        _previous = Patch.Diff;
+        _lines = Patch.Diff.TrimEnd('\n').Split('\n');
+    }
+
+    private static string? Color(string line) => line switch
+    {
+        ['+', '"', ..] => "added",
+        ['-', '"', ..] => "removed",
+        ['@', '@', ..] => "hunk",
+        _ => null
+    };
+}

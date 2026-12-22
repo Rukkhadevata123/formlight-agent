@@ -3,6 +3,7 @@ using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
+using Formlight.Agent.Web.Components;
 using static Formlight.Agent.Checks.ReplayFixture;
 using static Formlight.Agent.Checks.ResponseFixture;
 
@@ -143,6 +144,11 @@ internal static class ConversationChecks
             record.Result.Steps.Single().Exchanges is
                 [{ Call.Id: "write", Result.Status: ToolStatus.Uncertain }, { Call.Id: "later", Result.Status: ToolStatus.Skipped }],
             "Restart failed to distinguish pending and undispatched calls.");
+        var live = new TurnDetails(record, running: true);
+        var restored = new TurnDetails(record);
+        Expect(live.Calls is [{ Pending: true }, { Status: "等待执行", Attention: false }] &&
+            restored.Calls is [{ Status: "Uncertain", Attention: true }, { Status: "Skipped" }] &&
+            restored.Status == "待核实", "Display confused the active batch with an interrupted one.");
         var id = record.ConversationId;
         Reject(() => store.Begin(Target, "next", resume: id));
         Reject(() => store.Begin(Target, "next", resume: id, reviewedTurn: Guid.NewGuid()));

@@ -1,26 +1,39 @@
 @page "/"
 @page "/{ConversationId:guid}"
-@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @implements IAsyncDisposable
 @inject AgentDesk Desk
+@inject ComposerDrafts Drafts
 @inject NavigationManager Navigation
 
-<div class="shell @(_drawer ? "expanded" : "") @(_collapsed ? "collapsed" : "")" data-version="@_version">
-    @if (_drawer) { <button class="shade mobile" aria-label="收起侧栏" @onclick="CloseDrawer"></button> }
-    <ConversationRail Threads="_threads" Selected="ConversationId" Delete="Delete" Close="CloseDrawer" Manage="Manage" />
+<div class="shell @(_drawer ? "expanded" : "") @(_collapsed ? "collapsed" : "") @(_inspect ? "inspecting" : "") @(_hideDetails ? "hidden-details" : "")" data-version="@_version">
+    <button class="curtain" aria-label="关闭抽屉" @onclick="CloseDrawer"></button>
+    <ConversationRail Threads="_threads" Selected="ConversationId" Delete="Delete" Close="CloseDrawer"
+                      Collapse="() => _collapsed = true" Manage="Manage" />
     <main class="workbench">
         <header class="top">
-            <button class="icon-button desktop" title="切换侧栏" aria-label="切换侧栏" @onclick="() => _collapsed = !_collapsed"><Icon Name="menu" /></button>
-            <button class="icon-button mobile" aria-label="打开侧栏" @onclick="() => _drawer = true"><Icon Name="menu"/></button>
-            <label class="picker">
+            <button class="icon-button show-rail desktop" title="打开侧栏" aria-label="打开侧栏" @onclick="() => _collapsed = false"><Icon Name="menu" /></button>
+            <button class="icon-button show-rail mobile" aria-label="打开侧栏" @onclick="() => _drawer = true"><Icon Name="menu"/></button>
+            <label class="picker" title="@Checkout.Root">
                 <Icon Name="folder"/>
                 <select aria-label="工作区" @bind="_project" disabled="@ConversationId.HasValue">
-                    @foreach (var c in Desk.Options.Checkouts) { <option @key="c.Id" value="@c.Id">@c.Name</option> }
+                    @foreach (var c in Desk.Options.Checkouts)
+                    {
+                        <option @key="c.Id" value="@c.Id">@(Desk.Options.Checkouts.Count(p => p.Name == c.Name) > 1 ? $"{c.Name} · {c.Id}" : c.Name)</option>
+                    }
                 </select>
                 @if (!ConversationId.HasValue && Desk.Options.Checkouts.Length > 1) { <Icon Name="down"/> }
             </label>
-            <small><i></i>本机</small>
-            <button class="icon-button theme" title="切换明暗主题" aria-label="切换明暗主题"><Icon Name="sun" /></button>
+            @if (Latest?.Reference is { } reference)
+            {
+                <span class="branch" title="本轮开始时 · @reference"><Icon Name="branch" /><span>@reference</span></span>
+            }
+            <small class="local"><i class="dot success"></i>本机</small>
+            <button class="icon-button theme" title="切换明暗主题" aria-label="切换明暗主题"><Icon Name="moon"/><Icon Name="sun"/></button>
+            @if (Latest is not null)
+            {
+                <button class="icon-button toggle-details" title="会话详情" aria-label="切换会话详情" @onclick="() => _hideDetails = !_hideDetails"><Icon Name="right"/></button>
+                <button class="icon-button open-details" aria-label="打开会话详情" @onclick="() => _inspect = true"><Icon Name="right"/></button>
+            }
         </header>
 
         @if (ConversationId.HasValue && _thread is null)
@@ -33,17 +46,17 @@
             {
                 <div class="scroll" data-thread="@ConversationId">
                     <div class="transcript">
-                        @if (_history.FirstOrDefault()?.Sequence > 1)
+                        @if (_history.FirstOrDefault()?.Record.Sequence > 1)
                         {
                             <button class="earlier" @onclick="Older">加载更早的记录</button>
                         }
-                        @foreach (var record in _history)
+                        @foreach (var item in _history)
                         {
-                            <TurnView @key="record.TurnId" Record="record" Active="@null" />
+                            <TurnView @key="item.Record.TurnId" Details="item" Active="@null" />
                         }
-                        @if (_active is not null)
+                        @if (_running is not null)
                         {
-                            <TurnView @key="_active.Turn.TurnId" Record="_active.Turn" Active="_active" />
+                            <TurnView @key="_running.Record.TurnId" Details="_running" Active="_active" />
                         }
                     </div>
                 </div>
@@ -54,13 +67,36 @@
                     <img src="coast.svg" class="coast" alt=""/>
                     <h1>今天从哪里开始？</h1>
                 }
+                else
+                {
+                    <button class="jump" hidden><Icon Name="bottom" />回到底部</button>
+                }
                 @if ((_error ?? _thread?.Error) is { } error) { <p role="alert">@error</p> }
-                <Composer @ref="_composer" @key="(ConversationId, _active?.Turn.TurnId)" Empty="@(ConversationId is null)"
-                          Review="@(_active is null && _history.LastOrDefault()?.NeedsReview == true)"
+                <Composer @key="(_project, ConversationId)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
+                          ReviewTurn="@(_active is null && Latest?.Record.NeedsReview == true ? Latest.Record.TurnId : null)"
                           Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
                           Submitted="Submit" Stop="Stop" Manage="Manage" />
+                @if (Latest is { } latest)
+                {
+                    <div class="status-line">
+                        <span><i class="dot @(_active is not null ? "accent" : latest.Record.Result.Status == TurnStatus.Completed ? "success" : "danger")"></i>@(_active?.Cancelling == true ? "正在停止" : latest.Status)</span>
+                        <span><Icon Name="activity" />@latest.Record.Result.RequestNumber 次请求</span>
+                        @if (latest.Usage is { } usage)
+                        {
+                            <span title="本轮累计 token">↑ @usage.Input.ToString("N0")　↓ @usage.Output.ToString("N0")</span>
+                        }
+                        @if (latest.Calls.Any(c => c.Attention))
+                        {
+                            <span class="danger"><Icon Name="warn" />检查工具结果</span>
+                        }
+                    </div>
+                }
             </section>
         }
     </main>
+    @if (Latest is { } details)
+    {
+        <Inspector Details="details" Root="@Checkout.Root" Close="CloseDetails" />
+    }
     @if (_managing) { <ProviderPanel Providers="_providers" Closed="ClosePanel" /> }
 </div>

@@ -15,7 +15,8 @@ internal static class BrowserFixture
         JobChecks.Project(root);
         GeometryChecks.CopyReport(root);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-        await AgentServer.RunAsync(["--root", root, "--settings", "settings.json", "--port", port],
+        var second = Directory.CreateDirectory("second-project");
+        await AgentServer.RunAsync(["--root", root, "--workspace", "second", second.FullName, "--settings", "settings.json", "--port", port],
             new ResponseFixture { Credential = "browser-fixture", Respond = Respond }, deadline.Token);
     }
 
@@ -23,7 +24,11 @@ internal static class BrowserFixture
     {
         var input = body.GetProperty("input");
         string stream;
-        if (input.GetRawText().Contains("nurbs-grid.json", StringComparison.Ordinal))
+        if (input.GetRawText().Contains("ui-patch", StringComparison.Ordinal))
+        {
+            stream = EditGuide(input);
+        }
+        else if (input.GetRawText().Contains("nurbs-grid.json", StringComparison.Ordinal))
         {
             stream = GeometryChecks.Reply(input);
         }
@@ -60,5 +65,23 @@ internal static class BrowserFixture
             stream = Start(0, "build", "bash") + Finish(0, shell) + Start(1, "guide") + Finish(1, read) + Completed(shell, read);
         }
         return stream;
+    }
+
+    private static string EditGuide(JsonElement input)
+    {
+        const string patch = "*** Begin Patch\n*** Update File: guide.txt\n@@\n-The entry point is Program.cs.\n+Start at Program.cs.\n*** End Patch";
+        var count = input.EnumerateArray().Count(i => i.TryGetProperty("type", out var kind) && kind.GetString() == "function_call_output");
+        if (count == 0)
+        {
+            var first = Function("guide", "read_file", """{"path":"guide.txt"}""");
+            var second = Function("project", "read_file", """{"path":"Probe.csproj"}""");
+            return Start(0, "guide") + Finish(0, first) + Start(1, "project") + Finish(1, second) + Completed(first, second);
+        }
+        return count switch
+        {
+            2 or 3 => ToolStream(count == 2 ? "preview" : "commit", "apply_patch", JsonSerializer.Serialize(new { patch, dry_run = count == 2 })),
+            4 => ToolStream("verify", "bash", """{"command":"printf 'guide.txt: check wording' >&2; exit 17"}"""),
+            _ => Answer("## 已更新入口说明\n\n已在 `guide.txt` 标明 **Program.cs**。检查命令返回 `17`，请核对报错后再继续。")
+        };
     }
 }

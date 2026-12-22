@@ -30,7 +30,7 @@ internal static class MarkdownChecks
             """;
         var html = AnswerMarkdown.Render(source);
         foreach (var expected in new[] { "<h2>", "<ul>", "<strong>", "<code>wmain</code>", "<table>",
-            "href=\"https://example.org/folio\"", "do not fetch", "<pre>", "&lt;string&gt;" })
+            "href=\"https://example.org/folio\"", "do not fetch", "<pre>", "class=\"copy-code\"", "&lt;string&gt;" })
         {
             Expect(html.Contains(expected, StringComparison.Ordinal), $"Missing {expected}: {html}");
         }

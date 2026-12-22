@@ -1,5 +1,4 @@
 @using Formlight.Agent.Web.Hosting.Jobs
-@using System.Text.Json
 @inject AgentDesk Desk
 
 @if (_job is { } job)
@@ -8,7 +7,7 @@
     var (stderr, errGap) = job.Stderr.Since(0);
     var incomplete = job.Stdout.Incomplete || job.Stderr.Incomplete;
     var url = $"/jobs/{job.ConversationId}/{job.OperationId}/";
-    <section class="job" data-job="@job.JobId" data-phase="@job.Phase">
+    <section class="job" id="@Tool.Anchor" data-job="@job.JobId" data-phase="@job.Phase">
         <header>
             @if (job.Active) { <i class="busy"></i> } else { <Icon Name="terminal"/> }
             <strong>后台任务</strong>
@@ -18,7 +17,7 @@
                 <button disabled="@(job.Phase == "Cancelling")" @onclick="() => Stop(job)">停止任务</button>
             }
         </header>
-        <code>@_command</code>
+        <code>@Tool.Argument</code>
         @if (stdout.Length > 0) { <pre>@stdout</pre> }
         @if (stderr.Length > 0) { <pre class="danger">@stderr</pre> }
         @if (incomplete) { <small class="danger">存档不完整，已达到日志上限或保存失败。</small> }
@@ -46,21 +45,19 @@
 }
 else
 {
-    <ToolCallView Exchange="Exchange" Pending="Pending"/>
-    @if (!Pending) { <small class="danger">缺少可核实的任务记录，请检查工作区。</small> }
+    <ToolCallView Tool="Tool"/>
+    @if (!Tool.Pending) { <small class="danger">缺少可核实的任务记录，请检查工作区。</small> }
 }
 
 @code {
     [Parameter, EditorRequired] public Guid Conversation { get; set; }
-    [Parameter, EditorRequired] public ToolExchange Exchange { get; set; } = default!;
-    [Parameter] public bool Pending { get; set; }
+    [Parameter, EditorRequired] public ToolDisplay Tool { get; set; } = default!;
     private JobRecord? _job;
-    private string? _command, _warning;
+    private string? _warning;
 
     protected override void OnParametersSet()
     {
-        _command ??= JsonElement.Parse(Exchange.Call.Arguments).GetProperty("command").GetString();
-        if (_job is not { Active: false } && Exchange.Call.OperationId is { } operation)
+        if (_job is not { Active: false } && Tool.Exchange.Call.OperationId is { } operation)
             _job = Desk.Jobs.Read(Conversation, operation);
     }
 

@@ -47,6 +47,7 @@ public static class AgentServer
             new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         builder.Services.AddRazorComponents().AddInteractiveServerComponents()
             .AddHubOptions(o => o.MaximumReceiveMessageSize = 8 * AgentDesk.MaxPromptCharacters);
+        builder.Services.AddScoped<ComposerDrafts>();
         builder.Services.AddSingleton(services => new AgentDesk(options,
             transport ?? new SocketsHttpHandler { AllowAutoRedirect = false },
             services.GetRequiredService<IHostApplicationLifetime>(), services.GetRequiredService<ILogger<AgentDesk>>()));

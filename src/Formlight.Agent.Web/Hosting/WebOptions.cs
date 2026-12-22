@@ -4,7 +4,7 @@ using Formlight.Execution;
 
 namespace Formlight.Agent.Web.Hosting;
 
-internal sealed record Checkout(string Id, string Name, string Identity);
+internal sealed record Checkout(string Id, string Name, string Identity, string Root);
 
 internal sealed record WebOptions(int Port, WorkspaceCatalog Catalog, Checkout[] Checkouts,
     ProviderCatalog Providers, AgentHome Home)
@@ -51,7 +51,7 @@ internal sealed record WebOptions(int Port, WorkspaceCatalog Catalog, Checkout[]
         {
             var directory = catalog.GetWorkspace(target.Key);
             var identity = directory.Identity;
-            return new Checkout(target.Key.ProjectId, Path.GetFileName(directory.Root), $"{identity.Device:X16}-{identity.File:X16}");
+            return new Checkout(target.Key.ProjectId, Path.GetFileName(directory.Root), $"{identity.Device:X16}-{identity.File:X16}", directory.Root);
         }).ToArray();
         return new(port, catalog, choices, providers, home);
     }

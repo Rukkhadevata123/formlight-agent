@@ -1,4 +1,3 @@
-using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Web.Hosting;
 using Formlight.Execution;
@@ -21,14 +20,17 @@ public partial class Home
     private ProviderChoice[] _providers = [];
     private string? _selected, _error;
     private string _project = "";
-    private TurnRecord[] _history = [];
-    private bool _drawer, _collapsed, _managing;
-    private Composer? _composer;
+    private TurnDetails[] _history = [];
+    private TurnDetails? _running;
+    private TurnDetails? Latest => _running ?? _history.LastOrDefault();
+    private Checkout Checkout => Desk.Options.Checkouts.First(c => c.Id == _project);
+    private bool _drawer, _collapsed, _managing, _hideDetails, _inspect;
 
     /// <inheritdoc/>
     protected override void OnParametersSet()
     {
         Refresh(reset: true);
+        CloseDrawer();
         _watch ??= ObserveAsync(_leaving.Token);
     }
 
@@ -56,6 +58,8 @@ public partial class Home
         _threads = Desk.Threads();
         _thread = _threads.FirstOrDefault(t => t.Id == ConversationId);
         _active = _thread is null ? null : Desk.Current(_thread.Id);
+        if (!ReferenceEquals(_running?.Record, _active?.Turn))
+            _running = _active is null ? null : new TurnDetails(_active.Turn, running: true);
         _providers = Desk.Providers.Choices();
         if (reset)
         {
@@ -74,7 +78,7 @@ public partial class Home
     private void ReadHistory()
     {
         _history = _thread is null ? [] :
-            [.. Desk.Read(_thread.Id, _count).Where(r => r.TurnId != _active?.Turn.TurnId)];
+            [.. Desk.Read(_thread.Id, _count).Where(r => r.TurnId != _active?.Turn.TurnId).Select(r => new TurnDetails(r))];
     }
 
     private void Older()
@@ -86,11 +90,18 @@ public partial class Home
     private void CloseDrawer()
     {
         _drawer = false;
+        _inspect = false;
+    }
+
+    private void CloseDetails()
+    {
+        _inspect = false;
+        _hideDetails = true;
     }
 
     private void Manage()
     {
-        _drawer = false;
+        CloseDrawer();
         _managing = true;
     }
 
@@ -108,6 +119,7 @@ public partial class Home
         try
         {
             Desk.Delete(item);
+            Drafts[(item.Project, item.Id)] = "";
             if (ConversationId == item.Id)
                 Navigation.NavigateTo("/", replace: true);
             else
@@ -129,21 +141,23 @@ public partial class Home
     private async Task Submit(Composer.Message message)
     {
         _error = null;
+        var key = (_project, ConversationId);
         try
         {
             if (message.RunningTurn is { } current && ConversationId is { } conversation)
             {
                 if (!Desk.Interrupt(conversation, current, message.Prompt))
                     throw new InvalidDataException("本轮已停止接收更正，请检查执行结果。");
-                _composer?.Clear();
+                Drafts[key] = "";
                 return;
             }
 
             var id = await Desk.StartAsync(new(message.Prompt, _project, _selected ?? "", message.Editing,
                 ConversationId, _thread?.LastTurn, message.Reviewed));
-            if (_leaving.IsCancellationRequested)
+            if (Drafts[key].Trim() == message.Prompt)
+                Drafts[key] = "";
+            if (_leaving.IsCancellationRequested || key != (_project, ConversationId))
                 return;
-            _composer?.Clear();
             if (ConversationId != id)
                 Navigation.NavigateTo($"/{id}");
             else

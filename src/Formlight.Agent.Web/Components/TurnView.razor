@@ -1,7 +1,8 @@
 <article class="turn" data-turn="@Record.TurnId">
     <div class="user-message">@Record.Prompt</div>
-    <div class="byline"><img src="mark.svg" alt="" /><strong>Formlight</strong><small>@Record.Model</small>
+    <div class="byline"><img src="mark.svg" alt="" /><strong>Formlight</strong><small title="@Record.Model">@Details.Model</small>
         @if (Record.Editing) { <small>编辑</small> }
+        <time>@Record.StartedAt.ToLocalTime().ToString("HH:mm")</time>
     </div>
     @foreach (var step in Record.Result.Steps.Index())
     {
@@ -10,17 +11,9 @@
             <div class="correction">@note.Text</div>
         }
         @if (!string.IsNullOrWhiteSpace(step.Item.Text)) { <MessageText Text="@step.Item.Text"/> }
-        @foreach (var exchange in step.Item.Exchanges)
+        @if (!step.Item.Exchanges.IsEmpty)
         {
-            var pending = Active is not null && exchange.Result.Status == ToolStatus.Uncertain;
-            @if (exchange.Call.Name == "start_job" && exchange.Result.Status != ToolStatus.Skipped)
-            {
-                <JobView @key="exchange.Call.OperationId" Conversation="Record.ConversationId" Exchange="exchange" Pending="pending"/>
-            }
-            else
-            {
-                <ToolCallView @key="(step.Index, exchange.Call.Id)" Exchange="exchange" Pending="pending" />
-            }
+            <ToolTrace @key="step.Index" Calls="Details.Steps[step.Index]" Conversation="Record.ConversationId" />
         }
     }
     @foreach (var note in Record.Instructions.Where(i => i.RequestNumber > Record.Result.Steps.Length))
@@ -49,8 +42,13 @@
             })</p>
         }
         else if (Record.Result.Error is not null) { <p role="alert">@Record.Result.Error</p> }
-        <small class="facts">@Record.Result.Status · @Record.Result.RequestNumber 次请求 · @Record.StartedAt.ToLocalTime().ToString("MM-dd HH:mm")
-            @if (Record.Result.TotalUsage() is { } usage)
+        <small class="facts">
+            @if (Record.Result.Steps.Any(s => !string.IsNullOrWhiteSpace(s.Text)) || !string.IsNullOrEmpty(Record.Result.Partial?.Text))
+            {
+                <button class="icon-button copy-answer" title="复制回答" aria-label="复制回答"><Icon Name="copy" /></button>
+            }
+            <span>@Record.Result.Status · @Record.Result.RequestNumber 次请求</span>
+            @if (Details.Usage is { } usage)
             {
                 <span> · @usage.Input 输入 / @usage.Output 输出</span>
             }
@@ -60,6 +58,7 @@
 </article>
 
 @code {
-    [Parameter, EditorRequired] public TurnRecord Record { get; set; } = default!;
+    [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
+    private TurnRecord Record => Details.Record;
     [Parameter] public ActiveView? Active { get; set; }
 }

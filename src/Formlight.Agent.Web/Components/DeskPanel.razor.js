@@ -14,10 +14,18 @@ export async function exitPanel(panel) {
     panel.inert = true;
     panel.classList.add('closing');
     shade?.classList.add('closing');
-    // A hidden tab may pause the animation timeline. Never delay an action indefinitely.
-    const animations = panel.getAnimations().map(a => a.finished);
-    if (animations.length && !document.hidden)
-        await Promise.race([Promise.allSettled(animations), new Promise(resolve => setTimeout(resolve, 260))]);
+    // Wait on the animation timeline. A slow first frame can consume a wall-clock timeout.
+    const exit = panel.getAnimations().find(animation => animation.animationName === 'panel-out');
+    if (exit && !document.hidden) {
+        // A tab hidden during dismissal may stop receiving animation frames.
+        const finish = () => exit.finish();
+        document.addEventListener('visibilitychange', finish, { once: true });
+        try {
+            await Promise.allSettled([exit.finished]);
+        } finally {
+            document.removeEventListener('visibilitychange', finish);
+        }
+    }
     if (opener?.isConnected) opener.focus({preventScroll: true});
 }
 

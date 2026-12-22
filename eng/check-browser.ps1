@@ -189,11 +189,20 @@ try {
     $null = Invoke-Page $a "document.querySelector('[name=accessCode]').value='$code';document.querySelector('form').requestSubmit()"
     Wait-PageState $a "!!document.querySelector('.manage')"
     Wait-PageState $a "!!document.querySelector('.choose-first') && !document.querySelector('textarea')"
+    # The exit assertions require motion even on Windows runners that disable animations.
+    # Tab B separately exercises the reduced-motion layout.
+    $null = Invoke-BrowserCommand $a Emulation.setEmulatedMedia @{features=@(@{name='prefers-reduced-motion'; value='no-preference'})}
+    Wait-PageState $a "matchMedia('(prefers-reduced-motion: no-preference)').matches"
     Save-View $a 'empty'
     $null = Invoke-Page $a "document.querySelector('.workspace-picker').click()"
     Wait-PageState $a "!!document.querySelector('.workspaces')"
+    # A slow exit must still finish before Blazor removes the panel.
+    $null = Invoke-BrowserCommand $a Animation.enable
+    $null = Invoke-BrowserCommand $a Animation.setPlaybackRate @{playbackRate=0.4}
     $null = Invoke-Page $a "window.workspacesClosed=false;document.querySelector('.workspaces').addEventListener('animationend',e=>{if(e.animationName==='panel-out')window.workspacesClosed=true});document.querySelector('.shade').click()"
     Wait-PageState $a "window.workspacesClosed && !document.querySelector('.workspaces')"
+    $null = Invoke-BrowserCommand $a Animation.setPlaybackRate @{playbackRate=1}
+    $null = Invoke-BrowserCommand $a Animation.disable
     $root = Join-Path $fixture.FullName 'demo-project'
     $second = Join-Path $fixture.FullName 'other/demo-project'
     Select-Workspace $a $root

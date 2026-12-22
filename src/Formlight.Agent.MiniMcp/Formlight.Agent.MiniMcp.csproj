@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Formlight.Agent.Tools/Formlight.Agent.Tools.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+</Project>

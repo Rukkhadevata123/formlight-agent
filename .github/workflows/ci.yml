@@ -20,9 +20,17 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: formlight-agent
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          path: formlight-agent
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Rukkhadevata123/formlight-execution
+          ref: cb6f6b449629c441b079ec4b5a8b1c73a7f73c6b
+          path: formlight-execution
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
@@ -34,9 +42,18 @@ jobs:
           dotnet format style Formlight.Agent.slnx --no-restore --verify-no-changes --severity warn
       - name: Run offline checks
         run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
+      - name: Check the in-process execution host
+        run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --local
       - name: Replay CLI examples
         run: |
           dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay CompleteCall
           dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay MixedBatch
+      - name: Verify the local-only CLI and its dependencies
+        run: |
+          dotnet publish src/Formlight.Agent.Cli -c Release -p:IncludeMiniMcp=false -p:AnalysisModeStyle=Recommended -warnaserror --artifacts-path artifacts/local -o artifacts/local-cli
+          test -s artifacts/local-cli/Formlight.Execution.dll
+          test ! -e artifacts/local-cli/Formlight.Agent.MiniMcp.dll
+          test ! -e artifacts/local-cli/ModelContextProtocol.Core.dll
+          dotnet artifacts/local-cli/Formlight.Agent.Cli.dll --replay CompleteCall
       - name: Check isolated MiniMcp workspaces
         run: bash eng/check-minimcp.sh

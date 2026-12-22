@@ -1,22 +1,27 @@
 using System.Diagnostics;
-using System.Net.Http.Headers;
 using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
-using ModelContextProtocol;
+using Formlight.Agent.Tools.Local;
+using Formlight.Execution;
 
 namespace Formlight.Agent.Cli;
 
 /// <summary>Run one model-driven repository question. The host owns authentication and work sessions.</summary>
 public sealed class AskCommand(HttpClient modelHttp)
 {
-    internal const string Usage = "Usage: Formlight.Agent.Cli ask --project ID --workspace ID --minimcp-config PATH [--settings PATH] QUESTION";
+    private const string LocalUsage = "Usage: Formlight.Agent.Cli ask [--root PATH] [--settings PATH] QUESTION";
+#if INCLUDE_MINIMCP
+    internal const string Usage = LocalUsage +
+        "\n       Formlight.Agent.Cli ask --project ID --workspace ID --minimcp-config PATH [--settings PATH] QUESTION";
+#else
+    internal const string Usage = LocalUsage;
+#endif
 
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        if (args is not ["ask", "--project", var project, "--workspace", var workspace, "--minimcp-config", var mcpConfig, .. var rest]
-            || rest is not ([_] or ["--settings", _, _]) || string.IsNullOrWhiteSpace(rest[^1]))
+        if (Parse(args) is not { } input)
         {
             error.WriteLine(Usage);
             return 2;
@@ -27,20 +32,15 @@ public sealed class AskCommand(HttpClient modelHttp)
         var token = deadline.Token;
         try
         {
-            var file = rest.Length == 3 ? rest[1] : AskSettings.DefaultPath;
-            var settings = await AskSettings.LoadAsync(file, token);
+            var settingsPath = Path.GetFullPath(input.Settings);
+            var settings = await AskSettings.LoadAsync(settingsPath, token);
+            await using var host = await OpenHostAsync(input, settingsPath, settings.ApiKeyFile, token);
+            await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
             var model = await settings.CreateModelAsync(modelHttp, token);
-            using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
-            {
-                Timeout = Timeout.InfiniteTimeSpan
-            };
-            var endpoint = await ConfigureLocalAsync(http, mcpConfig, token);
-            await using var client = await MiniMcpClient.ConnectAsync(endpoint, http, token);
-            await using var session = await client.OpenAsync(project, workspace, cancellationToken: token);
             var agent = new AgentLoop(model, WorkspaceTools.Create(session), settings.MaxRequests);
-            error.WriteLine($"Model {settings.Model} | Workspace {project}/{workspace} | Request limit {settings.MaxRequests}");
+            error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {settings.MaxRequests}");
             var since = Stopwatch.GetTimestamp();
-            var turn = await agent.RunAsync(rest[^1], token);
+            var turn = await agent.RunAsync(input.Question, token);
             Report(turn, Stopwatch.GetElapsedTime(since), error);
             if (turn.Status == TurnStatus.Completed)
                 output.WriteLine(turn.Steps[^1].Text);
@@ -56,32 +56,74 @@ public sealed class AskCommand(HttpClient modelHttp)
             error.WriteLine(cancellationToken.IsCancellationRequested ? "Cancelled." : "Request timed out.");
             return cancellationToken.IsCancellationRequested ? 130 : 1;
         }
+        catch (WorkspaceBusyException)
+        {
+            error.WriteLine("Workspace busy. Select another worktree or release the current writer first.");
+            return 1;
+        }
+        catch (WorkspaceException)
+        {
+            error.WriteLine("Cannot open the local workspace. Check the directory, protected paths, Git and Bash.");
+            return 1;
+        }
         catch (InvalidDataException problem)
         {
             error.WriteLine(problem.Message);
             return 1;
         }
-        catch (Exception problem) when (problem is HttpRequestException or McpException or IOException
+        catch (Exception problem) when (problem is HttpRequestException or IOException
             or UnauthorizedAccessException or JsonException or ArgumentException or FormatException
             or InvalidOperationException or KeyNotFoundException or TimeoutException)
         {
             // Do not echo paths, protocol payloads, configuration text or server error bodies.
-            error.WriteLine($"Cannot complete question ({problem.GetType().Name}). Check settings and MiniMcp Local access.");
+            error.WriteLine($"Cannot complete question ({problem.GetType().Name}). Check settings and workspace access.");
             return 1;
         }
     }
 
-    private static async Task<Uri> ConfigureLocalAsync(HttpClient http, string path, CancellationToken token)
+    private sealed record Options(string Project, string Workspace, string? Root, string? Service, string Settings, string Question);
+
+    private static Options? Parse(string[] args)
     {
-        var config = Path.GetFullPath(path);
-        var root = JsonElement.Parse(await File.ReadAllTextAsync(config, token));
-        if (root.GetProperty("authentication").GetProperty("mode").GetString() != "Local")
-            throw new InvalidDataException("This command requires a separate MiniMcp Local listener.");
-        var port = root.GetProperty("port").GetInt32();
-        var credential = Path.Combine(Path.GetDirectoryName(config)!, "local-mcp-token");
-        var bearer = (await File.ReadAllTextAsync(credential, token)).Trim();
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
-        return new Uri($"http://127.0.0.1:{port}/mcp");
+        if (args is not ["ask", .., var question] || string.IsNullOrWhiteSpace(question)
+            || question.StartsWith("--", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        var settings = AskSettings.DefaultPath;
+        var options = args[1..^1];
+        if (options is [.., "--settings", var file])
+        {
+            settings = file;
+            options = options[..^2];
+        }
+        return string.IsNullOrWhiteSpace(settings) ? null : options switch
+        {
+            [] => new("local", "main", Environment.CurrentDirectory, null, settings, question),
+            ["--root", var path] when !string.IsNullOrWhiteSpace(path) =>
+                new("local", "main", path, null, settings, question),
+#if INCLUDE_MINIMCP
+            ["--project", var project, "--workspace", var workspace, "--minimcp-config", var config]
+                when !string.IsNullOrWhiteSpace(config) && !string.IsNullOrWhiteSpace(project)
+                    && !string.IsNullOrWhiteSpace(workspace) => new(project, workspace, null, config, settings, question),
+#endif
+            _ => null
+        };
+    }
+
+    private static async Task<IWorkspaceHost> OpenHostAsync(Options input, string settingsPath, string keyPath,
+        CancellationToken token)
+    {
+#if INCLUDE_MINIMCP
+        if (input.Service is { } config)
+            return await MiniMcp.MiniMcpClient.ConnectLocalAsync(config, token);
+#endif
+
+        var workspace = new WorkspaceDefinition(new(input.Workspace), Path.GetFullPath(input.Root!));
+        var history = Path.Combine(Path.GetDirectoryName(settingsPath)!, "recovery");
+        var catalog = await WorkspaceCatalog.CreateAsync([new(new(input.Project), [workspace])], history,
+            token, [settingsPath, keyPath]);
+        return new LocalWorkspaceHost(catalog);
     }
 
     private static void Report(TurnResult turn, TimeSpan elapsed, TextWriter error)

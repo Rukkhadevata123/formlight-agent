@@ -7,5 +7,6 @@
     <ProjectReference Include="../../src/Formlight.Agent.Models/Formlight.Agent.Models.csproj" />
     <ProjectReference Include="../../src/Formlight.Agent.Tools/Formlight.Agent.Tools.csproj" />
     <ProjectReference Include="../../src/Formlight.Agent.Cli/Formlight.Agent.Cli.csproj" />
+    <ProjectReference Include="../../src/Formlight.Agent.MiniMcp/Formlight.Agent.MiniMcp.csproj" />
   </ItemGroup>
 </Project>

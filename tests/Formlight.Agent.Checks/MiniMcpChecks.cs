@@ -2,6 +2,8 @@ using System.Net.Http.Headers;
 using System.Text;
 using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
+using Formlight.Agent.MiniMcp;
+using Formlight.Agent.Tools.Local;
 using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
@@ -10,95 +12,36 @@ internal static class MiniMcpChecks
 {
     internal static async Task RunAsync(string cli, CancellationToken token)
     {
-        await using var server = new MiniMcpFixture(cli);
-        await server.PrepareAsync(token);
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(token);
+        await using var server = new MiniMcpFixture(cli, files);
+        server.Prepare();
         await server.StartAsync(token);
         var probe = new ResponseProbe();
         using var http = server.CreateHttp(probe);
         await using var client = await MiniMcpClient.ConnectAsync(server.Endpoint, http, token);
-        await CheckTargetsAsync(client, token);
-        await ResponsesChecks.AskWithWorkspace(server.Settings, token);
+        await LocalChecks.ExpectBusyAsync(files, token);
+        await ResponsesChecks.AskWithWorkspace(files.Home,
+            ["--project", "alpha", "--workspace", "main", "--minimcp-config", server.Settings], token);
         Console.WriteLine("PASS ask with configured model, private key file and live MiniMcp tools");
-        await using (var first = await client.OpenAsync("alpha", "main", "sample", cancellationToken: token))
-        await using (var second = await client.OpenAsync("beta", "main", cancellationToken: token))
+        await WorkspaceChecks.RunAsync(client, files, token);
+        await using (var first = await client.OpenAsync("alpha", "main", cancellationToken: token))
         {
-            Expect(first.Target.Branch == "sample" && second.Target is { Branch: null, Commit: null }, "Git discovery.");
-            await Task.WhenAll(WorkspaceChecks.MixedBatch(first, "甲", token), WorkspaceChecks.MixedBatch(second, "乙", token));
-            Console.WriteLine("PASS MixedBatch in two workspaces on one MCP client");
-            await WorkspaceChecks.InvalidBatch(first, server.First, token);
-            await WorkspaceChecks.ReadAndRun(first, token);
-            Console.WriteLine("PASS validation, private paths, exit code, timeout and truncation");
-            await CancelAsync(client, server.First, second, token);
-            Console.WriteLine("PASS queued and running cancellation, independent sessions and cleanup");
-            await LostCloseAsync(client, server.First, probe, token);
+            using var reference = new WorkspaceFixture();
+            await reference.PrepareAsync(token);
+            await using var localHost = new LocalWorkspaceHost(await reference.CatalogAsync(token));
+            await using var local = await localHost.OpenAsync("alpha", "main", cancellationToken: token);
+            var expected = await PatchChecks.RunAsync(local, reference.First, token);
+            var actual = await PatchChecks.RunAsync(first, files.First, token);
+            Expect(expected == actual, "Different patch, test output or file bytes across adapters.");
+            Console.WriteLine("PASS identical local and MiniMcp previews, edits, conflicts and test results");
+            await LostCloseAsync(client, files.First, probe, token);
             Console.WriteLine("PASS command cleanup survives a lost close_session reply");
-            await CheckTransportAsync(first, probe, server.First, token);
-            Console.WriteLine("PASS wrong target, invalid credential and lost Bash reply without retry");
+            await CheckTransportAsync(first, probe, files.First, token);
+            Console.WriteLine("PASS wrong target, invalid credential and lost replies without retry");
         }
-        await CheckRestartAsync(server, client, token);
+        await CheckRestartAsync(server, client, files.First, token);
         Console.WriteLine("PASS rejected stale session after listener restart and explicit rebind");
-    }
-
-    private static async Task CheckTargetsAsync(MiniMcpClient client, CancellationToken token)
-    {
-        foreach (var (workspace, branch) in new[] { ("absent", (string?)null), ("main", "wrong-branch") })
-        {
-            try
-            {
-                await using var unexpected = await client.OpenAsync("alpha", workspace, branch, cancellationToken: token);
-                throw new InvalidOperationException("Opened an unavailable or mismatched workspace.");
-            }
-            catch (InvalidDataException)
-            {
-                // Discovery failed before opening a session.
-            }
-        }
-    }
-
-    private static async Task CancelAsync(MiniMcpClient client, string root, IWorkspaceSession other, CancellationToken token)
-    {
-        await using var active = await client.OpenAsync("alpha", "main", cancellationToken: token);
-        await using var waiting = await client.OpenAsync("alpha", "main", cancellationToken: token);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var running = active.BashAsync(": > started; sleep 45; : > late", cancellationToken: stop.Token);
-        await WaitForStartAsync(root, "started", running, token);
-
-        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var queued = waiting.BashAsync(": > queued", cancellationToken: cancel.Token);
-        var peer = await other.BashAsync("cat notes.txt", cancellationToken: token);
-        Expect(peer.Data is { ExitCode: 0, Stdout: "notes 乙" } && !queued.IsCompleted && !running.IsCompleted,
-            "A different workspace should progress while the same workspace is busy.");
-
-        await cancel.CancelAsync();
-        var skipped = await queued;
-        Expect(skipped is { Status: ToolStatus.Cancelled, Outcome: "Cancelled", Cleanup: "NotStarted", CallId: not null }
-            && !running.IsCompleted, $"Queued cancellation affected another session: {skipped}.");
-        await stop.CancelAsync();
-        var stopped = await running;
-        Expect(stopped is { Status: ToolStatus.Cancelled, Outcome: "Cancelled", Cleanup: "Complete", CallId: not null },
-            $"Running command cleanup: {stopped}.");
-        Expect(!File.Exists(Path.Combine(root, "queued")) && !File.Exists(Path.Combine(root, "late")),
-            "Cancelled command still wrote a file.");
-        try
-        {
-            await waiting.ReadFileAsync("guide.txt", cancellationToken: token);
-            throw new InvalidOperationException("Cancellation left the closed session usable.");
-        }
-        catch (ObjectDisposedException)
-        {
-            // Cancellation is scoped to the host's session. A new turn needs a fresh binding.
-        }
-    }
-
-    private static async Task WaitForStartAsync(string root, string marker, Task<WorkspaceResult<BashOutput>> running,
-        CancellationToken token)
-    {
-        while (!File.Exists(Path.Combine(root, marker)))
-        {
-            if (running.IsCompleted)
-                throw new InvalidOperationException($"Command stopped before signaling {marker}: {await running}.");
-            await Task.Delay(20, token);
-        }
     }
 
     private static async Task LostCloseAsync(MiniMcpClient client, string root, ResponseProbe probe, CancellationToken token)
@@ -106,7 +49,7 @@ internal static class MiniMcpChecks
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var session = await client.OpenAsync("alpha", "main", cancellationToken: token);
         var running = session.BashAsync(": > closing; sleep 45", cancellationToken: stop.Token);
-        await WaitForStartAsync(root, "closing", running, token);
+        await WorkspaceChecks.WaitForStartAsync(root, "closing", running, token);
         probe.DropNextReply = true;
         await stop.CancelAsync();
         var result = await running;
@@ -134,6 +77,12 @@ internal static class MiniMcpChecks
         Expect(denied is { Status: ToolStatus.Unavailable, CallId: null } && !File.Exists(Path.Combine(root, "denied")),
             $"Authentication failure not recognized: {denied}.");
 
+        probe.DropNextReply = true;
+        var lost = await session.ApplyPatchAsync("*** Begin Patch\n*** Add File: applied.txt\n+once\n*** End Patch", false, token);
+        Expect(lost is { Status: ToolStatus.Uncertain, CallId: null, Patch: null }
+            && File.ReadAllText(Path.Combine(root, "applied.txt")) == "once\n",
+            "A committed patch with a lost reply must stay unconfirmed.");
+
         var model = new RecordingModel([
             .. Call("write", """{"command":"printf x >> once"}""", "bash"),
             .. Call("later", """{"command":": > later"}""", "bash"), new ResponseCompleted()
@@ -149,13 +98,13 @@ internal static class MiniMcpChecks
             "A command was retried or dispatched after reply loss.");
     }
 
-    private static async Task CheckRestartAsync(MiniMcpFixture server, MiniMcpClient client, CancellationToken token)
+    private static async Task CheckRestartAsync(MiniMcpFixture server, MiniMcpClient client, string root, CancellationToken token)
     {
         var stale = await client.OpenAsync("alpha", "main", cancellationToken: token);
         await server.StartAsync(token);
         var rejected = await stale.BashAsync(": > stale", cancellationToken: token);
         Expect(rejected is { Outcome: "Rejected", Cleanup: "NotStarted" }
-            && !File.Exists(Path.Combine(server.First, "stale")), "Replayed with a stale handle.");
+            && !File.Exists(Path.Combine(root, "stale")), "Replayed with a stale handle.");
         try
         {
             await stale.DisposeAsync();

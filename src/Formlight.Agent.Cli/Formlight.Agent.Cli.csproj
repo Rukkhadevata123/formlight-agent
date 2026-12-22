@@ -1,10 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <IncludeMiniMcp Condition="'$(IncludeMiniMcp)' == ''">true</IncludeMiniMcp>
+    <DefineConstants Condition="'$(IncludeMiniMcp)' == 'true'">$(DefineConstants);INCLUDE_MINIMCP</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Formlight.Agent.Core/Formlight.Agent.Core.csproj" />
     <ProjectReference Include="../Formlight.Agent.Models/Formlight.Agent.Models.csproj" />
     <ProjectReference Include="../Formlight.Agent.Tools/Formlight.Agent.Tools.csproj" />
+    <ProjectReference Include="../Formlight.Agent.MiniMcp/Formlight.Agent.MiniMcp.csproj" Condition="'$(IncludeMiniMcp)' == 'true'" />
   </ItemGroup>
 </Project>

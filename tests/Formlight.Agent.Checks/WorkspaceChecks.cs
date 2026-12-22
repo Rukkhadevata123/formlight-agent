@@ -1,13 +1,91 @@
 using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
+using Formlight.Execution.Processes;
 using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
 
-// Replay these inputs unchanged against the in-process adapter when it is available.
+// Exercise both hosts with the same inputs and assertions.
 internal static class WorkspaceChecks
 {
+    internal static async Task RunAsync(IWorkspaceHost client, WorkspaceFixture files, CancellationToken token)
+    {
+        await CheckTargetsAsync(client, token);
+        await using var first = await client.OpenAsync("alpha", "main", "sample", cancellationToken: token);
+        await using var second = await client.OpenAsync("beta", "main", cancellationToken: token);
+        Expect(first.Target.Branch == "sample" && second.Target is { Branch: null, Commit: null }, "Git discovery.");
+        await Task.WhenAll(MixedBatch(first, "甲", token), MixedBatch(second, "乙", token));
+        Console.WriteLine("PASS MixedBatch in two workspaces on one host");
+        await InvalidBatch(first, files.First, token);
+        await ReadAndRun(first, token);
+        Console.WriteLine("PASS validation, private paths, exit code, timeout and truncation");
+        await CancelAsync(client, files.First, second, token);
+        Console.WriteLine("PASS queued and running cancellation, independent sessions and cleanup");
+    }
+
+    private static async Task CheckTargetsAsync(IWorkspaceHost client, CancellationToken token)
+    {
+        foreach (var (workspace, branch) in new[] { ("absent", (string?)null), ("main", "wrong-branch") })
+        {
+            try
+            {
+                await using var unexpected = await client.OpenAsync("alpha", workspace, branch, cancellationToken: token);
+                throw new InvalidOperationException("Opened an unavailable or mismatched workspace.");
+            }
+            catch (InvalidDataException)
+            {
+                // Discovery failed before opening a session.
+            }
+        }
+    }
+
+    private static async Task CancelAsync(IWorkspaceHost client, string root, IWorkspaceSession other, CancellationToken token)
+    {
+        await using var active = await client.OpenAsync("alpha", "main", cancellationToken: token);
+        await using var waiting = await client.OpenAsync("alpha", "main", cancellationToken: token);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var running = active.BashAsync(": > started; sleep 45; : > late", cancellationToken: stop.Token);
+        await WaitForStartAsync(root, "started", running, token);
+
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var queued = waiting.BashAsync(": > queued", cancellationToken: cancel.Token);
+        var peer = await other.BashAsync("cat notes.txt", cancellationToken: token);
+        Expect(peer.Data is { ExitCode: 0, Stdout: "notes 乙" } && !queued.IsCompleted && !running.IsCompleted,
+            "A different workspace should progress while the same workspace is busy.");
+
+        await cancel.CancelAsync();
+        var skipped = await queued;
+        Expect(skipped is { Status: ToolStatus.Cancelled, Outcome: "Cancelled", Cleanup: "NotStarted", CallId: not null }
+            && !running.IsCompleted, $"Queued cancellation affected another session: {skipped}.");
+        await stop.CancelAsync();
+        var stopped = await running;
+        Expect(stopped is { Status: ToolStatus.Cancelled, Outcome: "Cancelled", Cleanup: "Complete", CallId: not null },
+            $"Running command cleanup: {stopped}.");
+        Expect(!File.Exists(Path.Combine(root, "queued")) && !File.Exists(Path.Combine(root, "late")),
+            "Cancelled command still wrote a file.");
+        try
+        {
+            await waiting.ReadFileAsync("guide.txt", cancellationToken: token);
+            throw new InvalidOperationException("Cancellation left the closed session usable.");
+        }
+        catch (ObjectDisposedException)
+        {
+            // Cancellation is scoped to the host's session. A new turn needs a fresh binding.
+        }
+    }
+
+    internal static async Task WaitForStartAsync(string root, string marker, Task<WorkspaceResult<BashResult>> running,
+        CancellationToken token)
+    {
+        while (!File.Exists(Path.Combine(root, marker)))
+        {
+            if (running.IsCompleted)
+                throw new InvalidOperationException($"Command stopped before signaling {marker}: {await running}.");
+            await Task.Delay(20, token);
+        }
+    }
+
     internal static async Task MixedBatch(IWorkspaceSession session, string label, CancellationToken token)
     {
         var model = new RecordingModel(

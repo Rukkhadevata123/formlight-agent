@@ -1,0 +1,82 @@
+using System.Text.Json;
+using Formlight.Agent.Core;
+using Formlight.Agent.Tools;
+using static Formlight.Agent.Checks.ReplayFixture;
+
+namespace Formlight.Agent.Checks;
+
+internal static class PatchChecks
+{
+    private const string Edit = "*** Begin Patch\n*** Update File: target.txt\n@@\n-base\n+first\n*** End Patch";
+    private const string Test = "set -e\nmkdir -p build\ntail -n 1 target.txt > build/result\ncat build/result";
+
+    // IDs are unique per execution. Compare only the observable content and terminal facts.
+    internal sealed record Evidence(string Diff, string Bytes, string Output, string Cleanup, string Conflict);
+
+    internal static async Task<Evidence> RunAsync(IWorkspaceSession session, string root, CancellationToken token)
+    {
+        var file = Path.Combine(root, "target.txt");
+        var registry = await session.ReadFileAsync("tests.list", 1, 1, token);
+        Expect(registry.Data?.Content == "checks/verify.txt\n", "Could not locate the assertion.");
+        var assertion = await session.ReadFileAsync(registry.Data!.Content.TrimEnd(), 2, 2, token);
+        Expect(assertion.Data is { StartLine: 2, EndLine: 2, Content: "Assert.Equal(\"甲\", actual)" }, "Wrong assertion.");
+        var read = await session.ReadFileAsync("target.txt", cancellationToken: token);
+        Expect(read.Data?.Content == "header\nbase\n", "Wrong original content.");
+
+        var tools = WorkspaceTools.Create(session, includePatch: true);
+        var invalid = new RecordingModel([
+            .. Call("write", JsonSerializer.Serialize(new { patch = Edit, dry_run = false }), "apply_patch"),
+            .. Call("implicit", JsonSerializer.Serialize(new { patch = Edit }), "apply_patch"), new ResponseCompleted()
+        ]);
+        var rejected = await new AgentLoop(invalid, tools).RunAsync("Missing dry_run.", token);
+        Expect(rejected.Status == TurnStatus.InvalidResponse, "The whole batch should require an explicit patch mode.");
+
+        var preview = await session.ApplyPatchAsync(Edit, true, token);
+        Expect(preview is
+        {
+            Status: ToolStatus.Completed, Outcome: "Completed", CallId: not null, Patch: null,
+            Data: { DryRun: true, Commit: null, Statistics: { AddedLines: 1, RemovedLines: 1 } }
+        }
+            && File.ReadAllText(file) == read.Data!.Content, $"Preview wrote files or lost the diff: {preview}.");
+
+        var model = new RecordingModel([
+            .. Call("preview", JsonSerializer.Serialize(new { patch = Edit, dry_run = true }), "apply_patch"),
+            new ResponseCompleted()
+        ], [new TextDelta("Reviewed."), new ResponseCompleted()]);
+        var turn = await new AgentLoop(model, tools).RunAsync("Preview only.", token);
+        Expect(turn.Status == TurnStatus.Completed && File.ReadAllText(file) == read.Data!.Content
+            && JsonElement.Parse(turn.Steps[0].Exchanges.Single().Result.Content)
+                .GetProperty("data").GetProperty("diff").GetString() == preview.Data!.Diff, "Model preview mismatch.");
+
+        var applied = await session.ApplyPatchAsync(Edit, false, token);
+        Expect(applied is
+        {
+            Status: ToolStatus.Completed, Outcome: "Completed", CallId: not null,
+            Data: { DryRun: false, Commit: { State: "Committed", CleanupIncomplete: false } commit }
+        }
+            && commit.RunId != Guid.Empty && commit.ChangeId != Guid.Empty && applied.CallId != preview.CallId
+            && applied.Data.Diff == preview.Data!.Diff, $"Commit differs from the preview: {applied}.");
+        if (applied.Patch is { } receipt)
+        {
+            Expect(receipt.RecordVerified && receipt.ChangeId == applied.Data!.Commit!.ChangeId
+                && receipt.RunId == applied.Data.Commit.RunId, "Lost the verified execution receipt.");
+        }
+
+        var command = await session.BashAsync(Test, cancellationToken: token);
+        Expect(command is
+        {
+            Status: ToolStatus.Completed, Outcome: "Completed", Cleanup: "Complete",
+            Data: { ExitCode: 0, Stdout: "first\n", Stderr: "" }
+        }
+            && File.ReadAllText(Path.Combine(root, "build", "result")) == "first\n", "Test did not see the edit.");
+
+        const string conflict = "*** Begin Patch\n*** Add File: partial.txt\n+wrong\n*** Update File: target.txt\n@@\n-base\n+second\n*** End Patch";
+        var failed = await session.ApplyPatchAsync(conflict, false, token);
+        var final = await File.ReadAllBytesAsync(file, token);
+        Expect(failed is { Status: ToolStatus.Failed, Outcome: "Conflict", Cleanup: "NotStarted", Data: null, Patch: null }
+            && !File.Exists(Path.Combine(root, "partial.txt")) && final.AsSpan().SequenceEqual("header\nfirst\n"u8),
+            $"Stale patch changed files: {failed}.");
+        return new Evidence(applied.Data!.Diff, Convert.ToHexString(final), command.Data!.Stdout,
+            command.Cleanup!, failed.Outcome!);
+    }
+}

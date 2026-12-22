@@ -6,9 +6,18 @@ if (args is ["--minimcp", var cli])
     await MiniMcpChecks.RunAsync(Path.GetFullPath(cli), deadline.Token);
     return 0;
 }
+if (args is ["--local"] or ["--folio", _])
+{
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+    if (args.Length == 1)
+        await LocalChecks.RunAsync(deadline.Token);
+    else
+        await LocalChecks.FolioAsync(Path.GetFullPath(args[1]), deadline.Token);
+    return 0;
+}
 if (args.Length != 0)
 {
-    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--minimcp <path to minimcp.dll>]");
+    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--local | --folio PATH | --minimcp <path to minimcp.dll>]");
     return 2;
 }
 

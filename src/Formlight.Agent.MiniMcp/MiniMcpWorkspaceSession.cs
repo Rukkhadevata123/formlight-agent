@@ -2,10 +2,14 @@ using System.Net;
 using System.Text.Json;
 using Formlight.Agent.Core;
 using ModelContextProtocol;
+using Formlight.Agent.Tools;
+using Formlight.Execution.Patching;
+using Formlight.Execution.Processes;
+using ReadResult = Formlight.Execution.ReadResult;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
-namespace Formlight.Agent.Tools;
+namespace Formlight.Agent.MiniMcp;
 
 internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceTarget target, Guid sessionId)
     : IWorkspaceSession
@@ -15,10 +19,10 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceTarget 
 
     public WorkspaceTarget Target => target;
 
-    public Task<WorkspaceResult<FileRead>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
+    public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default)
     {
-        return ExecuteAsync<FileRead>("read_file", new()
+        return ExecuteAsync<ReadResult>("read_file", new()
         {
             ["path"] = path,
             ["start_line"] = startLine,
@@ -26,10 +30,10 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceTarget 
         }, false, cancellationToken);
     }
 
-    public Task<WorkspaceResult<BashOutput>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
+    public Task<WorkspaceResult<BashResult>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
         CancellationToken cancellationToken = default)
     {
-        return ExecuteAsync<BashOutput>("bash", new()
+        return ExecuteAsync<BashResult>("bash", new()
         {
             ["command"] = command,
             ["workdir"] = workdir,
@@ -37,8 +41,18 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceTarget 
         }, true, cancellationToken);
     }
 
+    public Task<WorkspaceResult<PatchApplyResult>> ApplyPatchAsync(string patch, bool dryRun,
+        CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync<PatchApplyResult>("apply_patch", new()
+        {
+            ["patch"] = patch,
+            ["dry_run"] = dryRun
+        }, !dryRun, cancellationToken, dryRun);
+    }
+
     private async Task<WorkspaceResult<T>> ExecuteAsync<T>(string name, Dictionary<string, object?> arguments,
-        bool mayWrite, CancellationToken token) where T : class
+        bool mayWrite, CancellationToken token, bool? dryRun = null) where T : class
     {
         ObjectDisposedException.ThrowIf(_close.IsValueCreated, this);
         token.ThrowIfCancellationRequested();
@@ -65,7 +79,7 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceTarget 
                 await _close.Value.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 reply = await pending;
             }
-            return MiniMcpResults.Decode<T>(reply, Target);
+            return MiniMcpResults.Decode<T>(reply, Target, dryRun);
         }
         catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
@@ -76,18 +90,18 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceTarget 
             or KeyNotFoundException or FormatException or InvalidOperationException)
         {
             return new(mayWrite ? ToolStatus.Uncertain : ToolStatus.Unavailable, null, null, null, null,
-                mayWrite ? "No verified command result. Check the workspace before retrying."
-                         : "No verified read result from MiniMcp.");
+                mayWrite ? "No verified execution result. Check the workspace before retrying."
+                         : "No verified result from MiniMcp.");
         }
     }
 
     private static async Task CloseAsync(McpClient client, Guid id)
     {
         using var timeout = new CancellationTokenSource(CloseTimeout);
-        var reply = await client.CallToolAsync("close_session", new Dictionary<string, object?>
+        var reply = await MiniMcpClient.CallAsync(client, "close_session", new Dictionary<string, object?>
         {
             ["session_id"] = id
-        }, cancellationToken: timeout.Token);
+        }, timeout.Token);
         if (!MiniMcpClient.Output(reply).GetProperty("closed").GetBoolean())
             throw new InvalidDataException("MiniMcp did not confirm session closure.");
     }

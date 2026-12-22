@@ -2,15 +2,17 @@
 
 [![CI](https://github.com/Rukkhadevata123/formlight-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Rukkhadevata123/formlight-agent/actions/workflows/ci.yml)
 
-Formlight Agent 是一个用 C# 编写的编程助手。它通过 Responses API 请求模型，由自己的 Agent 循环调度 [MiniMcp](https://github.com/Rukkhadevata123/formlight-minimcp) 的 `bash` 和 `read_file`，回答仓库问题。可以先用脚本化模型回放离线示例和真实工作区检查，这两种回放都无需模型密钥。
+Formlight Agent 是一个用 C# 编写的编程助手，通过 Responses API 请求模型。默认由 [Formlight.Execution](https://github.com/Rukkhadevata123/formlight-execution) 在本机直接执行 `read_file` 和 `bash`。已由 [MiniMcp](https://github.com/Rukkhadevata123/formlight-minimcp) 管理的工作区可以显式选择 MCP 连接。离线示例和工作区回放都无需模型密钥。
 
 日常交互界面规划为 Web。CLI 用于单次问答、自动化检查和脚本回放。完成返回 `0`，执行失败返回 `1`，用法错误返回 `2`，用户取消返回 `130`。
 
 ## 试试一批调用中有一项失败的情况
 
-在 Windows 或 Linux 上安装 .NET 11 SDK，在仓库根目录运行以下命令。首次构建需要还原 NuGet 包，之后两个 CLI 示例可以离线运行。
+在 Windows 或 Linux 上安装 .NET 11 SDK。将两个仓库检出到同一父目录，Agent 通过 `ProjectReference` 引用执行库。在 `formlight-agent` 根目录执行以下命令，已有同级检出的开发者可跳过克隆。首次构建需要还原 NuGet 包。
 
 ```sh
+git clone https://github.com/Rukkhadevata123/formlight-execution.git ../formlight-execution
+git -C ../formlight-execution checkout --detach cb6f6b449629c441b079ec4b5a8b1c73a7f73c6b
 dotnet build Formlight.Agent.slnx
 dotnet run --project src/Formlight.Agent.Cli --no-build -- --replay MixedBatch
 ```
@@ -37,7 +39,7 @@ dotnet run --project src/Formlight.Agent.Cli --no-build -- --replay CompleteCall
 
 **真实问答会消耗 API 额度。** 模型服务将收到问题和工具结果，其中可能包含源码。Bash 具有服务账号的文件和网络访问能力。提示词要求只查阅源码，无法限制操作系统权限。请使用允许发送给模型的仓库快照，并为执行端隔离凭据和其他私有数据。
 
-1. 单独启动 [MiniMcp v2.0.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.0.1) 的 `Local` 服务，登记要查阅的工作区。CLI 从指定的 MiniMcp 配置文件读取端口，并使用同目录的 `local-mcp-token` 访问回环地址。当前不接入 Cloudflare Access。
+1. 准备 Bash 和 Git。Windows 使用 Git Bash，Linux 还需要 `/usr/bin/setsid`。本机模式使用当前目录，也可传入 `--root PATH`。Agent 会在配置文件旁预留 `recovery` 目录。配置、密钥和恢复目录都应位于工作区外。
 2. 在仓库外创建 Agent 配置。默认路径为 Windows 的 `%LOCALAPPDATA%\Formlight.Agent\settings.json` 或 Linux 的 `$XDG_DATA_HOME/Formlight.Agent/settings.json`（通常在 `~/.local/share` 下）。也可以在问题之前用 `--settings PATH` 指定另一份可信配置。
 3. 将下面的占位值换成服务商提供的 HTTPS API 基址、支持 Responses 流式函数调用的模型 ID 和密钥文件路径。`apiKeyFile` 可以是绝对路径，也可以相对 Agent 配置目录。单独文件中只写密钥，限制目录和文件的访问权限。切换提供方时一起核对目标域名和密钥。
 
@@ -52,13 +54,27 @@ dotnet run --project src/Formlight.Agent.Cli --no-build -- --replay CompleteCall
 }
 ```
 
-可选的 `reasoningEffort` 按服务商支持的取值填写。SDK 会在基址下请求 `responses`。例如，假设 MiniMcp 已登记 `sample/main`，在 Agent 仓库根目录运行以下命令。
+可选的 `reasoningEffort` 按服务商支持的取值填写。SDK 会在基址下请求 `responses`。例如，在 Agent 仓库根目录查询一份本机快照。
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -- ask --root /path/to/snapshot "哪个测试覆盖发布冲突？请给出文件路径、行号和关键断言。"
+```
+
+同一目录只能有一个写入者。碰到占用时，选择其他 worktree，或显式连接拥有该目录的服务。Agent 不会自动切换执行端或重放命令。下面的命令适用于已经登记 `sample/main` 的服务。
+
+单独启动 [MiniMcp v2.0.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.0.1) 的 `Local` 服务，登记要查阅的工作区。CLI 从指定的 MiniMcp 配置文件读取端口，并使用同目录的 `local-mcp-token` 访问回环地址。当前不接入 Cloudflare Access。
 
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -- ask --project sample --workspace main --minimcp-config /path/to/minimcp/settings.json "哪个测试覆盖发布冲突？请给出文件路径、行号和关键断言。"
 ```
 
 标准输出提供最终回答，标准错误记录工具名、结果大小、读取范围、截断、退出码、请求数、用量和耗时。请核对引用和结论，成功退出只说明本轮正常结束。
+
+默认 CLI 包含可选的 MiniMcp 适配器。只需要本机执行时，可以单独发布 CLI，输出中不包含该适配器和 MCP SDK。
+
+```sh
+dotnet publish src/Formlight.Agent.Cli -c Release -p:IncludeMiniMcp=false --artifacts-path artifacts/local -o artifacts/local-cli
+```
 
 [Responses 适配器](src/Formlight.Agent.Models/ResponsesModelClient.cs)使用 OpenAI .NET SDK，不自动重试。每轮限时 3 分钟，允许 2–8 次模型请求，每次输出上限 1–8192 token。每次请求前检查问题、历史回答、工具参数和结果的总长度，上限为 96 Ki 个 UTF-16 代码单元。最后一次请求只发送问题和收集到的证据，不提供工具。模型可以提前回答。
 
@@ -97,8 +113,11 @@ dotnet run --project tests/Formlight.Agent.Checks --no-build
 
 ```sh
 dotnet build Formlight.Agent.slnx -c Release
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --local
 bash eng/check-minimcp.sh
 ```
+
+[本机检查](tests/Formlight.Agent.Checks/LocalChecks.cs)直接调用执行库。另可用 `--folio PATH` 对 Folio `29e4651` 的快照做确定性回放，核对测试注册、源码行和断言。这项检查使用预设回答，不评估模型的判断能力。
 
 [脚本](eng/check-minimcp.sh)将 [MiniMcp v2.0.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.0.1) 的框架依赖版下载到 `artifacts/`，校验 SHA-256 后解压 CLI。已有该版本时，可直接指定发布包里的 DLL，跳过下载。
 
@@ -108,13 +127,14 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --min
 
 [集成检查](tests/Formlight.Agent.Checks/MiniMcpChecks.cs)启动独立的本机服务，临时生成凭据、回环端口、恢复目录和两个带中文路径的项目，结束后移除测试目录。它不读取日用配置。Bash 仍以当前系统账号运行，临时目录只用于隔离测试数据。
 
-- [宿主](src/Formlight.Agent.Tools/MiniMcpClient.cs)在同一个 MCP 客户端上核对工作区和 Git 状态，为不同对话分别开会话。[工具](src/Formlight.Agent.Tools/WorkspaceTools.cs)只向模型提供 `read_file` 和 `bash`。项目、工作区和会话标识由适配器填写。
+- [宿主](src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)在同一个 MCP 客户端上核对工作区和 Git 状态，为不同对话分别开会话。[工具](src/Formlight.Agent.Tools/WorkspaceTools.cs)只向模型提供 `read_file` 和 `bash`。项目、工作区和会话标识由适配器填写。
 - [工作区回放](tests/Formlight.Agent.Checks/WorkspaceChecks.cs)交错读取同名文件，核对范围、换行、失败原因和调用 ID。Bash 返回 `Completed` 时仍须检查 `exitCode`，超时则保留已有输出和清理状态。
 - 取消执行中的请求会关闭该工作会话，等待排队或运行中的操作收尾。下一次任务由宿主新开会话。关闭回包丢失时，原命令的结果仍可单独核实。
 - 测试让命令向文件追加一次内容，再模拟回包丢失。Agent 将结果标为 `Uncertain`，跳过后续调用并中断本轮。测试检查文件只写入一次。认证失败或读取目标不符也会停止本轮。
+- [补丁对照](tests/Formlight.Agent.Checks/PatchChecks.cs)只在测试目录中启用 `apply_patch`，比较预演、写入、冲突、文件字节与测试输出。日常 `ask` 仍只提供读取和 Bash。
 
 ## 开发方向
 
-下一步从 MiniMcp 提取 `Formlight.Execution`，让两个产品共享执行代码。之后用同一批回放对照本机直接调用和 MCP 调用。CI 只使用模拟模型和临时凭据，不访问付费模型服务。
+下一步接入日常编辑、对话历史和中断续接。CI 只使用模拟模型和临时凭据，不访问付费模型服务。
 
 [MIT License](LICENSE)

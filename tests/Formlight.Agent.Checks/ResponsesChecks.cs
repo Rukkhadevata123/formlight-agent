@@ -10,9 +10,8 @@ namespace Formlight.Agent.Checks;
 
 internal static class ResponsesChecks
 {
-    internal static async Task AskWithWorkspace(string miniConfig, CancellationToken token)
+    internal static async Task AskWithWorkspace(string root, string[] selection, CancellationToken token)
     {
-        var root = Path.GetDirectoryName(miniConfig)!;
         var settings = Path.Combine(root, "model.json");
         var apiKeyFile = "arbitrary-file.secret";
         File.WriteAllText(Path.Combine(root, apiKeyFile), "dummy-fixture\n");
@@ -32,15 +31,14 @@ internal static class ResponsesChecks
         using var output = new StringWriter();
         using var error = new StringWriter();
         var code = await new AskCommand(http).RunAsync(
-            ["ask", "--project", "alpha", "--workspace", "main", "--minimcp-config", miniConfig,
-                "--settings", settings, "Find the guide."], output, error, token);
+            ["ask", .. selection, "--settings", settings, "Find the guide."], output, error, token);
         var trace = error.ToString();
         Expect(code == 0 && output.ToString().Trim() == "guide.txt:2" &&
             trace.Contains("Tokens 46 in, 14 out", StringComparison.Ordinal) &&
             trace.Contains("bash Completed", StringComparison.Ordinal) &&
             !trace.Contains("dummy-fixture", StringComparison.Ordinal), $"CLI answer or usage lost: {trace}");
         var first = fixture.Requests[0];
-        Expect(first.GetProperty("model").GetString() == "test-choice" &&
+        Expect(first.GetProperty("model").GetString() == "test-choice" && first.GetProperty("tools").GetArrayLength() == 2 &&
             first.GetProperty("tools")[1].GetProperty("parameters").GetProperty("required")[0].GetString() == "command",
             "Wrong model or Bash schema.");
         var input = fixture.Requests[1].GetProperty("input");

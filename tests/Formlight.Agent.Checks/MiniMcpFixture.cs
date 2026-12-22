@@ -9,16 +9,13 @@ using System.Text.Json;
 namespace Formlight.Agent.Checks;
 
 // Run the published CLI as a separate process. No user settings, tokens or registered roots.
-internal sealed class MiniMcpFixture(string cli) : IAsyncDisposable
+internal sealed class MiniMcpFixture(string cli, WorkspaceFixture files) : IAsyncDisposable
 {
-    private readonly DirectoryInfo _home = Directory.CreateTempSubdirectory("formlight-mcp-");
     private readonly string _credential = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private Process? _server;
     private Task? _logs;
 
-    internal string First => Path.Combine(_home.FullName, "工作区甲");
-    internal string Second => Path.Combine(_home.FullName, "工作区乙");
-    internal string Settings => Path.Combine(_home.FullName, "settings.json");
+    internal string Settings => Path.Combine(files.Home, "settings.json");
     internal Uri Endpoint { get; private set; } = null!;
 
     internal HttpClient CreateHttp(DelegatingHandler probe)
@@ -29,34 +26,19 @@ internal sealed class MiniMcpFixture(string cli) : IAsyncDisposable
         return http;
     }
 
-    internal async Task PrepareAsync(CancellationToken token)
+    internal void Prepare()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         Endpoint = new Uri($"http://127.0.0.1:{port}/mcp");
-        Seed(First, "甲");
-        Seed(Second, "乙");
-
-        var git = new ProcessStartInfo("git")
-        {
-            ArgumentList = { "init", "-q", "-b", "sample", First },
-            InheritedHandles = []
-        };
-        foreach (var key in git.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
-            git.Environment.Remove(key);
-        var status = await Process.RunAsync(git, token);
-        token.ThrowIfCancellationRequested();
-        if (status.ExitCode != 0)
-            throw new InvalidOperationException("Failed to initialize sample branch.");
-
         var settings = new
         {
             schemaVersion = 3,
             projects = new[]
             {
-                new { id = "alpha", workspaces = new[] { new { id = "main", root = First } } },
-                new { id = "beta", workspaces = new[] { new { id = "main", root = Second } } }
+                new { id = "alpha", workspaces = new[] { new { id = "main", root = files.First } } },
+                new { id = "beta", workspaces = new[] { new { id = "main", root = files.Second } } }
             },
             port,
             authentication = new { mode = "Local" },
@@ -66,17 +48,8 @@ internal sealed class MiniMcpFixture(string cli) : IAsyncDisposable
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        using var stream = new FileStream(Path.Combine(_home.FullName, "local-mcp-token"), options);
+        using var stream = new FileStream(Path.Combine(files.Home, "local-mcp-token"), options);
         stream.Write(Encoding.ASCII.GetBytes(_credential));
-    }
-
-    private static void Seed(string root, string label)
-    {
-        Directory.CreateDirectory(Path.Combine(root, "sub"));
-        File.WriteAllText(Path.Combine(root, "guide.txt"), $"title\n{label}\r\nend");
-        File.WriteAllText(Path.Combine(root, "notes.txt"), $"notes {label}");
-        File.WriteAllText(Path.Combine(root, ".env"), "PRIVATE");
-        File.WriteAllText(Path.Combine(root, "large.txt"), new string('z', 16001));
     }
 
     internal async Task StartAsync(CancellationToken token)
@@ -84,7 +57,7 @@ internal sealed class MiniMcpFixture(string cli) : IAsyncDisposable
         await StopAsync();
         var start = new ProcessStartInfo("dotnet")
         {
-            WorkingDirectory = _home.FullName,
+            WorkingDirectory = files.Home,
             ArgumentList = { cli, "run", "--config", "settings.json" },
             CreateNoWindow = true,
             InheritedHandles = [],
@@ -126,6 +99,5 @@ internal sealed class MiniMcpFixture(string cli) : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await StopAsync();
-        _home.Delete(recursive: true);
     }
 }

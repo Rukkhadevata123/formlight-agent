@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
 using Formlight.Agent.Core;
+using Formlight.Execution.Patching;
 
 namespace Formlight.Agent.Tools;
 
@@ -19,8 +20,15 @@ public static class WorkspaceTools
         RespectRequiredConstructorParameters = true
     };
 
+    private static readonly JsonSerializerOptions ToolJson = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter<PatchCommitState>() }
+    };
+
     private sealed record ReadArguments(string Path, int StartLine = 1, int? EndLine = null);
     private sealed record BashArguments(string Command, string Workdir = ".", int TimeoutSeconds = 30);
+
+    private sealed record PatchArguments(string Patch, bool DryRun);
 
     // Export the same constructor requirements and wire names used by Prepare.
     private static readonly JsonElement ReadSchema = Schema<ReadArguments>();
@@ -32,15 +40,16 @@ public static class WorkspaceTools
         return JsonSerializer.SerializeToElement(Arguments.GetJsonSchemaAsNode(typeof(T), options));
     }
 
-    /// <summary>Bind both tools to the same session for the lifetime of the turn.</summary>
-    public static IAgentTool[] Create(IWorkspaceSession session)
+    /// <summary>Patch dispatch is opt-in. Ordinary repository questions expose only read_file and bash.</summary>
+    public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false)
     {
-        return
+        IAgentTool[] tools =
         [
             ReadFile(async (path, start, end, token) =>
                 ForModel(await session.ReadFileAsync(path, start, end, token))),
             new BashTool(session)
         ];
+        return includePatch ? [.. tools, new PatchTool(session)] : tools;
     }
 
     /// <summary>Use the same validation for the offline reader and a real workspace.</summary>
@@ -57,8 +66,9 @@ public static class WorkspaceTools
             result.Outcome,
             result.Cleanup,
             result.Data,
-            result.Error
-        }, JsonSerializerOptions.Web));
+            result.Error,
+            result.Patch
+        }, ToolJson));
     }
 
     private static void ValidatePath(string path)
@@ -93,6 +103,21 @@ public static class WorkspaceTools
             return input.StartLine < 1 || input.EndLine < input.StartLine
                 ? throw new JsonException("Expected positive line numbers with end_line >= start_line.")
                 : token => read(input.Path, input.StartLine, input.EndLine, token);
+        }
+    }
+
+    private sealed class PatchTool(IWorkspaceSession session) : IAgentTool
+    {
+        public ToolDefinition Definition { get; } = new("apply_patch",
+            "Preview (dry_run=true) or commit (dry_run=false) one patch batch. Always inspect the diff before committing.",
+            Schema<PatchArguments>());
+
+        public ToolOperation Prepare(JsonElement arguments)
+        {
+            var input = arguments.Deserialize<PatchArguments>(Arguments)!;
+            return string.IsNullOrWhiteSpace(input.Patch) || Encoding.UTF8.GetByteCount(input.Patch) > 1024 * 1024
+                ? throw new JsonException("Expected a non-empty patch up to 1 MiB.")
+                : async token => ForModel(await session.ApplyPatchAsync(input.Patch, input.DryRun, token));
         }
     }
 

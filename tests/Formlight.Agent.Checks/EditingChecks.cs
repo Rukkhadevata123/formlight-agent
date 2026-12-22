@@ -277,4 +277,38 @@ internal static class EditingChecks
             error.ToString().Contains("Git branch", StringComparison.Ordinal), "Changed branch reached the model.");
         Console.WriteLine("PASS edit and ask via Responses, credential handling, context limits and offline history");
     }
+
+    internal static async Task PatchHistory()
+    {
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(default);
+        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
+        await using var session = await host.OpenAsync("alpha", "main");
+        var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
+        var model = new RecordingModel
+        {
+            Respond = request => request.Number switch
+            {
+                1 => Operation("apply_patch", Preview),
+                2 => [.. Enumerable.Range(1, 6).SelectMany(i => Call($"read{i}", """{"path":"guide.txt"}""")), new ResponseCompleted()],
+                3 => Operation("commit_patch", Commit(PreviewId(request))),
+                _ => [new TextDelta("Done."), new ResponseCompleted()]
+            }
+        };
+        Guid id;
+        using (var turn = store.Begin(session.Target, "Edit.", editing: true))
+        {
+            id = turn.Snapshot.ConversationId;
+            var result = await new AgentLoop(model, WorkspaceTools.Create(session, true)).RunAsync(turn);
+            Expect(result.Status == TurnStatus.Completed && File.Exists(Path.Combine(files.First, "Sample.cs")), "Edit failed.");
+        }
+        using var next = store.Begin(session.Target, "What changed?", resume: id);
+        var follow = new RecordingModel([new TextDelta("OK"), new ResponseCompleted()]);
+        await new AgentLoop(follow, []).RunAsync(next);
+        var prior = follow.Requests.Single().PriorContext;
+        Expect(!prior.Contains("apply_patch", StringComparison.Ordinal) && !prior.Contains("preview_id", StringComparison.Ordinal) &&
+            prior.Contains("Sample.cs", StringComparison.Ordinal) && prior.Contains("Committed", StringComparison.Ordinal) &&
+            prior.Contains("addedLines", StringComparison.Ordinal) && prior.Contains("diffMatchesPreview", StringComparison.Ordinal),
+            "Commit facts must stand alone after its preview leaves the history window.");
+    }
 }

@@ -48,6 +48,28 @@ internal static class PatchChecks
             && JsonElement.Parse(turn.Steps[0].Exchanges.Single().Result.Content)
                 .GetProperty("data").GetProperty("diff").GetString() == preview.Data!.Diff, "Model preview mismatch.");
 
+        const string remove = "*** Begin Patch\n*** Delete File: reviewed.txt\n*** End Patch";
+        var reviewedPath = Path.Combine(root, "reviewed.txt");
+        File.WriteAllText(reviewedPath, "before");
+        var stale = new RecordingModel
+        {
+            Respond = request =>
+            {
+                if (request.Number == 1)
+                    return [.. Call("preview", JsonSerializer.Serialize(new { patch = remove }), "apply_patch"), new ResponseCompleted()];
+                if (request.Number > 2)
+                    return [new TextDelta("Stopped."), new ResponseCompleted()];
+                File.WriteAllText(reviewedPath, "after");
+                var id = JsonElement.Parse(request.History[0].Exchanges.Single().Result.Content).GetProperty("callId");
+                return [.. Call("commit", JsonSerializer.Serialize(new { preview_id = id }), "commit_patch"), new ResponseCompleted()];
+            }
+        };
+        var guarded = await new AgentLoop(stale, tools).RunAsync("Delete.", token);
+        var refusal = guarded.Steps[1].Exchanges.Single().Result;
+        Expect(refusal.Status == ToolStatus.Failed && File.ReadAllText(reviewedPath) == "after" &&
+            refusal.Content.Contains(preview.Data!.Revision is null ? "cannot verify" : "Conflict", StringComparison.Ordinal),
+            "The adapter must not fall back to an unchecked write.");
+
         var applied = await session.ApplyPatchAsync(Edit, false, token);
         Expect(applied is
         {

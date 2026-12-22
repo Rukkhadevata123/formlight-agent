@@ -36,6 +36,10 @@ public sealed record ToolResult(ToolStatus Status, string Content)
     /// <summary>Optional shorter evidence for the model. The original receipt stays available for inspection.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CompactContent { get; init; }
+
+    /// <summary>Self-contained facts for later turns, where related calls may no longer be in context.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HistorySummary { get; init; }
 }
 
 /// <summary>An operation with validated arguments, ready for dispatch.</summary>

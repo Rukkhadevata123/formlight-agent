@@ -54,8 +54,11 @@ public sealed class AgentLoop
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(_limits.TurnSeconds), _clock);
             using var timeout = deadline.Token.Register(() => turn.Cancel(snapshot.TurnId, StopReason.TurnTimeout));
             result = await RunLoopAsync(snapshot.Prompt, turn, token);
-            if (result.Status == TurnStatus.Cancelled || result.Status == TurnStatus.Interrupted && turn.Cancellation.HasValue)
+            if (result.Status == TurnStatus.Cancelled ||
+                result is { Status: TurnStatus.Interrupted, StopReason: null } && turn.Cancellation.HasValue)
+            {
                 result = WithReason(result, turn.Cancellation ?? StopReason.UnknownCancellation);
+            }
             return result;
         }
         finally
@@ -151,12 +154,18 @@ public sealed class AgentLoop
             {
                 var text = response.Text;
                 var partial = text.Length == 0 ? null : new PartialAnswer(text, Usage: response.Completion?.Usage);
+                if (deadline.Reason is { } expired)
+                    return WithReason(new(TurnStatus.Interrupted, number, history, Partial: partial), expired);
                 if (cancellationToken.IsCancellationRequested)
                     return new(TurnStatus.Cancelled, number, history, Partial: partial);
-                var local = deadline.Token.IsCancellationRequested || error is OperationCanceledException;
-                var reason = local ? deadline.Reason :
-                    error is TimeoutException ? StopReason.TransportTimeout : StopReason.TransportFailure;
-                return WithReason(new(TurnStatus.Interrupted, number, history, local ? null : error.Message, partial), reason);
+                var reason = error switch
+                {
+                    OperationCanceledException => StopReason.UnknownCancellation,
+                    TimeoutException => StopReason.TransportTimeout,
+                    _ => StopReason.TransportFailure
+                };
+                return WithReason(new(TurnStatus.Interrupted, number, history,
+                    error is OperationCanceledException ? null : error.Message, partial), reason);
             }
             catch (InvalidDataException error)
             {

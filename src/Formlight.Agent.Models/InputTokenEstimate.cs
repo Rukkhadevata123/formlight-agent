@@ -10,7 +10,7 @@ internal static class InputTokenEstimate
 {
     private static readonly Lazy<Tokenizer> Encoding = new(() => TiktokenTokenizer.CreateForEncoding("o200k_base"));
 
-    internal static RequestPrepared Check(BinaryData request, int limit, CancellationToken token)
+    internal static RequestPrepared? MeasureWithinLimit(BinaryData request, int limit, CancellationToken token)
     {
         using var document = JsonDocument.Parse(request.ToMemory());
         var remaining = limit;
@@ -23,7 +23,7 @@ internal static class InputTokenEstimate
             var before = remaining;
             if (field.Name == "input")
             {
-                Consume(1);
+                remaining--;
                 foreach (var item in field.Value.EnumerateArray())
                 {
                     var start = remaining;
@@ -41,6 +41,8 @@ internal static class InputTokenEstimate
                     instructions = before - remaining;
             }
         }
+        if (remaining < 0)
+            return null;
         var effort = root.TryGetProperty("reasoning", out var options) && options.TryGetProperty("effort", out var value)
             ? value.GetString() : null;
         return new(instructions, tools, outputs, limit - remaining - instructions - tools - outputs,
@@ -48,8 +50,10 @@ internal static class InputTokenEstimate
 
         void Count(JsonElement value)
         {
+            if (remaining < 0)
+                return;
             // Account for item boundaries and field names. The actual framing is provider-specific.
-            Consume(1);
+            remaining--;
             switch (value.ValueKind)
             {
                 case JsonValueKind.Object:
@@ -72,22 +76,15 @@ internal static class InputTokenEstimate
         void CountText(ReadOnlySpan<char> text)
         {
             // Bound work on a single very long identifier and allow cancellation between chunks.
-            while (!text.IsEmpty)
+            while (!text.IsEmpty && remaining >= 0)
             {
                 token.ThrowIfCancellationRequested();
                 var length = Math.Min(text.Length, 4096);
                 if (length < text.Length && char.IsHighSurrogate(text[length - 1]))
                     length--;
-                Consume(Encoding.Value.CountTokens(text[..length]));
+                remaining -= Encoding.Value.CountTokens(text[..length]);
                 text = text[length..];
             }
-        }
-
-        void Consume(int count)
-        {
-            remaining -= count;
-            if (remaining < 0)
-                throw new InvalidDataException($"Estimated input exceeds {limit} tokens. Shorten the request or tool output.");
         }
     }
 }

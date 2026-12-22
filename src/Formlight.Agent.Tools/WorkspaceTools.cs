@@ -78,7 +78,8 @@ public static class WorkspaceTools
                 return result with
                 {
                     Content = redact(result.Content),
-                    CompactContent = result.CompactContent is { } compact ? redact(compact) : null
+                    CompactContent = result.CompactContent is { } compact ? redact(compact) : null,
+                    HistorySummary = result.HistorySummary is { } summary ? redact(summary) : null
                 };
             };
         }
@@ -140,7 +141,7 @@ public static class WorkspaceTools
 
     private sealed class PatchTool(IWorkspaceSession session) : IAgentTool
     {
-        private sealed record Preview(Guid Turn, Guid Id, string Patch, string Diff);
+        private sealed record Preview(Guid Turn, Guid Id, string Patch, string Diff, string? Revision);
         private Preview? _preview;
 
         public ToolDefinition Definition { get; } = new("apply_patch",
@@ -169,7 +170,10 @@ public static class WorkspaceTools
             _preview = null;
             var result = await session.ApplyPatchAsync(patch, true, token);
             if (result is { Status: ToolStatus.Completed, CallId: { } id, Data: { DryRun: true, Commit: null } data })
-                _preview = new(turn, id, patch, data.Diff);
+            {
+                _preview = new(turn, id, patch, data.Diff, data.Revision);
+                return ForModel(result with { Data = data with { Revision = null } });
+            }
             return ForModel(result);
         }
 
@@ -184,7 +188,9 @@ public static class WorkspaceTools
                 {
                     return new ToolResult(ToolStatus.Failed, "Use the latest successful apply_patch callId from an earlier response in this turn, once.");
                 }
-                var result = await session.ApplyPatchAsync(reviewed.Patch, false, token);
+                if (string.IsNullOrEmpty(reviewed.Revision))
+                    return new ToolResult(ToolStatus.Failed, "This execution host cannot verify a reviewed patch. Nothing was written. Do not bypass with Bash.");
+                var result = await session.ApplyPatchAsync(reviewed.Patch, false, token, reviewed.Revision);
                 var full = ForModel(result);
                 if (result is not
                     {
@@ -195,12 +201,30 @@ public static class WorkspaceTools
                     return full;
                 }
 
-                // Compare before filtering or truncation. The current files can differ from the preview.
+                // Keep the full receipt locally. Do not rely on the preview still being in the next turn's history.
                 var envelope = System.Text.Json.Nodes.JsonNode.Parse(full.Content)!;
                 var compact = envelope["data"]!.AsObject();
                 compact.Remove("diff");
                 compact["diffMatchesPreview"] = true;
-                return full with { CompactContent = envelope.ToJsonString() };
+                var summary = JsonSerializer.Serialize(new
+                {
+                    data.Commit.State,
+                    data.Commit.ChangeId,
+                    result.Patch?.RecordVerified,
+                    diffMatchesPreview = true,
+                    data.Statistics.AddedLines,
+                    data.Statistics.RemovedLines,
+                    fileCount = data.Changes.Length,
+                    files = data.Changes.Take(6).Select(file => new
+                    {
+                        file.Summary.Action,
+                        file.Summary.Path,
+                        file.Summary.MoveTo,
+                        file.Statistics.AddedLines,
+                        file.Statistics.RemovedLines
+                    })
+                }, ToolJson);
+                return full with { CompactContent = envelope.ToJsonString(), HistorySummary = summary };
             };
         }
     }

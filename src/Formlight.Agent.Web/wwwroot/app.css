@@ -345,7 +345,7 @@ textarea:focus { outline: none; }
 .cancel + .send { margin-left: 0; }
 .cancel .icon { fill: currentColor; }
 .delivery-hint { margin-left: .5rem; }
-.message-limit { display: flex; gap: 12px; justify-content: flex-end; padding-inline: 5px; }
+.message-limit { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: flex-end; padding-inline: 5px; }
 .follow-ups { max-height: min(8rem, 18dvh); overflow-y: auto; border-bottom: 1px solid var(--line); padding-bottom: 7px; margin: -4px 0 10px; }
 .follow-ups > div, .correction small { display: flex; gap: .7rem; align-items: center; }
 .follow-ups span { flex: 1; font-size: 13px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }

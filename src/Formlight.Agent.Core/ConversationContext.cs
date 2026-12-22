@@ -35,8 +35,11 @@ internal static class ConversationContext
                 text.Append("Incomplete draft, verify before continuing: ").AppendLine(Excerpt(partial.Text, 2048));
             foreach (var (call, output) in result.Steps.SelectMany(s => s.Exchanges).TakeLast(6))
             {
-                text.Append(call.Name).Append(' ').Append(output.Status).Append(' ')
-                    .Append(Excerpt(call.Arguments, 240)).Append(' ').AppendLine(Excerpt(output.CompactContent ?? output.Content, 480));
+                text.Append(call.Name).Append(' ').Append(output.Status).Append(' ');
+                if (output.HistorySummary is { } summary)
+                    text.AppendLine(Excerpt(summary, 720));
+                else
+                    text.Append(Excerpt(call.Arguments, 240)).Append(' ').AppendLine(Excerpt(output.CompactContent ?? output.Content, 480));
             }
             var part = Excerpt(text.ToString(), remaining);
             recent.Push(part);

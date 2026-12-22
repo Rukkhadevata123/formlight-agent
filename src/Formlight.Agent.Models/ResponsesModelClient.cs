@@ -99,7 +99,16 @@ public sealed class ResponsesModelClient : IModelClient
     {
         token.ThrowIfCancellationRequested();
         var options = CreateOptions(request);
-        yield return InputTokenEstimate.Check(ModelReaderWriter.Write(options), _maxInputTokens, token);
+        var prepared = InputTokenEstimate.MeasureWithinLimit(ModelReaderWriter.Write(options), _maxInputTokens, token);
+        // Only a standalone summary can omit arguments. Live continuations must keep the original tool pairs.
+        if (prepared is null && request.RemainingRequests == 0 &&
+            request.History.Any(step => step.Exchanges.Any(e => e.Call.Name == "apply_patch")))
+        {
+            options = CreateOptions(request, compactPatches: true);
+            prepared = InputTokenEstimate.MeasureWithinLimit(ModelReaderWriter.Write(options), _maxInputTokens, token);
+        }
+        yield return prepared ?? throw new InvalidDataException(
+            $"Estimated input exceeds {_maxInputTokens} tokens. Shorten the request or tool output.");
         await using var stream = await _client.CreateResponseStreamingAsync(options, token);
         var state = new ResponsesStream();
         var published = new PublishedReasoning(_apiKey);
@@ -156,7 +165,7 @@ public sealed class ResponsesModelClient : IModelClient
             usage.OutputTokenDetails?.ReasoningTokenCount is > 0 and var reasoning ? reasoning : null);
     }
 
-    private CreateResponseOptions CreateOptions(ModelRequest request)
+    private CreateResponseOptions CreateOptions(ModelRequest request, bool compactPatches = false)
     {
         var options = new CreateResponseOptions
         {
@@ -184,7 +193,7 @@ public sealed class ResponsesModelClient : IModelClient
                 conclusion when available. State any uncertainty. Do not request further actions.
                 """;
             AddPriorContext(options, request);
-            options.InputItems.Add(ResponseItem.CreateUserMessageItem(SummaryInput(request)));
+            options.InputItems.Add(ResponseItem.CreateUserMessageItem(SummaryInput(request, compactPatches)));
             return options;
         }
 
@@ -268,7 +277,7 @@ public sealed class ResponsesModelClient : IModelClient
         return root.ToJsonString();
     }
 
-    private static string SummaryInput(ModelRequest request)
+    private static string SummaryInput(ModelRequest request, bool compactPatches)
     {
         var input = new StringBuilder(request.Prompt).AppendLine();
         foreach (var instruction in request.Instructions)
@@ -278,7 +287,13 @@ public sealed class ResponsesModelClient : IModelClient
         {
             foreach (var (call, result) in step.Exchanges)
             {
-                input.Append(call.Name).Append(' ').AppendLine(call.Arguments);
+                var arguments = call.Arguments;
+                if (compactPatches && call.Name == "apply_patch" &&
+                    JsonElement.Parse(arguments).TryGetProperty("patch", out var patch))
+                {
+                    arguments = JsonSerializer.Serialize(new { patchOmitted = true, patchBytes = Encoding.UTF8.GetByteCount(patch.GetString()!) });
+                }
+                input.Append(call.Name).Append(' ').AppendLine(arguments);
                 input.Append(result.Status).Append(' ').AppendLine(ModelOutput(result));
             }
         }

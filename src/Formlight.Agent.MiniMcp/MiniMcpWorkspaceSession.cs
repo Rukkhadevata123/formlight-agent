@@ -42,13 +42,16 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding
     }
 
     public Task<WorkspaceResult<PatchApplyResult>> ApplyPatchAsync(string patch, bool dryRun,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? expectedRevision = null)
     {
-        return ExecuteAsync<PatchApplyResult>("apply_patch", new()
+        var arguments = new Dictionary<string, object?>
         {
             ["patch"] = patch,
             ["dry_run"] = dryRun
-        }, !dryRun, cancellationToken, dryRun);
+        };
+        if (expectedRevision is not null)
+            arguments["expected_revision"] = expectedRevision;
+        return ExecuteAsync<PatchApplyResult>("apply_patch", arguments, !dryRun, cancellationToken, dryRun);
     }
 
     private async Task<WorkspaceResult<T>> ExecuteAsync<T>(string name, Dictionary<string, object?> arguments,

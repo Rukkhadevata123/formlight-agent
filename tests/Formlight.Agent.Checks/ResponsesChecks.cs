@@ -222,10 +222,37 @@ internal static class ResponsesChecks
         using var http = new HttpClient(fixture);
         var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
         var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 3).RunAsync("Inspect");
-        Expect(result.Status == TurnStatus.Completed && !File.Exists(path), "The changed patch did not commit.");
+        Expect(result.Status == TurnStatus.Completed && File.Exists(path) && File.ReadAllText(path) == "after\n" &&
+            result.Steps[1].Exchanges.Single().Result.Status == ToolStatus.Failed,
+            "An earlier preview deleted a subsequent edit.");
         var evidence = fixture.Requests[2].GetProperty("input").GetRawText();
-        Expect(evidence.Contains("after", StringComparison.Ordinal) && !evidence.Contains("diffMatchesPreview", StringComparison.Ordinal),
-            "A changed commit diff cannot be deduplicated just because the patch text matched.");
+        Expect(evidence.Contains("Conflict", StringComparison.Ordinal) && !evidence.Contains("diffMatchesPreview", StringComparison.Ordinal),
+            "The conflict must reach the model as uncommitted evidence.");
+    }
+
+    internal static async Task LargePatchSummary()
+    {
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(default);
+        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
+        await using var session = await host.OpenAsync("alpha", "main");
+        const string file = "large-change.txt";
+        var line = string.Concat(Enumerable.Repeat("abc123 + large body ", 6000));
+        var patch = $"*** Begin Patch\n*** Add File: {file}\n+{line}\n*** End Patch";
+        var fixture = new ResponseFixture(ToolStream("preview", "apply_patch", JsonSerializer.Serialize(new { patch })),
+            Answer("Preview only."));
+        using var http = new HttpClient(fixture);
+        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture", maxInputTokens: 4096);
+        var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
+        using var turn = store.Begin(session.Target, "Preview.", editing: true);
+        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 2).RunAsync(turn);
+        Expect(result.Status == TurnStatus.Completed && fixture.Requests.Count == 2, $"Summary over budget: {result.Error}");
+        var summary = fixture.Requests[1].GetProperty("input").GetRawText();
+        var saved = store.Latest().Single().Result.Steps[0].Exchanges.Single();
+        Expect(summary.Contains("patchOmitted", StringComparison.Ordinal) && summary.Contains(file, StringComparison.Ordinal)
+            && !summary.Contains("*** Begin Patch", StringComparison.Ordinal) && !File.Exists(Path.Combine(files.First, file))
+            && JsonElement.Parse(saved.Call.Arguments).GetProperty("patch").GetString() == patch
+            && saved.Result.Content.Length > line.Length, "Lost preview evidence or trimmed local audit data.");
     }
 
     internal static async Task ResponsesStopBeforeDispatch()

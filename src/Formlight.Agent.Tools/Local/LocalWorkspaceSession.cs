@@ -27,9 +27,10 @@ internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession se
     }
 
     public Task<WorkspaceResult<PatchApplyResult>> ApplyPatchAsync(string patch, bool dryRun,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? expectedRevision = null)
     {
-        return ExecuteAsync(() => session.ApplyPatch(patch, dryRun, cancellationToken), static output => output, cancellationToken);
+        return ExecuteAsync(() => session.ApplyPatch(patch, dryRun, cancellationToken, expectedRevision),
+            static output => output, cancellationToken);
     }
 
     private async Task<WorkspaceResult<T>> ExecuteAsync<TValue, T>(Func<ExecutionCall<TValue>> start,

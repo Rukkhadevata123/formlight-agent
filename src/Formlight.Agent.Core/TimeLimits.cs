@@ -41,6 +41,9 @@ internal sealed class ModelDeadline : IDisposable
     private readonly CancellationTokenSource _request;
     private readonly CancellationTokenSource _idle;
     private readonly CancellationTokenSource _linked;
+    private readonly CancellationTokenRegistration _onRequest;
+    private readonly CancellationTokenRegistration _onIdle;
+    private int _first = -1;
     private readonly TimeSpan _silence;
 
     internal ModelDeadline(TimeLimits limits, TimeProvider clock, CancellationToken turn)
@@ -48,14 +51,21 @@ internal sealed class ModelDeadline : IDisposable
         _silence = TimeSpan.FromSeconds(limits.IdleSeconds);
         _request = new(TimeSpan.FromSeconds(limits.RequestSeconds), clock);
         _idle = new(_silence, clock);
-        _linked = CancellationTokenSource.CreateLinkedTokenSource(turn, _request.Token, _idle.Token);
+        _linked = CancellationTokenSource.CreateLinkedTokenSource(turn);
+        _onRequest = _request.Token.Register(() => Expire(StopReason.RequestTimeout));
+        _onIdle = _idle.Token.Register(() => Expire(StopReason.StreamIdle));
+
+        // The provider can take time to unwind after cancellation. Capture the trigger now.
+        void Expire(StopReason reason)
+        {
+            if (!turn.IsCancellationRequested && Interlocked.CompareExchange(ref _first, (int)reason, -1) == -1)
+                _ = _linked.CancelAsync();
+        }
     }
 
     internal CancellationToken Token => _linked.Token;
 
-    // If both timers fired before the stream unwound, prefer the absolute limit.
-    internal StopReason Reason => _request.IsCancellationRequested ? StopReason.RequestTimeout
-        : _idle.IsCancellationRequested ? StopReason.StreamIdle : StopReason.UnknownCancellation;
+    internal StopReason? Reason => Volatile.Read(ref _first) is >= 0 and var first ? (StopReason)first : null;
 
     internal void Observe(ModelEvent item)
     {
@@ -68,6 +78,8 @@ internal sealed class ModelDeadline : IDisposable
 
     public void Dispose()
     {
+        _onRequest.Dispose();
+        _onIdle.Dispose();
         _linked.Dispose();
         _idle.Dispose();
         _request.Dispose();

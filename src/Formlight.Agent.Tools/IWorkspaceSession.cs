@@ -29,9 +29,9 @@ public interface IWorkspaceSession : IAsyncDisposable
     Task<WorkspaceResult<BashResult>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Explicitly choose between previewing and committing a patch.</summary>
+    /// <summary>Pass the preview revision when committing a reviewed patch.</summary>
     Task<WorkspaceResult<PatchApplyResult>> ApplyPatchAsync(string patch, bool dryRun,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, string? expectedRevision = null);
 }
 
 /// <summary>Dispatch status and the execution facts actually received. Missing facts stay unknown.</summary>

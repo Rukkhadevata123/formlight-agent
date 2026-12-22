@@ -26,7 +26,7 @@
             {
                 <span>@(_queue ? "下一轮" : "追加本轮") · @(_queue ? Active.Turn.FollowUps.Length : Active.Turn.Instructions.Length)/@TurnRecord.MessageLimit 条</span>
             }
-            <span>@(Remaining < 0 ? $"超出 {-Remaining:N0} 个字符" : $"还可输入 {Remaining:N0} 个字符")</span>
+            <span>@(Remaining < 0 ? $"超出 {-Remaining:N0} 个字符，草稿已保留" : $"还可输入 {Remaining:N0} 个字符")</span>
         </small>
     }
     <div class="toolbar">
@@ -143,6 +143,11 @@
     {
         if (Disabled || queue && Active is null || !queue && Active?.CanSteer == false)
             return;
+        if (queue && Active is not null && Prompt.Trim().Length > Active.Turn.Remaining(true))
+        {
+            _queue = true;
+            return;
+        }
         if (Selected is null && Active is null)
         {
             await Manage.InvokeAsync();

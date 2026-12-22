@@ -251,8 +251,13 @@ document.querySelector('.panel form').requestSubmit()
     $null = Invoke-BrowserCommand $a Input.dispatchKeyEvent @{type='keyDown';key='Enter';code='Enter';windowsVirtualKeyCode=13;modifiers=1}
     $null = Invoke-BrowserCommand $a Input.dispatchKeyEvent @{type='keyUp';key='Enter';code='Enter';windowsVirtualKeyCode=13}
     Wait-PageState $b "document.querySelector('.follow-ups')?.innerText.includes('再看测试')"
+    $null = Invoke-Page $b "var existing=document.querySelector('textarea');existing.value='x'.repeat(8190);existing.dispatchEvent(new Event('input',{bubbles:true}))"
+    Wait-PageState $b "document.querySelector('.message-limit')?.textContent.includes('还可输入 2 ')"
     $null = Invoke-Page $b "document.querySelector('.follow-ups .withdraw').click()"
-    Wait-PageState $b "document.querySelector('textarea').value==='再看测试' && !document.querySelector('.follow-ups')"
+    Wait-PageState $b "existing.value==='x'.repeat(8190)+'\n\n再看测试' && !document.querySelector('.follow-ups') && document.querySelector('.send').disabled && document.querySelector('.message-limit.danger')?.innerText.includes('超出 4 ')"
+    $null = Invoke-Page $b "existing.value=existing.value.slice(8192);existing.dispatchEvent(new Event('input',{bubbles:true}))"
+    Wait-PageState $b "document.querySelector('textarea').value==='再看测试' && !!document.querySelector('.send:enabled')"
+    'PASS withdrawing into a long mobile draft preserves both texts, reports overflow and allows editing'
     $null = Invoke-Page $b "document.querySelector('.queue').click()"
     Wait-PageState $b "document.querySelector('.queue').ariaPressed==='true'"
     Send-Prompt $b '再看离线测试'

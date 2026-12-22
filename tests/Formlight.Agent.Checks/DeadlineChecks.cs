@@ -48,6 +48,7 @@ internal static class DeadlineChecks
         await CheckAsync(new(), StopReason.HostShutdown);
         await CheckAsync(new(), StopReason.User);
         await CheckAsync(new(), StopReason.TransportTimeout);
+        await CheckAsync(new(120, 115, 100), StopReason.StreamIdle);
     }
 
     private static async Task CheckAsync(TimeLimits limits, StopReason? expected)
@@ -98,6 +99,8 @@ internal static class DeadlineChecks
             {
                 yield return new TextDelta("");
                 clock.Advance(40);
+                // A late request and turn deadline during stream disposal must not replace the first cause.
+                clock.Advance(15);
             }
             else
             {

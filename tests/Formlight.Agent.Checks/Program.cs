@@ -88,6 +88,8 @@ if (args.Length != 0)
     (nameof(ResponsesChecks.ResponsesRoundTrip), ResponsesChecks.ResponsesRoundTrip),
     (nameof(ResponsesChecks.RequestMeasurements), ResponsesChecks.RequestMeasurements),
     (nameof(ResponsesChecks.ChangedDiffIsEvidence), ResponsesChecks.ChangedDiffIsEvidence),
+    (nameof(ResponsesChecks.LargePatchSummary), ResponsesChecks.LargePatchSummary),
+    (nameof(EditingChecks.PatchHistory), EditingChecks.PatchHistory),
     (nameof(ResponsesChecks.FinalRequestIsAnswerOnly), ResponsesChecks.FinalRequestIsAnswerOnly),
     (nameof(ResponsesChecks.IncompleteAnswer), ResponsesChecks.IncompleteAnswer),
     (nameof(ResponsesChecks.ResponsesBounds), ResponsesChecks.ResponsesBounds),

@@ -75,7 +75,7 @@ internal static class DeskChecks
         catch (InvalidDataException) { }
     }
 
-    private static async Task FinishedAsync(AgentDesk desk, Guid id, CancellationToken token)
+    internal static async Task FinishedAsync(AgentDesk desk, Guid id, CancellationToken token)
     {
         await foreach (var _ in desk.Updates.WatchAsync(token))
         {

@@ -257,6 +257,25 @@ true
     Save-View $a 'completed'
     Save-View $b 'completed-mobile'
     'PASS both tabs rejoin one background build after turn completion, authenticated logs and DLL'
+    $null = Invoke-BrowserCommand $a Page.navigate @{url=$url}
+    Wait-PageState $a "!!document.querySelector('.welcome')"
+    Send-Prompt $a '请检查 nurbs-grid.json 中的位置误差、法向夹角和折痕。'
+    Wait-PageState $a "!!document.querySelector('.facts') && document.querySelectorAll('.prose tbody tr').length===2"
+    $thread = Invoke-Page $a 'location.href'
+    $null = Invoke-BrowserCommand $b Page.navigate @{url=$thread}
+    $geometry = Get-Content -Raw -LiteralPath (Join-Path $root 'nurbs-grid.json') | ConvertFrom-Json
+    foreach ($tab in $a,$b) {
+        Wait-PageState $tab "document.querySelectorAll('.prose tbody tr').length===2 && document.documentElement.scrollWidth<=innerWidth"
+        $cells = Invoke-Page $tab "Array.from(document.querySelectorAll('.prose td'), td=>td.innerText)"
+        if ($cells.Count -ne 8 -or $cells[1] -ne '2.75169E-06 mm' -or $cells[2] -ne '(3.25, 1)' -or
+            $cells[5] -ne '1.73358E-05°' -or $cells[6] -ne '(3.25, -1)' -or
+            !(Invoke-Page $tab "document.body.innerText.includes('$($geometry.normal.unavailable) 个点')")) {
+            throw 'Incorrect recorded OCCT/Slang results'
+        }
+    }
+    Save-View $a 'geometry'
+    Save-View $b 'geometry-mobile'
+    'PASS recorded OCCT/Slang units, extrema and crease count in desktop and mobile views'
 }
 finally {
     foreach ($client in $clients) { $client.Dispose() }

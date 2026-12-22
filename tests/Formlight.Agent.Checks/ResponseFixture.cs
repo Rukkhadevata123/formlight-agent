@@ -9,6 +9,7 @@ namespace Formlight.Agent.Checks;
 internal sealed class ResponseFixture(params string[] streams) : HttpMessageHandler
 {
     internal List<JsonElement> Requests { get; } = [];
+    internal Func<JsonElement, string>? Respond { get; init; }
     internal Uri Endpoint { get; init; } = new("https://provider.invalid/api/responses");
     internal string Credential { get; set; } = "dummy-fixture";
     internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
@@ -20,10 +21,10 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
         var body = await request.Content!.ReadAsStringAsync(token);
         Expect(!body.Contains(Credential, StringComparison.Ordinal), "Credential in model request body.");
         Requests.Add(JsonElement.Parse(body));
-        Expect(Requests.Count <= streams.Length, "Unexpected request or retry.");
+        Expect(Respond is not null || Requests.Count <= streams.Length, "Unexpected request or retry.");
         return new HttpResponseMessage(Status)
         {
-            Content = new StringContent(streams[Requests.Count - 1], Encoding.UTF8,
+            Content = new StringContent(Respond?.Invoke(Requests[^1].GetProperty("input")) ?? streams[Requests.Count - 1], Encoding.UTF8,
                 Status == HttpStatusCode.OK ? "text/event-stream" : "application/json")
         };
     }

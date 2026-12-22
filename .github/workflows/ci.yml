@@ -46,6 +46,8 @@ jobs:
         run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --local
       - name: Reconnect to background builds
         run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --jobs
+      - name: Replay the recorded OCCT and Slang comparison through CLI and Web
+        run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --geometry
       - name: Check the Blazor host in two isolated Chrome tabs
         if: runner.os == 'Windows'
         shell: pwsh

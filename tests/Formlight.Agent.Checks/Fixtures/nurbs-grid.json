@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "surface": "analytic-rational-v1",
+  "device": "NVIDIA GeForce RTX 4050 Laptop GPU",
+  "vulkan": "1.4.357",
+  "driver": 2605432832,
+  "occt": "8.0.1",
+  "slang": "2026.22.1",
+  "uSegments": 24,
+  "vSegments": 16,
+  "samples": 425,
+  "position": {
+    "unit": "mm",
+    "max": {
+      "value": 2.7516949747029573E-06,
+      "u": 3.25,
+      "v": 1
+    },
+    "rms": 6.155410864629953E-07,
+    "tolerance": 0.0001
+  },
+  "normal": {
+    "unit": "deg",
+    "max": {
+      "value": 1.7335820866473037E-05,
+      "u": 3.25,
+      "v": -1
+    },
+    "tolerance": 0.001,
+    "compared": 400,
+    "unavailable": 25,
+    "mismatches": 0
+  },
+  "passed": true
+}

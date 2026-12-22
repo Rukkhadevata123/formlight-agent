@@ -107,6 +107,7 @@ internal static class ProviderChecks
         Directory.CreateDirectory(root);
         File.WriteAllText(Path.Combine(root, "guide.txt"), "The entry point is Program.cs.");
         JobChecks.Project(root);
+        GeometryChecks.CopyReport(root);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         await AgentServer.RunAsync(["--root", root, "--settings", "settings.json", "--port", port],
             new BrowserTransport(), deadline.Token);
@@ -122,7 +123,11 @@ internal static class ProviderChecks
             var body = JsonElement.Parse(await request.Content!.ReadAsStringAsync(token));
             var input = body.GetProperty("input");
             string stream;
-            if (input.GetRawText().Contains("background-build", StringComparison.Ordinal))
+            if (input.GetRawText().Contains("nurbs-grid.json", StringComparison.Ordinal))
+            {
+                stream = GeometryChecks.Reply(input);
+            }
+            else if (input.GetRawText().Contains("background-build", StringComparison.Ordinal))
             {
                 stream = input.EnumerateArray().Any(i => i.TryGetProperty("call_id", out _))
                     ? Answer("已提交后台构建，可在任务卡片查看进度。")

@@ -5,6 +5,7 @@
   <ItemGroup>
     <None Update="Fixtures/nurbs-grid.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Formlight.Agent.Core/Formlight.Agent.Core.csproj" />
+    <ProjectReference Include="../../src/Formlight.Agent.Hosting/Formlight.Agent.Hosting.csproj" />
     <ProjectReference Include="../../src/Formlight.Agent.Models/Formlight.Agent.Models.csproj" />
     <ProjectReference Include="../../src/Formlight.Agent.Tools/Formlight.Agent.Tools.csproj" />
     <ProjectReference Include="../../src/Formlight.Agent.Web/Formlight.Agent.Web.csproj" />

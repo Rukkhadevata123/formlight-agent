@@ -20,13 +20,25 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
         Expect(request.Headers.Authorization?.ToString() == $"Bearer {Credential}", "Wrong model credential.");
         var body = await request.Content!.ReadAsStringAsync(token);
         Expect(!body.Contains(Credential, StringComparison.Ordinal), "Credential in model request body.");
-        Requests.Add(JsonElement.Parse(body));
-        Expect(Respond is not null || Requests.Count <= streams.Length, "Unexpected request or retry.");
+        var payload = JsonElement.Parse(body);
+        int index;
+        lock (Requests)
+        {
+            index = Requests.Count;
+            Requests.Add(payload);
+        }
+        Expect(Respond is not null || index < streams.Length, "Unexpected request or retry.");
         return new HttpResponseMessage(Status)
         {
-            Content = new StringContent(Respond?.Invoke(Requests[^1].GetProperty("input")) ?? streams[Requests.Count - 1], Encoding.UTF8,
+            Content = new StringContent(Respond?.Invoke(payload) ?? streams[index], Encoding.UTF8,
                 Status == HttpStatusCode.OK ? "text/event-stream" : "application/json")
         };
+    }
+
+    internal static string ToolStream(string id, string name, string arguments)
+    {
+        var item = Function(id, name, arguments);
+        return Start(0, id, name) + Finish(0, item) + Completed(item);
     }
 
     internal static string Event(object value)

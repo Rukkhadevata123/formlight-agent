@@ -1,3 +1,4 @@
+using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
 using Formlight.Execution;
 
@@ -6,8 +7,9 @@ namespace Formlight.Agent.Web.Hosting;
 internal sealed record Checkout(string Id, string Name, string Identity);
 
 internal sealed record WebOptions(int Port, WorkspaceCatalog Catalog, Checkout[] Checkouts,
-    ProviderCatalog Providers, string Conversations)
+    ProviderCatalog Providers, AgentHome Home)
 {
+    internal string Conversations => Home.Conversations;
     internal const string Usage = "Formlight.Agent.Web --root PATH [--workspace ID PATH]... [--settings PATH] [--port PORT]";
 
     internal static async Task<WebOptions> LoadAsync(string[] args, CancellationToken token)
@@ -39,22 +41,18 @@ internal sealed record WebOptions(int Port, WorkspaceCatalog Catalog, Checkout[]
 
         if (roots.Count == 0)
             throw new InvalidDataException(Usage);
-        file ??= ProviderCatalog.DefaultPath;
-        var providers = new ProviderCatalog(file);
-        var home = Path.GetDirectoryName(file)!;
-        var vault = Path.Combine(home, "credentials");
-        var conversations = Path.Combine(home, "conversations");
-        if (roots.Any(root => ProjectWorkspace.ContainsPath(conversations, root.Path) || ProjectWorkspace.ContainsPath(vault, root.Path)))
+        var home = new AgentHome(file ?? ProviderCatalog.DefaultPath);
+        var providers = home.OpenProviders();
+        if (roots.Any(root => home.IsPrivateDirectory(root.Path)))
             throw new InvalidDataException("Choose workspaces outside conversation storage.");
         var projects = roots.Select(r => new ProjectDefinition(new(r.Id), [new(new("main"), r.Path)]));
-        var catalog = await WorkspaceCatalog.CreateAsync(projects, Path.Combine(home, "recovery"), token,
-            [.. providers.ProtectedPaths(), conversations]);
+        var catalog = await home.CreateCatalogAsync(projects, providers.ProtectedPaths(), token);
         var choices = catalog.Targets.Select(target =>
         {
             var directory = catalog.GetWorkspace(target.Key);
             var identity = directory.Identity;
             return new Checkout(target.Key.ProjectId, Path.GetFileName(directory.Root), $"{identity.Device:X16}-{identity.File:X16}");
         }).ToArray();
-        return new(port, catalog, choices, providers, conversations);
+        return new(port, catalog, choices, providers, home);
     }
 }

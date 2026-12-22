@@ -2,8 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
-using Formlight.Agent.Web.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
 using static Formlight.Agent.Checks.ReplayFixture;
 using static Formlight.Agent.Checks.ResponseFixture;
 
@@ -122,9 +120,8 @@ internal static class GeometryChecks
             CopyProbe(build, files.First);
 
         var settings = Path.Combine(files.Home, "settings.json");
-        var options = await WebOptions.LoadAsync(["--settings", settings, "--root", files.First], token);
-        options.Providers.Save("fixture", "https://provider.invalid/api", "test", "dummy-fixture", false, true);
-        var cli = new ResponseFixture { Respond = input => Reply(input, build is not null) };
+        var options = await DeskFixture.ConfigureAsync(settings, token, "--root", files.First);
+        var cli = new ResponseFixture { Respond = body => Reply(body.GetProperty("input"), build is not null) };
         using var http = new HttpClient(cli);
         using var output = new StringWriter();
         using var errors = new StringWriter();
@@ -135,10 +132,10 @@ internal static class GeometryChecks
         var reference = JsonSerializer.Deserialize<Report>(original, Json)!;
         Verify(reference);
 
-        var web = new ResponseFixture { Respond = input => Reply(input) };
-        await using var desk = new AgentDesk(options, web, new DeskChecks.Lifetime(), NullLogger<AgentDesk>.Instance);
+        var web = new ResponseFixture { Respond = body => Reply(body.GetProperty("input")) };
+        await using var desk = DeskFixture.Open(options, web);
         var id = await desk.StartAsync(new(Question, "local", desk.Providers.Choices().Single().Label, false, null, null, false));
-        await DeskChecks.FinishedAsync(desk, id, token);
+        await DeskFixture.FinishedAsync(desk, id, token);
         var records = new ConversationStore(options.Conversations).Latest().ToArray();
         Expect(records.Length == 2 && web.Requests.Count == 2 && output.ToString().TrimEnd() == Summary(reference),
             "Expected two independent turns over the same report.");

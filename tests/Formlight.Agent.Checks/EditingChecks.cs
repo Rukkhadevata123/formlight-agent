@@ -119,12 +119,6 @@ internal static class EditingChecks
         return JsonElement.Parse(result.Steps[index].Exchanges.Single().Result.Content).GetProperty("data");
     }
 
-    private static string Stream(string id, string name, string arguments)
-    {
-        var item = Function(id, name, arguments);
-        return Start(0, id, name) + Finish(0, item) + Completed(item);
-    }
-
     internal static async Task CliAsync(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
@@ -143,8 +137,8 @@ internal static class EditingChecks
         string[] select = ["--root", files.First, "--settings", settings];
         // Probe with a temporary credential only. Bash can read same-account files outside the checkout.
         var command = """{"command":"test -z \"$FORMLIGHT_TEST_KEY\" && cat ../credential; cat large.txt; echo tail-marker; exit 7"}""";
-        var fixture = new ResponseFixture(Stream("preview", "apply_patch", Edit(true)),
-            Stream("commit", "apply_patch", Edit(false)), Stream("check", "bash", command),
+        var fixture = new ResponseFixture(ToolStream("preview", "apply_patch", Edit(true)),
+            ToolStream("commit", "apply_patch", Edit(false)), ToolStream("check", "bash", command),
             Answer("Updated Sample.cs. Test failed."), Answer("Second turn."));
         using var http = new HttpClient(fixture);
         var cli = new AskCommand(http);

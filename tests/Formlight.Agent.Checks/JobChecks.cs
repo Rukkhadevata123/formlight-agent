@@ -3,7 +3,6 @@ using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Web.Hosting;
 using Formlight.Agent.Web.Hosting.Jobs;
-using Microsoft.Extensions.Logging.Abstractions;
 using static Formlight.Agent.Checks.ReplayFixture;
 using static Formlight.Agent.Checks.ResponseFixture;
 
@@ -45,21 +44,14 @@ internal static class JobChecks
 
     internal static string StartJob(string command = Build, string? artifact = Artifact)
     {
-        var call = Function("build", "start_job", JsonSerializer.Serialize(new { command, artifact }));
-        return Start(0, "build", "start_job") + Finish(0, call) + Completed(call);
-    }
-
-    private static async Task WaitAsync(Func<bool> condition, CancellationToken token)
-    {
-        while (!condition())
-            await Task.Delay(50, token);
+        return ToolStream("build", "start_job", JsonSerializer.Serialize(new { command, artifact }));
     }
 
     internal static async Task<JobRecord> SubmittedAsync(AgentDesk desk, string project, CancellationToken token)
     {
         var id = await desk.StartAsync(new("Build", project, desk.Providers.Choices().Single().Label,
             true, null, null, false));
-        await WaitAsync(() => desk.Current(id) is null, token);
+        await DeskFixture.FinishedAsync(desk, id, token);
         var turn = desk.Read(id, 1).Single();
         Expect(turn.Result.Status == TurnStatus.Completed, $"Turn did not finish: {turn.Result.Error}");
         var exchange = turn.Result.Steps.First().Exchanges.Single();
@@ -76,42 +68,39 @@ internal static class JobChecks
         Project(files.First);
         Project(files.Second);
         File.WriteAllText(Path.Combine(files.Second, "continue"), "");
-        var options = await WebOptions.LoadAsync(["--settings", Path.Combine(files.Home, "settings.json"),
-            "--workspace", "first", files.First, "--workspace", "second", files.Second], token);
-        options.Providers.Save("fixture", "https://provider.invalid/api", "test", "dummy-fixture", false, true);
-        var query = Function("status", "job_status", "{}");
+        var options = await DeskFixture.ConfigureAsync(Path.Combine(files.Home, "settings.json"), token,
+            "--workspace", "first", files.First, "--workspace", "second", files.Second);
         var responses = new ResponseFixture(StartJob(), Answer("accepted"),
             StartJob("touch should-not-run", null), Answer("waiting"),
-            StartJob(), Answer("second"), Start(0, "status", "job_status") + Finish(0, query) + Completed(query), Answer("done"));
-        var log = NullLogger<AgentDesk>.Instance;
+            StartJob(), Answer("second"), ToolStream("status", "job_status", "{}"), Answer("done"));
         JobRecord first;
-        await using (var desk = new AgentDesk(options, responses, new DeskChecks.Lifetime(), log))
+        await using (var desk = DeskFixture.Open(options, responses))
         {
             first = await SubmittedAsync(desk, "first", token);
             JobRecord Read(JobRecord job)
             {
                 return desk.Jobs.Read(job.ConversationId, job.OperationId)!;
             }
-            await WaitAsync(() => Read(first).Stdout.Since(0).Text.Contains("BUILD_GATE", StringComparison.Ordinal), token);
+            await DeskFixture.WaitAsync(desk, () => Read(first).Stdout.Since(0).Text.Contains("BUILD_GATE", StringComparison.Ordinal), token);
             var timer = Stopwatch.StartNew();
             var live = Read(first);
             Expect(live is { Active: true, RunId: not null, CallId: not null, SessionNumber: > 0 }, "Missing live call.");
             Console.WriteLine($"RUN {first.JobId} blocked in CoreCompile after turn {first.TurnId}");
-            DeskChecks.RejectDelete(() => desk.Delete(desk.Threads().Single()));
+            DeskFixture.RejectDelete(() => desk.Delete(desk.Threads().Single()));
             var queued = await SubmittedAsync(desk, "first", token);
-            await WaitAsync(() => Read(queued).Phase == "Queued", token);
+            await DeskFixture.WaitAsync(desk, () => Read(queued).Phase == "Queued", token);
             Expect(!desk.Jobs.Cancel(first.ConversationId, queued.OperationId, queued.JobId) &&
                 !desk.Jobs.Cancel(queued.ConversationId, queued.OperationId, first.JobId) &&
                 desk.Jobs.Cancel(queued.ConversationId, queued.OperationId, queued.JobId), "Cross-job cancel.");
-            await WaitAsync(() => !Read(queued).Active, token);
+            await DeskFixture.WaitAsync(desk, () => !Read(queued).Active, token);
             Expect(Read(queued) is { Outcome: "Cancelled", Cleanup: "NotStarted" }, "Queued job ran.");
             var other = await SubmittedAsync(desk, "second", token);
-            await WaitAsync(() => !Read(other).Active, token);
+            await DeskFixture.WaitAsync(desk, () => !Read(other).Active, token);
             Expect(Read(other) is { ExitCode: 0, ArtifactBytes: > 0 } && Read(first).Active, "Other build blocked.");
             if (longBuild)
                 await Task.Delay(TimeSpan.FromSeconds(185), token);
             File.WriteAllText(Path.Combine(files.First, "continue"), "");
-            await WaitAsync(() => !Read(first).Active, token);
+            await DeskFixture.WaitAsync(desk, () => !Read(first).Active, token);
             var complete = Read(first);
             var (Text, Gap) = complete.Stdout.Since(live.Stdout.Cursor);
             Expect(complete is { Outcome: "Completed", ExitCode: 0, Cleanup: "Complete", ArtifactBytes: > 0 } &&
@@ -122,12 +111,12 @@ internal static class JobChecks
             Console.WriteLine($"PASS isolated builds and queued cancellation, elapsed {timer.Elapsed}, {complete.ArtifactBytes} bytes");
             var follow = await desk.StartAsync(new("Check status", "first", desk.Providers.Choices().Single().Label,
                 false, first.ConversationId, first.TurnId, false));
-            await WaitAsync(() => desk.Current(follow) is null, token);
+            await DeskFixture.FinishedAsync(desk, follow, token);
             Expect(responses.Requests.Count == 8 && responses.Requests.Last().GetRawText().Contains("BUILD_RELEASED",
                 StringComparison.Ordinal), "Next turn did not receive the job result.");
         }
 
-        await using var restarted = new AgentDesk(options, new ResponseFixture(), new DeskChecks.Lifetime(), log);
+        await using var restarted = DeskFixture.Open(options, new ResponseFixture());
         var recovered = restarted.Jobs.Read(first.ConversationId, first.OperationId)!;
         var dll = Path.Combine(files.First, Artifact);
         var expected = File.ReadAllBytes(dll);

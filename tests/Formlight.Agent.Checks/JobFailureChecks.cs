@@ -20,8 +20,7 @@ internal static class JobFailureChecks
     internal static async Task CrashAsync(CancellationToken token)
     {
         var root = Directory.CreateDirectory("project").FullName;
-        var options = await WebOptions.LoadAsync(["--settings", "settings.json", "--root", root], token);
-        options.Providers.Save("fixture", "https://provider.invalid/api", "test", "dummy-fixture", false, true);
+        var options = await DeskFixture.ConfigureAsync("settings.json", token, "--root", root);
         const string command = """
             printf x >> starts
             (
@@ -32,7 +31,7 @@ internal static class JobFailureChecks
             wait
             """;
         var model = new ResponseFixture(JobChecks.StartJob(command, null), ResponseFixture.Answer("Submitted."));
-        await using var desk = new AgentDesk(options, model, new DeskChecks.Lifetime(), NullLogger<AgentDesk>.Instance);
+        await using var desk = DeskFixture.Open(options, model);
         var job = await JobChecks.SubmittedAsync(desk, "local", token);
         while (!File.Exists(Path.Combine(root, "ready")))
             await Task.Delay(25, token);
@@ -68,7 +67,7 @@ internal static class JobFailureChecks
             finally { File.WriteAllText(Path.Combine(root, "go"), ""); }
             await child.WaitForExitAsync(token);
         }
-        await using var desk = new AgentDesk(options, new ResponseFixture(), new DeskChecks.Lifetime(), NullLogger<AgentDesk>.Instance);
+        await using var desk = DeskFixture.Open(options, new ResponseFixture());
         var id = desk.Threads().Single().Id;
         var exchange = desk.Read(id, 1).Single().Result.Steps[0].Exchanges.Single();
         var original = JsonElement.Parse(exchange.Result.Content).GetProperty("data").GetProperty("jobId").GetGuid();
@@ -135,7 +134,7 @@ internal static class JobFailureChecks
                 status.GetProperty("stdout").GetString() is { } stdout && stdout.StartsWith("out:", StringComparison.Ordinal)
                 && stdout.EndsWith("FINAL-OUT", StringComparison.Ordinal) &&
                 status.GetProperty("stderr").GetString()!.EndsWith("FINAL-ERR", StringComparison.Ordinal) &&
-                tools.Query(new(jobId, long.MaxValue)).Status == ToolStatus.Failed &&
+                tools.Query(new(jobId, long.MaxValue)) is { Status: ToolStatus.Failed, Content: "Output cursor is ahead of this job." } &&
                 tools.Query(new(null, 1)).Status == ToolStatus.Failed &&
                 tools.Query(new(Guid.NewGuid())).Status == ToolStatus.Failed, "Lost summary, error or cursor gap.");
             foreach (var name in new[] { "stdout.log", "stderr.log" })

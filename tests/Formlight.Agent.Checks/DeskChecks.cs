@@ -1,8 +1,7 @@
 using System.Net;
 using System.Text;
 using Formlight.Agent.Web.Hosting;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
+using static Formlight.Agent.Checks.DeskFixture;
 using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
@@ -17,7 +16,7 @@ internal static class DeskChecks
             ["--settings", Path.Combine(files.Home, "settings.json"), "--root", files.First], token);
         options.Providers.Save("fixture", "https://provider.invalid/api", "test", "fixture-key", false, true);
         var pause = new PausingTransport();
-        await using var desk = new AgentDesk(options, pause, new Lifetime(), NullLogger<AgentDesk>.Instance);
+        await using var desk = Open(options, pause);
         await using var slow = desk.Updates.WatchAsync(token).GetAsyncEnumerator(token);
         Expect(await slow.MoveNextAsync() && slow.Current == 0, "Missing initial subscription.");
         var model = options.Providers.Choices().Single().Label;
@@ -65,25 +64,6 @@ internal static class DeskChecks
         Console.WriteLine("PASS stale tab rejection, bounded updates and complete snapshots after reconnect");
     }
 
-    internal static void RejectDelete(Action delete)
-    {
-        try
-        {
-            delete();
-            throw new InvalidOperationException("Unexpected deletion.");
-        }
-        catch (InvalidDataException) { }
-    }
-
-    internal static async Task FinishedAsync(AgentDesk desk, Guid id, CancellationToken token)
-    {
-        await foreach (var _ in desk.Updates.WatchAsync(token))
-        {
-            if (desk.Current(id) is null)
-                return;
-        }
-    }
-
     private sealed class PausingTransport : HttpMessageHandler
     {
         private int _requests;
@@ -101,14 +81,5 @@ internal static class DeskChecks
                 Content = new StringContent(ResponseFixture.Answer("Done."), Encoding.UTF8, "text/event-stream")
             };
         }
-    }
-
-    internal sealed class Lifetime : IHostApplicationLifetime
-    {
-        public CancellationToken ApplicationStarted => default;
-        public CancellationToken ApplicationStopping => default;
-        public CancellationToken ApplicationStopped => default;
-
-        public void StopApplication() { }
     }
 }

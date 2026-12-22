@@ -4,6 +4,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Formlight.Agent.Core/Formlight.Agent.Core.csproj" />
+    <Project Path="src/Formlight.Agent.Hosting/Formlight.Agent.Hosting.csproj" />
     <Project Path="src/Formlight.Agent.Models/Formlight.Agent.Models.csproj" />
     <Project Path="src/Formlight.Agent.Tools/Formlight.Agent.Tools.csproj" />
     <Project Path="src/Formlight.Agent.MiniMcp/Formlight.Agent.MiniMcp.csproj" />

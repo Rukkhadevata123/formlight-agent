@@ -24,7 +24,7 @@ if (args is ["--jobs"] or ["--long-build"])
 }
 if (args is ["--browser-fixture", var port])
 {
-    await ProviderChecks.ServeAsync(port);
+    await BrowserFixture.ServeAsync(port);
     return 0;
 }
 if (args is ["--crash-probe"])
@@ -63,6 +63,7 @@ if (args.Length != 0)
 [
     (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
     (nameof(ProviderChecks.SharedCatalog), ProviderChecks.SharedCatalog),
+    (nameof(HostingChecks.TurnOwnership), HostingChecks.TurnOwnership),
     (nameof(ConversationChecks.Steering), ConversationChecks.Steering),
     (nameof(ConversationChecks.ReadDuringCheckpoint), ConversationChecks.ReadDuringCheckpoint),
     (nameof(ConversationChecks.BoundedHistory), ConversationChecks.BoundedHistory),

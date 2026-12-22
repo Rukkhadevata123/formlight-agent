@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Formlight.Agent.Core;
-using Formlight.Agent.Models;
+using Formlight.Agent.Hosting;
 using Formlight.Agent.Tools;
 using Formlight.Agent.Tools.Local;
 using Formlight.Execution;
@@ -35,41 +35,38 @@ public sealed class AskCommand(HttpClient modelHttp)
             return 2;
         }
 
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        using var deadline = AgentRun.StartDeadline(cancellationToken);
         var token = deadline.Token;
         try
         {
-            var settingsPath = Path.GetFullPath(input.Settings);
-            var conversations = Path.Combine(Path.GetDirectoryName(settingsPath)!, "conversations");
-            var store = new ConversationStore(conversations);
+            var home = new AgentHome(input.Settings);
             if (list)
             {
-                output.WriteLine(JsonSerializer.Serialize(new ProviderCatalog(settingsPath).Choices(), Export));
+                output.WriteLine(JsonSerializer.Serialize(home.OpenProviders().Choices(), Export));
                 return 0;
             }
             if (input.Question is null)
             {
-                WriteHistory(store, input.Conversation, output);
+                WriteHistory(home.Store, input.Conversation, output);
                 return 0;
             }
-            var providers = new ProviderCatalog(settingsPath);
-            var previous = input.Conversation is { } id ? store.Recent(id).FirstOrDefault() : null;
-            var settings = providers.Choices().SingleOrDefault(p => input.Provider is not null ? p.Id == input.Provider :
-                previous?.Model is { } modelLabel ? p.Label == modelLabel : p.IsDefault)
+            var providers = home.OpenProviders();
+            var previous = input.Conversation is { } id ? home.Store.Recent(id).FirstOrDefault() : null;
+            var settings = providers.SelectProvider(input.Provider, previous?.Model)
                 ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
-            await using var host = await OpenHostAsync(input, settingsPath, providers.ProtectedPaths(), conversations, token);
+            await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
-            var (model, redact, maxRequests) = await providers.ConnectAsync(settings, modelHttp, token);
-            using var current = store.Begin(session.Target, input.Question, input.Editing,
-                input.Conversation, input.Reviewed, input.ConfirmWorkspace, settings.Label, previous?.TurnId);
-            var agent = new AgentLoop(model, WorkspaceTools.Create(session, input.Editing, redact.Json), maxRequests);
-            error.WriteLine($"Conversation {current.Snapshot.ConversationId:N} | Turn {current.Snapshot.TurnId:N}");
-            error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {maxRequests}");
+            var provider = await providers.ConnectAsync(settings, modelHttp, token);
+            var request = new TurnRequest(input.Question, input.Editing, settings.Label, input.Conversation,
+                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace);
+            using var run = new AgentRun(home.Store, session, request, provider);
+            var current = run.Turn.Snapshot;
+            error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
+            error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
             var since = Stopwatch.GetTimestamp();
-            var turn = await agent.RunAsync(current, token);
+            var turn = await run.RunAsync(token);
             Report(turn, Stopwatch.GetElapsedTime(since), error);
-            if (current.Snapshot.NeedsReview)
+            if (run.Turn.Snapshot.NeedsReview)
                 error.WriteLine("Unverified effects. Inspect history and files before resuming. Do not replay the command.");
             if (turn.Status == TurnStatus.Completed)
                 output.WriteLine(turn.Steps[^1].Text);
@@ -132,8 +129,8 @@ public sealed class AskCommand(HttpClient modelHttp)
         }
     }
 
-    private static async Task<IWorkspaceHost> OpenHostAsync(AskOptions input, string settingsPath, string[] protectedPaths,
-        string conversations, CancellationToken token)
+    private static async Task<IWorkspaceHost> OpenHostAsync(AskOptions input, AgentHome home, string[] protectedPaths,
+        CancellationToken token)
     {
 #if INCLUDE_MINIMCP
         if (input.Service is { } config)
@@ -141,14 +138,9 @@ public sealed class AskCommand(HttpClient modelHttp)
 #endif
 
         var workspace = new WorkspaceDefinition(new(input.Workspace), Path.GetFullPath(input.Root!));
-        if (ProjectWorkspace.ContainsPath(conversations, workspace.Root) ||
-            ProjectWorkspace.ContainsPath(Path.Combine(Path.GetDirectoryName(settingsPath)!, "credentials"), workspace.Root))
-        {
+        if (home.IsPrivateDirectory(workspace.Root))
             throw new WorkspaceException("Conversation storage overlaps the workspace.");
-        }
-        var history = Path.Combine(Path.GetDirectoryName(settingsPath)!, "recovery");
-        var catalog = await WorkspaceCatalog.CreateAsync([new(new(input.Project), [workspace])], history,
-            token, [.. protectedPaths, conversations]);
+        var catalog = await home.CreateCatalogAsync([new(new(input.Project), [workspace])], protectedPaths, token);
         return new LocalWorkspaceHost(catalog);
     }
 

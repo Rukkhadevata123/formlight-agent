@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -34,6 +32,7 @@ public sealed class ProviderCatalog
     private readonly Lock _gate = new();
     private readonly string _file;
     private readonly string _directory;
+    private readonly ProviderCredentials _credentials;
     private Settings _settings;
     private byte[]? _source;
 
@@ -49,6 +48,7 @@ public sealed class ProviderCatalog
     {
         _file = Path.GetFullPath(file);
         _directory = Path.GetDirectoryName(_file)!;
+        _credentials = new ProviderCredentials(_directory);
         _source = Read();
         _settings = _source is null ? new(null, []) :
             JsonSerializer.Deserialize<Settings>(_source, Json) ?? throw new InvalidDataException("Invalid provider settings.");
@@ -71,9 +71,9 @@ public sealed class ProviderCatalog
     {
         lock (_gate)
         {
-            return [_file, Path.Combine(_directory, "credentials"),
+            return [_file, _credentials.Vault,
                 .. _settings.Providers.Values.Where(p => p.ApiKeyFile is not null)
-                    .Select(p => Path.GetFullPath(p.ApiKeyFile!, _directory))];
+                    .Select(p => _credentials.Resolve(p.ApiKeyFile!))];
         }
     }
 
@@ -82,10 +82,28 @@ public sealed class ProviderCatalog
     {
         lock (_gate)
         {
-            return [.. _settings.Providers.Select(pair => new ProviderChoice(pair.Key, pair.Value.Endpoint.AbsoluteUri,
-                pair.Value.Model, pair.Key == _settings.DefaultProvider, pair.Value.ProtectedKey is not null ? "DPAPI" : "file",
-                pair.Value.MaxInputTokens, pair.Value.MaxOutputTokens))];
+            return [.. _settings.Providers.Select(pair => Describe(pair.Key, pair.Value))];
         }
+    }
+
+    /// <summary>An explicit ID overrides a saved selection. Never substitute the default if either is missing.</summary>
+    public ProviderChoice? SelectProvider(string? id, string? label)
+    {
+        return Choices().SingleOrDefault(choice =>
+            id is not null ? choice.Id == id : label is not null ? choice.Label == label : choice.IsDefault);
+    }
+
+    private ProviderChoice Describe(string id, Profile profile)
+    {
+        return new ProviderChoice(id, profile.Endpoint.AbsoluteUri, profile.Model, id == _settings.DefaultProvider,
+            profile.ProtectedKey is not null ? "DPAPI" : "file", profile.MaxInputTokens, profile.MaxOutputTokens);
+    }
+
+    private Profile RequireCurrent(ProviderChoice expected)
+    {
+        return expected is not null && _settings.Providers.TryGetValue(expected.Id, out var profile) &&
+            Describe(expected.Id, profile) == expected
+            ? profile : throw new InvalidDataException("提供方已更新，请重新选择。");
     }
 
     /// <summary>Read a fresh credential at admission. Never switch providers on failure.</summary>
@@ -101,21 +119,7 @@ public sealed class ProviderCatalog
             if (profile.Model != selected.Model || profile.Endpoint.AbsoluteUri != selected.Address)
                 throw new InvalidDataException("模型或端点已更改，请重新选择。");
         }
-        string key;
-        if (profile.ProtectedKey is { } blob)
-        {
-            if (!OperatingSystem.IsWindows())
-                throw new InvalidDataException("This provider needs the original Windows account.");
-            var bytes = ProtectedData.Unprotect(Convert.FromBase64String(blob), Purpose(id, profile.Endpoint),
-                DataProtectionScope.CurrentUser);
-            try { key = Encoding.UTF8.GetString(bytes); }
-            finally { CryptographicOperations.ZeroMemory(bytes); }
-        }
-        else
-        {
-            key = (await File.ReadAllTextAsync(Path.GetFullPath(profile.ApiKeyFile!, _directory), token)).Trim();
-        }
-        CheckKey(key);
+        var key = await _credentials.ReadAsync(id, profile.Endpoint, profile.ApiKeyFile, profile.ProtectedKey, token);
         var client = new ResponsesModelClient(http, profile.Endpoint, key, profile.Model,
             profile.MaxOutputTokens, profile.ReasoningEffort, profile.MaxInputTokens);
         return (client, new OutputRedactor(key), profile.MaxRequests);
@@ -127,8 +131,7 @@ public sealed class ProviderCatalog
         if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var endpoint))
             throw new InvalidDataException("请填写完整的 HTTPS API 基址。");
         Validate(id, endpoint, model);
-        key = key.Trim();
-        CheckKey(key);
+        key = ProviderCredentials.Validate(key.Trim());
         lock (_gate)
         {
             VerifySource();
@@ -139,32 +142,8 @@ public sealed class ProviderCatalog
                 throw new InvalidDataException("提供方 ID 已占用或配置已变更，请重新检查。");
             }
             var entry = previous ?? new Profile("responses", endpoint, model);
-            var bytes = Encoding.UTF8.GetBytes(key);
-            try
-            {
-                if (OperatingSystem.IsWindows())
-                {
-                    var encrypted = ProtectedData.Protect(bytes, Purpose(id, endpoint), DataProtectionScope.CurrentUser);
-                    entry = entry with { ApiKeyFile = null, ProtectedKey = Convert.ToBase64String(encrypted) };
-                }
-                else
-                {
-                    if (!allowPrivateFile)
-                        throw new InvalidDataException("需要明确同意以权限 0600 保存独立密钥文件。");
-                    var path = Path.Combine("credentials", $"{Guid.NewGuid():N}.secret");
-                    Directory.CreateDirectory(Path.Combine(_directory, "credentials"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                    using var output = new FileStream(Path.Combine(_directory, path), new FileStreamOptions
-                    {
-                        Mode = FileMode.CreateNew,
-                        Access = FileAccess.Write,
-                        UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
-                    });
-                    output.Write(bytes);
-                    output.Flush(true);
-                    entry = entry with { ApiKeyFile = path, ProtectedKey = null };
-                }
-            }
-            finally { CryptographicOperations.ZeroMemory(bytes); }
+            var (file, blob) = _credentials.Save(id, endpoint, key, allowPrivateFile);
+            entry = entry with { ApiKeyFile = file, ProtectedKey = blob };
             var profiles = new Dictionary<string, Profile>(_settings.Providers) { [id] = entry };
             Commit(new(_settings.DefaultProvider ?? id, profiles));
         }
@@ -177,11 +156,10 @@ public sealed class ProviderCatalog
         TokenLimits.Validate(input, output);
         lock (_gate)
         {
-            if (!Choices().Contains(expected))
-                throw new InvalidDataException("提供方已更新，请重新选择。");
+            var current = RequireCurrent(expected);
             var entries = new Dictionary<string, Profile>(_settings.Providers)
             {
-                [expected.Id] = _settings.Providers[expected.Id] with { MaxInputTokens = input, MaxOutputTokens = output }
+                [expected.Id] = current with { MaxInputTokens = input, MaxOutputTokens = output }
             };
             Commit(_settings with { Providers = entries });
         }
@@ -193,8 +171,7 @@ public sealed class ProviderCatalog
     {
         lock (_gate)
         {
-            if (!Choices().Contains(expected))
-                throw new InvalidDataException("提供方已更新，请重新选择。");
+            RequireCurrent(expected);
             var entries = new Dictionary<string, Profile>(_settings.Providers);
             var next = expected.Id;
             if (remove)
@@ -217,17 +194,6 @@ public sealed class ProviderCatalog
             throw new InvalidDataException("请填写 HTTPS API 基址，不含用户名、查询参数或片段。");
         if (model.Length is 0 or > 160 || model.Any(char.IsWhiteSpace))
             throw new InvalidDataException("请检查模型 ID，不能包含空白。");
-    }
-
-    private static void CheckKey(string key)
-    {
-        if (key.Length is 0 or > 4096 || key.Any(char.IsWhiteSpace))
-            throw new InvalidDataException("请检查 API Key，不能包含空白。");
-    }
-
-    private static byte[] Purpose(string id, Uri endpoint)
-    {
-        return Encoding.UTF8.GetBytes($"Formlight.Agent\n{id}\n{endpoint.AbsoluteUri}");
     }
 
     private byte[]? Read()

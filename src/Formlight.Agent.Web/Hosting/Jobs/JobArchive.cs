@@ -1,17 +1,7 @@
 using System.Text.Json;
-using Formlight.Agent.Core;
 using Formlight.Execution;
 
 namespace Formlight.Agent.Web.Hosting.Jobs;
-
-internal sealed record JobRecord(Guid ConversationId, Guid TurnId, string ToolCallId, Guid OperationId, Guid JobId,
-    WorkspaceBinding Target, DateTimeOffset Submitted, string RequestHash, string? Artifact, LogWindow Stdout, LogWindow Stderr,
-    string Phase = "Submitting", Guid? RunId = null, Guid? CallId = null, long? SessionNumber = null,
-    DateTimeOffset? Finished = null, string? Outcome = null, string? Cleanup = null, int? ExitCode = null,
-    string? Error = null, long? ArtifactBytes = null)
-{
-    internal bool Active => Outcome is null;
-}
 
 // A pre-dispatch receipt and its final replacement. Never use the persisted request as an executable queue.
 internal sealed class JobArchive(string conversations)

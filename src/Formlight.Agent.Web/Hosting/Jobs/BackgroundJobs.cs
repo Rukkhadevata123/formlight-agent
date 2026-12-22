@@ -73,7 +73,7 @@ internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversatio
     {
         var saved = Read(turn.ConversationId, call.OperationId!.Value);
         return saved is not null && saved.Target == turn.Target && saved.TurnId == turn.TurnId &&
-            saved.ToolCallId == call.Id && saved.RequestHash == Fingerprint(request) ? Report(saved, new()) : null;
+            saved.ToolCallId == call.Id && saved.RequestHash == Fingerprint(request) ? saved.ToToolResult(new()) : null;
     }
 
     private ToolResult Query(TurnRecord turn, JobQuery query)
@@ -86,43 +86,9 @@ internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversatio
             if (job is null && query.JobId is null)
                 return new(ToolStatus.Uncertain, "Cannot verify the latest job. Do not retry.");
             if (job?.Target == turn.Target && (query.JobId is null || job.JobId == query.JobId))
-                return Report(job, query);
+                return job.ToToolResult(query);
         }
         return new(ToolStatus.Failed, "No matching job in this conversation.");
-    }
-
-    private static ToolResult Report(JobRecord job, JobQuery query)
-    {
-        if (query.StdoutCursor > job.Stdout.Cursor || query.StderrCursor > job.Stderr.Cursor)
-            return new(ToolStatus.Failed, "Output cursor is ahead of this job.");
-        var (stdout, stdoutGap) = job.Stdout.Since(query.StdoutCursor);
-        var (stderr, stderrGap) = job.Stderr.Since(query.StderrCursor);
-        var gap = stdoutGap || stderrGap;
-        var incomplete = job.Stdout.Incomplete || job.Stderr.Incomplete;
-        var text = JsonSerializer.Serialize(new
-        {
-            data = new
-            {
-                job.JobId,
-                job.OperationId,
-                job.Phase,
-                job.ExitCode,
-                job.Artifact,
-                job.ArtifactBytes,
-                stdoutCursor = job.Stdout.Cursor,
-                stderrCursor = job.Stderr.Cursor,
-                gap,
-                logIncomplete = incomplete,
-                outputTruncated = gap || incomplete,
-                stdout,
-                stderr
-            },
-            job.CallId,
-            outcome = job.Outcome ?? "Accepted",
-            job.Cleanup,
-            job.Error
-        }, JsonSerializerOptions.Web);
-        return new(job.Outcome == "Uncertain" ? ToolStatus.Uncertain : ToolStatus.Completed, text);
     }
 
     private Task<ToolResult> Submit(TurnRecord turn, ToolCall call, JobRequest request, OutputRedactor filter,
@@ -144,7 +110,7 @@ internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversatio
             running.Completion = RunAsync(running, request, filter);
         }
         updates.Signal();
-        return Task.FromResult(Report(job, new()));
+        return Task.FromResult(job.ToToolResult(new()));
     }
 
     internal bool Cancel(Guid conversation, Guid operation, Guid expectedJob)

@@ -2,16 +2,16 @@
 # Run from the repository root after a Release build. Keep verified downloads under artifacts/.
 set -euo pipefail
 
-version=v2.0.1
+version=v2.2.0
 case "$(uname -s)" in
   Linux)
     archive=minimcp-linux-x64.tar.gz
-    digest=d835103b125ff16f39ac267e62d1f61b7fb8bcdc91f1beb00d7481b9ab4b0483
+    digest=e8d189eb4891489e9fb658e88820671fe40ea6ce3650bd1dcf787c07c4c0cb13
     extractor=tar
     ;;
   MINGW*|MSYS*)
     archive=minimcp-win-x64.zip
-    digest=3e84c32e58a65d63fd778ba0c0c829c2324e2b44494299ee935317b1ae1eb5d9
+    digest=2192321b1e8c4bffed5a56c764dac7c913fd5980076dee46bf4ed7d0f6be7c6c
     # Windows bsdtar reads zip files. Git Bash's GNU tar does not.
     extractor="$SYSTEMROOT/System32/tar.exe"
     ;;

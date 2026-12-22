@@ -48,8 +48,37 @@ internal static class BrowserFixture
         }
         else if (input.GetRawText().Contains("partial-report", StringComparison.Ordinal))
         {
-            const string text = "## 项目结构\n\n- **命令行** \u0060src/cli\u0060\n\n| 模块 | 用途 |\n| --- | --- |\n| site | 发布 |\n\n" +
-                "<script>window.injected=true</script>\n\n\u0060\u0060\u0060sh\nctest --preset release-win";
+            const string text = """
+                ## 项目结构
+
+                - **命令行** `src/cli`
+
+                | 模块 | 用途 |
+                | --- | --- |
+                | site | 发布 |
+
+                <script>window.injected=true</script>
+
+                ```sh
+                ctest --preset release-win
+                ```
+
+                ```unknown-grammar
+                if (x < y) return "<img src=x>";
+                ```
+
+                ```cs
+                // 只输出通过校验的路径
+                foreach (var path in files.Where(File.Exists))
+                {
+                    Console.WriteLine($"<file>{path}</file>");
+                }
+                ```
+
+                ```cpp
+                #include <string_view>
+                constexpr std::string_view message = "Build succeeded. All targets compiled and all verification steps finished without errors.";
+                """;
             var limit = body.GetProperty("max_output_tokens").GetInt32();
             stream = Event(new { type = "response.output_text.delta", delta = text }) + Event(new
             {

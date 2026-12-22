@@ -105,7 +105,7 @@
     private Guid? _confirmedTurn;
     private bool Confirmed { get => Review && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
     private bool _editing, _sending, _queue;
-    private int Remaining => (Active?.Turn.Remaining(_queue) ?? AgentDesk.MaxPromptCharacters) - Prompt.Trim().Length;
+    private int Remaining => RemainingFor(_queue);
     private bool Disabled => _sending || Active?.Cancelling == true || (Review && !Confirmed) || string.IsNullOrWhiteSpace(Prompt);
     private string Placeholder => Active is not null ?
         _queue ? "本轮完成后发送，沿用当前模式和模型…" :
@@ -139,13 +139,18 @@
         return [.. options];
     }
 
+    private int RemainingFor(bool queue)
+    {
+        return (Active?.Turn.Remaining(queue) ?? AgentDesk.MaxPromptCharacters) - Prompt.Trim().Length;
+    }
+
     private async Task Send(bool queue)
     {
         if (Disabled || queue && Active is null || !queue && Active?.CanSteer == false)
             return;
-        if (queue && Active is not null && Prompt.Trim().Length > Active.Turn.Remaining(true))
+        if (RemainingFor(queue) < 0)
         {
-            _queue = true;
+            _queue = queue;
             return;
         }
         if (Selected is null && Active is null)

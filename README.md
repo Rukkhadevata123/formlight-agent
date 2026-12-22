@@ -15,7 +15,7 @@ Formlight Agent 是用 C# 编写的编程助手。通过本机 Blazor 页面选�
 ```sh
 git clone https://github.com/Rukkhadevata123/formlight-agent.git
 git clone https://github.com/Rukkhadevata123/formlight-execution.git
-git -C formlight-execution checkout --detach 327a093a642b6d11fa2a68272b8f18cf30c4b2f6
+git -C formlight-execution checkout --detach b0b52578311fc38363cc7fb140a6501b799b5816
 cd formlight-agent
 dotnet build Formlight.Agent.slnx -c Release
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay MixedBatch
@@ -37,6 +37,12 @@ dotnet run --project src/Formlight.Agent.Web -c Release --no-build
 
 **发送真实问题会消耗 API 额度。** 提供方会收到提示词、历史片段和工具返回的源码。问答模式也能运行 Bash，拥有当前账号的文件与网络权限。请先阅读[工作区和数据边界](docs/usage.md)。
 
-使用脚本时可让 CLI 每次推进一轮。如果目录已由 [MiniMcp](https://github.com/Rukkhadevata123/formlight-minimcp) 占用，可以通过 [CLI 的 Local 连接](docs/cli.md)复用服务。Web 只使用本机执行库。
+## 开始复盘或修改项目
+
+- **查代码**时，可以边看回答边补充问题。Enter 追加到本轮，Alt+Enter 留到下一轮。点击状态栏查看各次请求的用量、耗时和工具结果。见[对话与诊断](docs/usage.md)。
+- **改代码**时，选「编辑」，写清目标和验证命令。Agent 先预演补丁，再按预演时的文件版本提交。操作中断后先核对写入结果，见[补丁与恢复](docs/architecture.md)。
+- **写脚本**时，用 CLI 每次推进一轮。目录已由 MiniMcp 占用时，可以通过 [CLI 的 Local 连接](docs/cli.md)复用服务。提交补丁需要 MiniMcp 2.2.0 或更新版本。Web 直接使用本机执行库。
+
+Web 使用 Markdig 渲染回答，并从本地加载 [Highlight.js 11.11.1](src/Formlight.Agent.Web/wwwroot/vendor/highlight-LICENSE.txt)（BSD-3-Clause）。语法高亮脚本随源码提供。
 
 [MIT 许可证](LICENSE)

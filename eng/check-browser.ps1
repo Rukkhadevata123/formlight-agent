@@ -72,8 +72,37 @@ function Save-View($Tab, $Name) {
     # Wait for finite transitions, not the running indicator.
     $null = Invoke-BrowserCommand $Tab Page.bringToFront
     Wait-PageState $Tab "!document.getAnimations().some(a=>a.playState==='running' && a.effect.getTiming().iterations!==Infinity)"
-    $png = Invoke-BrowserCommand $Tab Page.captureScreenshot @{format='png'}
+    # Hide the local account and temporary directory in documentation captures only.
+    $path = ConvertTo-Json $fixture.FullName -Compress
+    $null = Invoke-Page $Tab @"
+(() => {
+    const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const changed = [];
+    while (nodes.nextNode()) {
+        const node = nodes.currentNode;
+        if (!node.data.includes($path)) continue;
+        changed.push([node, node.data]);
+        node.data = node.data.replaceAll($path, 'C:\\Projects');
+    }
+    window.restorePaths = () => { for (const [node, original] of changed) node.data = original; };
+})()
+"@
+    try { $png = Invoke-BrowserCommand $Tab Page.captureScreenshot @{format='png'} }
+    finally { $null = Invoke-Page $Tab 'window.restorePaths(); delete window.restorePaths' }
     [IO.File]::WriteAllBytes((Join-Path $Screenshots "$Name.png"), [Convert]::FromBase64String($png.data))
+}
+
+function Test-MessageAlignment($Tab) {
+    $edges = Invoke-Page $Tab @'
+(() => {
+    const code = document.querySelector('.prose pre').getBoundingClientRect();
+    const composer = document.querySelector('.composer').getBoundingClientRect();
+    return [innerWidth, code.left - composer.left, code.right - composer.right];
+})()
+'@
+    if ([Math]::Abs($edges[1]) -gt 0.5 -or [Math]::Abs($edges[2]) -gt 0.5) {
+        throw "Code and composer at $($edges[0])px differ by $($edges[1])px on the left and $($edges[2])px on the right."
+    }
 }
 
 function Send-Prompt($Tab, $Prompt = '请检查这个项目的程序入口') {
@@ -297,14 +326,40 @@ document.querySelector('.panel form').requestSubmit()
     $null = Invoke-BrowserCommand $a Page.reload
     Wait-PageState $a "!!document.querySelector('.prose table') && !!document.querySelector('.prose h2') && !!document.querySelector('.prose li strong') && !!document.querySelector('.prose pre code') && !window.injected && !document.querySelector('.prose script')"
     Wait-PageState $a "getComputedStyle(document.querySelector('.prose pre code'),'::before').content.includes('Shell')"
+    foreach ($tab in $a,$b) {
+        Wait-PageState $tab @'
+(() => {
+    const [, unknown, cs, cpp] = document.querySelectorAll('.prose pre code');
+    return unknown?.childElementCount === 0 && unknown.textContent.includes('<img src=x>') &&
+        cs?.querySelector('.hljs-keyword') && !cs.querySelector('file') &&
+        cpp?.querySelector('.hljs-string') && cpp.scrollWidth > cpp.clientWidth &&
+        document.documentElement.scrollWidth <= innerWidth;
+})()
+'@
+        Test-MessageAlignment $tab
+    }
+    # At the maximum message width, a scrollbar used to shift both edges by half its width.
+    $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1800;height=960;deviceScaleFactor=1;mobile=$false}
+    Wait-PageState $a "document.querySelector('.composer').offsetWidth===778"
+    Test-MessageAlignment $a
+    $null = Invoke-BrowserCommand $a Emulation.clearDeviceMetricsOverride
+    'PASS aligned composer, highlighted partial code, unknown language fallback and local scrolling'
     Wait-PageState $a "document.querySelector('article:last-child .user-message').textContent.length > 100000"
     $null = Invoke-BrowserCommand $a Page.bringToFront
     # Intercept clipboard writes in the disposable page. Leave the user's system clipboard alone.
     $null = Invoke-Page $a "Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied=text}});document.querySelector('.copy-code').click()"
     Wait-PageState $a "window.copied?.trim()==='ctest --preset release-win'"
+    $null = Invoke-Page $a "document.querySelectorAll('.copy-code')[2].click()"
+    Wait-PageState $a 'window.copied?.includes(''Console.WriteLine($"<file>{path}</file>");'') && !window.copied.includes("hljs")'
     $null = Invoke-Page $a "document.querySelector('article:last-child .copy-answer').click()"
     Wait-PageState $a "window.copied?.includes('项目结构') && window.copied.includes('ctest --preset release-win')"
+    $null = Invoke-Page $a "document.documentElement.dataset.theme='light'"
     Save-View $a 'partial'
+    $color = Invoke-Page $a "getComputedStyle(document.querySelector('.hljs-keyword')).color"
+    $null = Invoke-Page $a "document.querySelector('.theme').click()"
+    Wait-PageState $a "getComputedStyle(document.querySelector('.hljs-keyword')).color!=='$color'"
+    Save-View $a 'code-dark'
+    Save-View $b 'code-mobile'
     'PASS output limit, safe Markdown and partial answer after reload'
     # A small wheel movement leaves the reader close to the end. Opening settings must not pull them back.
     $null = Invoke-BrowserCommand $a Page.bringToFront

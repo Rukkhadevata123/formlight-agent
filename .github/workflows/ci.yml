@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Rukkhadevata123/formlight-execution
-          ref: 327a093a642b6d11fa2a68272b8f18cf30c4b2f6
+          ref: b0b52578311fc38363cc7fb140a6501b799b5816
           path: formlight-execution
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6

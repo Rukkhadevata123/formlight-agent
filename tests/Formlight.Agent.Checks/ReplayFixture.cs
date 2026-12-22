@@ -17,6 +17,23 @@ internal static class ReplayFixture
         return [new CallStarted(id, name), new ArgumentsDelta(id, json), new CallCompleted(id)];
     }
 
+    internal static string Commit(Guid id)
+    {
+        return JsonSerializer.Serialize(new { preview_id = id });
+    }
+
+    internal static Guid PreviewId(ModelRequest request)
+    {
+        var preview = JsonElement.Parse(request.History[0].Exchanges.Single().Result.Content);
+        Expect(!preview.GetProperty("data").TryGetProperty("revision", out _), "Execution revision leaked to the model.");
+        return preview.GetProperty("callId").GetGuid();
+    }
+
+    internal static ModelEvent[] Operation(string tool, string arguments)
+    {
+        return [.. Call("same-id", arguments, tool), new ResponseCompleted()];
+    }
+
     internal static void Expect(bool condition, string message)
     {
         if (!condition)

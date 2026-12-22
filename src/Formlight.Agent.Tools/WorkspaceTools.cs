@@ -93,15 +93,20 @@ public static class WorkspaceTools
 
     private static ToolResult ForModel<T>(WorkspaceResult<T> result) where T : class
     {
-        return new(result.Status, JsonSerializer.Serialize(new
+        return new(result.Status, SerializeResult(result, result.Data));
+    }
+
+    private static string SerializeResult<T>(WorkspaceResult<T> result, object? data) where T : class
+    {
+        return JsonSerializer.Serialize(new
         {
             result.CallId,
             result.Outcome,
             result.Cleanup,
-            result.Data,
+            Data = data,
             result.Error,
             result.Patch
-        }, ToolJson));
+        }, ToolJson);
     }
 
     private static void ValidatePath(string path)
@@ -191,40 +196,45 @@ public static class WorkspaceTools
                 if (string.IsNullOrEmpty(reviewed.Revision))
                     return new ToolResult(ToolStatus.Failed, "This execution host cannot verify a reviewed patch. Nothing was written. Do not bypass with Bash.");
                 var result = await session.ApplyPatchAsync(reviewed.Patch, false, token, reviewed.Revision);
-                var full = ForModel(result);
-                if (result is not
-                    {
-                        Status: ToolStatus.Completed,
-                        Data: { DryRun: false, Commit: { State: "Committed", CleanupIncomplete: false }, Diff.Length: > 0 } data
-                    } || result.Patch is { RecordVerified: false } or { CleanupIncomplete: true } || reviewed.Diff != data.Diff)
-                {
-                    return full;
-                }
+                return CommitEvidence(result, reviewed.Diff);
+            };
+        }
 
-                // Keep the full receipt locally. Do not rely on the preview still being in the next turn's history.
-                var envelope = System.Text.Json.Nodes.JsonNode.Parse(full.Content)!;
-                var compact = envelope["data"]!.AsObject();
-                compact.Remove("diff");
-                compact["diffMatchesPreview"] = true;
-                var summary = JsonSerializer.Serialize(new
+        private static ToolResult CommitEvidence(WorkspaceResult<PatchApplyResult> result, string previewDiff)
+        {
+            var full = ForModel(result);
+            if (result.Status != ToolStatus.Completed ||
+                result.Data is not { DryRun: false, Commit: { State: "Committed", CleanupIncomplete: false } commit } data ||
+                result.Patch is { RecordVerified: false } or { CleanupIncomplete: true } ||
+                data.Diff.Length == 0 || data.Diff != previewDiff)
+            {
+                return full;
+            }
+
+            // Build both views from the receipt. Later turns may no longer include the preview.
+            var compact = new { data.DryRun, data.Changes, data.Statistics, data.Commit, diffMatchesPreview = true };
+            var summary = new
+            {
+                commit.State,
+                commit.ChangeId,
+                result.Patch?.RecordVerified,
+                diffMatchesPreview = true,
+                data.Statistics.AddedLines,
+                data.Statistics.RemovedLines,
+                fileCount = data.Changes.Length,
+                files = data.Changes.Take(6).Select(file => new
                 {
-                    data.Commit.State,
-                    data.Commit.ChangeId,
-                    result.Patch?.RecordVerified,
-                    diffMatchesPreview = true,
-                    data.Statistics.AddedLines,
-                    data.Statistics.RemovedLines,
-                    fileCount = data.Changes.Length,
-                    files = data.Changes.Take(6).Select(file => new
-                    {
-                        file.Summary.Action,
-                        file.Summary.Path,
-                        file.Summary.MoveTo,
-                        file.Statistics.AddedLines,
-                        file.Statistics.RemovedLines
-                    })
-                }, ToolJson);
-                return full with { CompactContent = envelope.ToJsonString(), HistorySummary = summary };
+                    file.Summary.Action,
+                    file.Summary.Path,
+                    file.Summary.MoveTo,
+                    file.Statistics.AddedLines,
+                    file.Statistics.RemovedLines
+                })
+            };
+            return full with
+            {
+                CompactContent = SerializeResult(result, compact),
+                HistorySummary = JsonSerializer.Serialize(summary, ToolJson)
             };
         }
     }

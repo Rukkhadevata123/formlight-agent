@@ -32,10 +32,10 @@ if (args is ["--crash-probe"])
     await ConversationChecks.CrashProbe();
     return 1;
 }
-if (args is ["--minimcp", var cli])
+if (args is ["--minimcp" or "--minimcp-legacy", var cli])
 {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-    await MiniMcpChecks.RunAsync(Path.GetFullPath(cli), deadline.Token);
+    await MiniMcpChecks.RunAsync(Path.GetFullPath(cli), args[0] == "--minimcp-legacy", deadline.Token);
     return 0;
 }
 if (args is ["--geometry"] or ["--geometry", _])
@@ -55,7 +55,7 @@ if (args is ["--local"] or ["--folio", _])
 }
 if (args.Length != 0)
 {
-    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--local | --jobs | --long-build | --geometry [BUILD_DIR] | --folio PATH | --minimcp <path to minimcp.dll>]");
+    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--local | --jobs | --long-build | --geometry [BUILD_DIR] | --folio PATH | --minimcp PATH | --minimcp-legacy PATH]");
     return 2;
 }
 

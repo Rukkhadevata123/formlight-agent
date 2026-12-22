@@ -13,6 +13,37 @@ internal static class PatchChecks
     // IDs are unique per execution. Compare only the observable content and terminal facts.
     internal sealed record Evidence(string Diff, string Bytes, string Output, string Cleanup, string Conflict);
 
+    internal static async Task CheckLegacyAsync(IWorkspaceSession session, string root, CancellationToken token)
+    {
+        var preview = await session.ApplyPatchAsync(Edit, true, token);
+        Expect(preview.Data is { DryRun: true, Revision: null }, "Expected a host without reviewed writes.");
+        var result = await ReviewAsync(session, Edit, token);
+        Expect(result.Status == ToolStatus.Failed && result.Content.Contains("cannot verify", StringComparison.Ordinal) &&
+            File.ReadAllText(Path.Combine(root, "target.txt")) == "header\nbase\n", "Fell back to an unchecked write.");
+    }
+
+    private static async Task<ToolResult> ReviewAsync(IWorkspaceSession session, string patch,
+        CancellationToken token, Action? beforeCommit = null)
+    {
+        var model = new RecordingModel
+        {
+            Respond = request =>
+            {
+                if (request.Number == 1)
+                    return Operation("apply_patch", JsonSerializer.Serialize(new { patch }));
+                if (request.Number == 2)
+                {
+                    beforeCommit?.Invoke();
+                    return Operation("commit_patch", Commit(PreviewId(request)));
+                }
+                return [new TextDelta("Done."), new ResponseCompleted()];
+            }
+        };
+        var turn = await new AgentLoop(model, WorkspaceTools.Create(session, true)).RunAsync("Edit.", token);
+        Expect(turn.Status == TurnStatus.Completed, $"Reviewed edit interrupted: {turn.Error}");
+        return turn.Steps[1].Exchanges.Single().Result;
+    }
+
     internal static async Task<Evidence> RunAsync(IWorkspaceSession session, string root, CancellationToken token)
     {
         var file = Path.Combine(root, "target.txt");
@@ -51,26 +82,15 @@ internal static class PatchChecks
         const string remove = "*** Begin Patch\n*** Delete File: reviewed.txt\n*** End Patch";
         var reviewedPath = Path.Combine(root, "reviewed.txt");
         File.WriteAllText(reviewedPath, "before");
-        var stale = new RecordingModel
-        {
-            Respond = request =>
-            {
-                if (request.Number == 1)
-                    return [.. Call("preview", JsonSerializer.Serialize(new { patch = remove }), "apply_patch"), new ResponseCompleted()];
-                if (request.Number > 2)
-                    return [new TextDelta("Stopped."), new ResponseCompleted()];
-                File.WriteAllText(reviewedPath, "after");
-                var id = JsonElement.Parse(request.History[0].Exchanges.Single().Result.Content).GetProperty("callId");
-                return [.. Call("commit", JsonSerializer.Serialize(new { preview_id = id }), "commit_patch"), new ResponseCompleted()];
-            }
-        };
-        var guarded = await new AgentLoop(stale, tools).RunAsync("Delete.", token);
-        var refusal = guarded.Steps[1].Exchanges.Single().Result;
+        var revision = preview.Data!.Revision ?? throw new InvalidOperationException("Missing revision. Use MiniMcp 2.2.0 or later.");
+        var refusal = await ReviewAsync(session, remove, token, () => File.WriteAllText(reviewedPath, "after"));
         Expect(refusal.Status == ToolStatus.Failed && File.ReadAllText(reviewedPath) == "after" &&
-            refusal.Content.Contains(preview.Data!.Revision is null ? "cannot verify" : "Conflict", StringComparison.Ordinal),
-            "The adapter must not fall back to an unchecked write.");
+            refusal.Content.Contains("Conflict", StringComparison.Ordinal), "A stale revision must conflict.");
+        var confirmed = await ReviewAsync(session, remove, token);
+        Expect(confirmed.Status == ToolStatus.Completed && !File.Exists(reviewedPath) &&
+            confirmed.CompactContent is not null, "A fresh preview must allow a verified commit.");
 
-        var applied = await session.ApplyPatchAsync(Edit, false, token);
+        var applied = await session.ApplyPatchAsync(Edit, false, token, revision);
         Expect(applied is
         {
             Status: ToolStatus.Completed, Outcome: "Completed", CallId: not null,

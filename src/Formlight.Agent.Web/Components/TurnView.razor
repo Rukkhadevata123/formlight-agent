@@ -44,7 +44,7 @@
     }
     @if (Active is not null)
     {
-        @if (Active.Draft.Length > 0) { <MessageText Text="@Active.Draft" /> }
+        @if (Active.Draft.Length > 0) { <MessageText Text="@Active.Draft" Streaming /> }
         <div class="progress"><i class="busy"></i> 请求 @Record.Result.RequestNumber · @(Active.Cancelling ? "正在停止" : "处理中")</div>
     }
     else

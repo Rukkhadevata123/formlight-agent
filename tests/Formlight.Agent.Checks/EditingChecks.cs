@@ -15,21 +15,6 @@ internal static class EditingChecks
 
     private static string Preview => JsonSerializer.Serialize(new { patch = Patch });
 
-    private static string Commit(Guid id)
-    {
-        return JsonSerializer.Serialize(new { preview_id = id });
-    }
-
-    private static Guid PreviewId(ModelRequest request)
-    {
-        return JsonElement.Parse(request.History[0].Exchanges.Single().Result.Content).GetProperty("callId").GetGuid();
-    }
-
-    private static ModelEvent[] Operation(string tool, string arguments)
-    {
-        return [.. Call("same-id", arguments, tool), new ResponseCompleted()];
-    }
-
     internal static async Task InterleaveAsync(CancellationToken token)
     {
         using var files = new WorkspaceFixture();

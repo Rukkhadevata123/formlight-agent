@@ -10,7 +10,7 @@ namespace Formlight.Agent.Checks;
 
 internal static class MiniMcpChecks
 {
-    internal static async Task RunAsync(string cli, CancellationToken token)
+    internal static async Task RunAsync(string cli, bool legacy, CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(token);
@@ -28,6 +28,12 @@ internal static class MiniMcpChecks
         var conversations = new ConversationStore(Path.Combine(files.Home, "transport"));
         await using (var first = await client.OpenAsync("alpha", "main", cancellationToken: token))
         {
+            if (legacy)
+            {
+                await PatchChecks.CheckLegacyAsync(first, files.First, token);
+                Console.WriteLine("PASS legacy MiniMcp preview without revision cannot authorize a commit");
+                return;
+            }
             using var reference = new WorkspaceFixture();
             await reference.PrepareAsync(token);
             await using var localHost = new LocalWorkspaceHost(await reference.CatalogAsync(token));
@@ -35,7 +41,7 @@ internal static class MiniMcpChecks
             var expected = await PatchChecks.RunAsync(local, reference.First, token);
             var actual = await PatchChecks.RunAsync(first, files.First, token);
             Expect(expected == actual, "Different patch, test output or file bytes across adapters.");
-            Console.WriteLine("PASS identical local and MiniMcp previews, edits, conflicts and test results");
+            Console.WriteLine("PASS identical local and MiniMcp version-checked edits, stale conflicts and test results");
             await LostCloseAsync(client, files.First, probe, token);
             Console.WriteLine("PASS command cleanup survives a lost close_session reply");
             await CheckTransportAsync(first, probe, files.First, conversations, token);
@@ -78,8 +84,11 @@ internal static class MiniMcpChecks
         Expect(denied is { Status: ToolStatus.Unavailable, CallId: null } && !File.Exists(Path.Combine(root, "denied")),
             $"Authentication failure not recognized: {denied}.");
 
+        const string patch = "*** Begin Patch\n*** Add File: applied.txt\n+once\n*** End Patch";
+        var preview = await session.ApplyPatchAsync(patch, true, token);
+        var revision = preview.Data?.Revision ?? throw new InvalidOperationException("Missing revision before reply loss.");
         probe.DropNextReply = true;
-        var lost = await session.ApplyPatchAsync("*** Begin Patch\n*** Add File: applied.txt\n+once\n*** End Patch", false, token);
+        var lost = await session.ApplyPatchAsync(patch, false, token, revision);
         Expect(lost is { Status: ToolStatus.Uncertain, CallId: null, Patch: null }
             && File.ReadAllText(Path.Combine(root, "applied.txt")) == "once\n",
             "A committed patch with a lost reply must stay unconfirmed.");

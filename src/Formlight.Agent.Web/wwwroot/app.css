@@ -67,7 +67,7 @@ input::placeholder, textarea::placeholder { color: var(--quiet); opacity: .85; }
 /* The center and each side panel scroll independently. */
 .shell { display: flex; overflow: hidden; height: 100dvh; }
 .workbench, .rail, .inspector { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.workbench { flex: 1; }
+.workbench { flex: 1; container-type: inline-size; }
 .rail, .inspector { flex: none; transition: width .2s, padding .2s, opacity .17s, visibility .2s, translate .2s; overflow: hidden; }
 .rail { width: var(--left); background: var(--rail); padding: 0 14px 13px; border-right: 1px solid var(--line); }
 .rail header, .top, .inspector header { display: flex; align-items: center; gap: 9px; height: var(--head); flex: none; }
@@ -228,8 +228,9 @@ button.picker:has(+ .choice-menu:popover-open) .icon:last-child { rotate: 180deg
 .turn-effort { color: var(--accent); }
 
 /* Transcript and tool evidence */
-.compose-area, .transcript { width: min(778px, 100% - 2 * var(--pad)); margin-inline: auto; }
-.scroll { overflow: auto; min-height: 0; flex: 1; overscroll-behavior: contain; scroll-padding: 22px; }
+/* Both columns use the workbench width, even when only the transcript needs a scrollbar. */
+.compose-area, .transcript { width: min(778px, 100cqi - 2 * var(--pad)); margin-inline: auto; }
+.scroll { overflow: auto; scrollbar-gutter: stable both-edges; min-height: 0; flex: 1; overscroll-behavior: contain; scroll-padding: 22px; }
 .transcript { padding: clamp(22px, 4.2vh, 52px) 0 20px; font-size: 15px; line-height: 1.83; }
 .turn { overflow-wrap: anywhere; }
 .turn + .turn { margin-top: 34px; }
@@ -243,7 +244,7 @@ button.picker:has(+ .choice-menu:popover-open) .icon:last-child { rotate: 180deg
 .byline strong { font-weight: 650; letter-spacing: -.3px; }
 .byline time { font-size: 12px; color: var(--quiet); margin-left: auto; }
 .byline small { white-space: nowrap; }
-.prose { margin-block: .65rem; }
+.prose { display: block; margin-block: .65rem; }
 .prose > :first-child { margin-top: 0; }
 .prose > :last-child { margin-bottom: 0; }
 .prose p, .prose ul, .prose ol { margin-block: .65em; }
@@ -255,17 +256,21 @@ button.picker:has(+ .choice-menu:popover-open) .icon:last-child { rotate: 180deg
 .prose table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; margin-block: .9rem; }
 .prose th, .prose td { padding: .42rem .8rem; border: 1px solid var(--line); text-align: left; }
 .prose th { background: var(--rail); }
-.prose pre { white-space: pre; }
 .partial { display: inline-block; color: var(--accent); font-weight: 600; }
 pre, code { font: .92rem/1.6 "Cascadia Mono", Consolas, monospace; }
 pre { padding: 1rem; border-radius: 10px; background: var(--rail); overflow: auto; white-space: pre-wrap; max-height: 25rem; }
 .prose :not(pre) > code { background: var(--tint); border-radius: 5px; padding: .12rem .28rem; }
 .prose h2 { font-size: 1.14em; font-weight: 650; }
-.prose pre { position: relative; padding: 0; overflow: hidden; max-height: none; border: 1px solid var(--line); }
+.prose pre { position: relative; padding: 0; overflow: hidden; max-height: none; white-space: pre; border: 1px solid var(--line); }
 .prose pre code { display: block; padding: 3.3rem 1rem 1rem; overflow: auto; max-height: 25rem; }
+.prose pre :is(.hljs-keyword, .hljs-selector-tag, .hljs-tag .hljs-name, .hljs-deletion) { color: light-dark(#aa391c, #ff976e); }
+.prose pre :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-variable) { color: var(--green); }
+.prose pre :is(.hljs-title, .hljs-section, .hljs-attr, .hljs-built_in, .hljs-type) { color: light-dark(#175f99, #92cafa); }
+.prose pre :is(.hljs-number, .hljs-literal, .hljs-variable, .hljs-symbol, .hljs-meta) { color: light-dark(#754392, #d6abff); }
+.prose pre :is(.hljs-comment, .hljs-quote) { color: var(--soft); font-style: italic; }
 .prose pre code::before { content: attr(data-language); position: absolute; inset: 0 0 auto; height: 36px;
-    display: flex; align-items: center; padding-inline: 1rem; color: var(--soft); background: var(--sub);
-    font: 600 12px system-ui, sans-serif; border-bottom: 1px solid var(--line); }
+    display: block; padding: 0 6.5rem 0 1rem; overflow: hidden; text-overflow: ellipsis; color: var(--soft); background: var(--sub);
+    font: 600 12px/36px system-ui, sans-serif; border-bottom: 1px solid var(--line); }
 .prose pre .copy-code { z-index: 1; }
 .copy-code { position: absolute; inset: 6px 8px auto auto; font-size: 12px; padding: 3px 8px; color: var(--quiet); }
 .copy-code::after { content: '复制代码'; }
@@ -463,7 +468,7 @@ textarea:focus { outline: none; }
     .user-message { padding: 10px 14px; max-width: 96%; margin-bottom: 20px; }
     .trace summary { font-size: 12.5px; gap: 5px; }
     .output, .tool-group .tool { margin-left: 10px; }
-    .compose-area { width: calc(100% - 22px); padding-block: 5px max(5px,env(safe-area-inset-bottom)); }
+    .compose-area { padding-block: 5px max(5px,env(safe-area-inset-bottom)); }
     .composer { border-radius: 16px; padding: 11px 9px 9px; }
     .toolbar { gap: 2px; }
     .toolbar .picker, .modes button { font-size: 12px; padding-inline: 6px; gap: 3px; }

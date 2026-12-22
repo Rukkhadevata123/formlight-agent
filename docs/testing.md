@@ -26,7 +26,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `FinalRequestSteering`、`PendingMessages` | 末次请求只能排队，核对撤回后的额度、换行、代理对和未确认送达的指令 |
 | `QueuedMessages`、`PausedQueue` | 两个调用者撤回同一项，按顺序合并下一轮，拒绝旧轮次，取消或提供方失效后重启不重放 |
 | `CancelledDraft`、`UnconfirmedCancellation` | 中断时保留已完成工具、部分正文和相关补充，写入未确认时保留待核实状态 |
-| `Deadlines`、`ProviderTimeout` | 模拟时钟覆盖 210 秒连续进展、停滞和不同取消来源。用不返回响应的本地模拟端点验证 Web 与 CLI 共用超时设置 |
+| `Deadlines`、`ProviderTimeout` | 模拟时钟覆盖 210 秒连续进展、停滞及多项时限相继触发，断言收尾时保留首因。用不返回响应的模拟端点验证 Web 与 CLI 共用时限 |
 | `BoundedHistory` | 10 轮长回答完整保存，限制发送片段，历史损坏时拒绝续接 |
 | `RestartAfterWrite` | 子进程在写入后退出，重启后仍区分待核实和未执行，原操作没有重放 |
 | `CompleteCall` | 合并分片，仅读一次指定行，按原 ID 返回 |
@@ -37,6 +37,10 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `RequestLimit` | 限制请求次数，允许不同响应复用同一调用 ID |
 | `CliExamples` | 核对示例输出、错误参数和取消退出码 |
 | `ResponsesRoundTrip` | 通过 SDK 模拟连续请求，核对交错参数、模型选择、调用 ID、用量与续接状态隔离 |
+| `RequestMeasurements` | 核对各次输入估算、服务端用量、请求设置与回报的差异 |
+| `ChangedDiffIsEvidence` | 预演删除后外部又改了文件。断言文件仍在，冲突送达模型，未生成差异相同的标记 |
+| `LargePatchSummary` | 输入上限 4,096 token，最终总结省略大型补丁参数正文。本机仍保留原补丁和预演差异 |
+| `PatchHistory` | 预演后读取六次再提交。下一轮即使看不到预演，仍能读到写入状态、路径和统计 |
 | `FinalRequestIsAnswerOnly` | 最后一次请求只做总结，拒绝额外调用和已知的纯文本调用标记 |
 | `ResponsesBounds` | 大文本、超预算请求和续接项的本地估算、取消信号与 HTTPS 端点 |
 | `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 不重试 |
@@ -72,11 +76,13 @@ bash eng/check-minimcp.sh
 
 [本机检查](../tests/Formlight.Agent.Checks/LocalChecks.cs)直接调用执行库。另可用 `--folio PATH` 对 Folio `29e4651` 的快照做确定性回放，核对测试注册、源码行和断言。这项检查使用预设回答，不评估模型的判断能力。
 
-[脚本](../eng/check-minimcp.sh)将 [MiniMcp v2.0.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.0.1) 的框架依赖版下载到 `artifacts/`，校验 SHA-256 后解压 CLI。已有该版本时，可直接指定发布包里的 DLL，跳过下载。
+[脚本](../eng/check-minimcp.sh)将 [MiniMcp 2.2.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.2.0) 的框架依赖版下载到 `artifacts/`，校验 SHA-256 后解压 CLI。已有该版本时，可直接指定发布包里的 DLL，跳过下载。
 
 ```sh
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --minimcp /path/to/cli/minimcp.dll
 ```
+
+新版检查要求预演返回版本，覆盖带版本正常写入、过期删除被拒、重新预演成功、提交后丢失回包仍标为 `Uncertain`。如需对照 [2.1.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.1.0)，用 `--minimcp-legacy /path/to/old/cli/minimcp.dll` 单独验证旧宿主的读取、Bash、预演和拒绝提交。旧版不能通过新版的验收。
 
 [集成检查](../tests/Formlight.Agent.Checks/MiniMcpChecks.cs)启动独立的本机服务，临时生成凭据、回环端口、恢复目录和两个带中文路径的项目，结束后移除测试目录。它不读取日用配置。Bash 仍以当前系统账号运行，临时目录只用于隔离测试数据。
 
@@ -117,7 +123,9 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 
 [浏览器脚本](../eng/check-browser.ps1)从未登记目录的 Web 开始，覆盖同名目录切换、独立草稿、构建期间另开对话、两页重连后的日志与产物。脚本还检查桌面与窄屏下的几何报告、补丁差异、单轮思考设置和新对话的默认选择。截图可能含临时目录、用户名和命令，分享前先逐张核对。
 
-[请求回放](../tests/Formlight.Agent.Checks/ResponsesChecks.cs)覆盖 SDK 请求参数与回报不同、公开摘要、私有续接项、缓存、缺失用量和中断。对照 `ChangedDiffIsEvidence` 与 [EditingChecks](../tests/Formlight.Agent.Checks/EditingChecks.cs) 中的真实文件操作，验证重复差异仅在模型输入中省略。浏览器回放还覆盖菜单定位、弹窗关闭动画、字段排序、保存后重载以及窄屏下的请求明细。
+[请求回放](../tests/Formlight.Agent.Checks/ResponsesChecks.cs)覆盖 SDK 请求参数与回报不同、公开摘要、私有续接项、缓存、缺失用量和中断。浏览器回放还覆盖菜单定位、弹窗关闭动画、字段排序、保存后重载以及窄屏下的请求明细。
+
+撤回用例把四个字和两个换行接到 8,190 个字符的草稿后，核对超限提示、禁用发送和删减后恢复。代码框用例在桌面和手机上比较代码框与输入框的左右边缘，检查截断后的 C++、C# 高亮、未知语言、框内横向滚动、明暗配色以及复制原文。截图时会将正文中的临时测试目录替换为示例路径。
 
 ## 何时需要真实模型
 

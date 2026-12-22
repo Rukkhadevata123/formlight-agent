@@ -30,7 +30,14 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 ## 3. 调用工具并取得证据
 
-[WorkspaceTools](../src/Formlight.Agent.Tools/WorkspaceTools.cs) 只向模型暴露当前模式可用的工具，目录和会话由宿主绑定。编辑模式下，模型将补丁正文交给 `apply_patch` 预演，在后续响应中把返回的 `callId` 作为 `commit_patch` 的 `preview_id`。工具实例只保留该会话当轮最近一次预演，执行写入前消耗编号。同批预演、跨轮引用和重复提交都会被拒绝。执行层和 MiniMcp 仍使用原有补丁协议，写入时会重新检查文件。
+[WorkspaceTools](../src/Formlight.Agent.Tools/WorkspaceTools.cs) 按模式提供工具，宿主绑定目录和工作会话。追踪一次编辑时，先分清两个编号。
+
+| 标识 | 谁持有 | 何时核对 |
+| --- | --- | --- |
+| `preview_id` | 模型从 `apply_patch` 结果取得的 `callId` | 模型在后一次响应中调用 `commit_patch`。工具只接受同一工作会话、当轮最近一次成功预演的编号，在分派前消费一次 |
+| `Revision` | Agent 工具实例与原补丁、完整差异一起保管，模型无需传递 | 本机传给 `expectedRevision`，MiniMcp 传给 `expected_revision`。执行库在工作区锁内重新准备整批变更并核对版本 |
+
+发起新预演时旧编号失效。同批预演后立即引用、跨轮引用和重复提交均被拒绝。旧宿主没有返回版本时，`commit_patch` 在应用补丁前停止。预演结束会释放锁，其他进程仍可编辑文件。比如预演删除一个文件后有人修改了其中一行，再提交时执行库返回 `Conflict`，保留这次外部修改。重新读取并预演后才能再次提交。
 
 | 入口 | 请求去向 | 负责的边界 |
 | --- | --- | --- |
@@ -40,9 +47,26 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 执行层负责单次调用。Agent 负责决定要给模型哪些结果、是否继续和如何汇报。模型可以提前回答。达到最后一次 Responses 请求时，只给问题、相关上下文和已收集证据，关闭工具，避免把最后的请求也用于查找。
 
-补丁工具在脱敏和截断前比较两次完整 Diff。提交成功、清理正常且差异逐字相同时，工具为模型另存一份精简回执，用 `diffMatchesPreview` 标记省去的内容。请求续接、最后总结和跨轮历史都可复用它。文件统计、变更回执和本地完整差异保留。写入结果与预演不同时，仍按普通输出处理。
+### 同一笔写入如何供三处使用
+
+补丁工具在过滤和截断前比较完整差异。提交回执显示 `Committed`、清理正常且差异逐字一致时，工具从同一回执生成以下三种内容，再统一执行输出过滤。无法核实时保留原结果，不生成匹配标记。
+
+```text
+提交回执
+├─ Content         本地对话记录与 Web 检查，保留实际差异
+├─ CompactContent  当轮续接和最后总结，省略重复差异，保留统计与 diffMatchesPreview
+└─ HistorySummary  后续轮次，保留修改状态、ChangeId、文件总数及前六项路径与行数
+```
+
+[ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 只缩短发给模型的长输出，裁剪时保留首尾并标记 `contextTruncated`。预演差异也可能被截取。核对原文请打开本机工具结果。[跨轮历史](../src/Formlight.Agent.Core/ConversationContext.cs) 对每轮最多取末尾六次调用，每份提交摘要最多 720 个 UTF-16 代码单元。即使预演已离开窗口，仍在窗口中的提交也能单独说明改了哪些文件。更早的修改需回查历史或文件。
 
 [请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)在循环内使用单调时钟测量耗时，并随已有检查点保存。模型层只提取序列化请求的计数与思考参数、服务端回报和[明确公开的内容](../src/Formlight.Agent.Models/PublishedReasoning.cs)。续接状态由适配器保管，跨轮历史提取不包含这些诊断字段。
+
+### 网页如何展示回答
+
+[AnswerMarkdown](../src/Formlight.Agent.Web/Components/AnswerMarkdown.cs) 用 Markdig 解析回答，禁用原始 HTML，移除外部图片并检查链接。流式正文先显示普通代码。完成或中断后，[MessageText](../src/Formlight.Agent.Web/Components/MessageText.razor) 把定稿交给[本地高亮脚本](../src/Formlight.Agent.Web/wwwroot/code.js)，只处理明确标注且受支持的语言，复制时读取代码文本。命令与工具输出单独展示。
+
+Web 使用与 [Folio](https://github.com/Rukkhadevata123/formlight-folio/tree/29e4651b364b03a7b12da011dbb6737c1a55270b/src/theme/default/scripts/vendor) 相同的 [Highlight.js 11.11.1](../src/Formlight.Agent.Web/wwwroot/vendor/highlight.min.js) 静态文件。更新时一并核对[许可证](../src/Formlight.Agent.Web/wwwroot/vendor/highlight-LICENSE.txt)，并运行[浏览器验收](testing.md#浏览器验收)。
 
 ## 4. 在中断后核实结果
 
@@ -50,7 +74,7 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 本轮补充、下一轮排队和撤回共用轮次锁。补充指令在请求开始时锁定。请求中断时，跨轮历史将已锁定的补充标为对应请求未完成，保留可用的部分正文。仍在等待的消息不进入模型上下文。只有活跃宿主在本轮正常完成、释放工作会话并再次核对模型和目录后，才会启动一轮合并的后续请求。历史文件仅供恢复查看。
 
-整轮取消按轮次锁首次接受的原因记录。模型请求使用独立的绝对和空闲计时器。收尾时若检测到多项取消，优先记录整轮停止，其次是请求总时限和空闲时限。工具的退出码、超时、清理和待核实状态单独保留。见[时间预算](configuration.md)。
+整轮取消按轮次锁首次接受的原因记录。[模型计时器](../src/Formlight.Agent.Core/TimeLimits.cs) 分别监控请求总时长与输出停滞。整轮尚未取消时，最先触发的模型计时器记录原因并取消请求。比如先达到空闲时限，即使清理连接期间请求和整轮也相继超时，仍会看到 `StreamIdle`。如果整轮先取消，则保留整轮的停止原因。工具的退出码、超时、清理和待核实状态单独保留。见[时间预算](configuration.md)。
 
 | 标识 | 用途 |
 | --- | --- |

@@ -49,6 +49,10 @@ internal static class AnswerMarkdown
                 "json" => "JSON",
                 "html" => "HTML",
                 "css" => "CSS",
+                "cmake" => "CMake",
+                "xml" => "XML",
+                "sql" => "SQL",
+                "yaml" or "yml" => "YAML",
                 null or "" or "text" or "plaintext" or { Length: > 32 } => "纯文本",
                 _ => language
             };

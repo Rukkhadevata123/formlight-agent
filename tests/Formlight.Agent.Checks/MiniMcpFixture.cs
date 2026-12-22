@@ -18,6 +18,7 @@ internal sealed class MiniMcpFixture(string cli) : IAsyncDisposable
 
     internal string First => Path.Combine(_home.FullName, "工作区甲");
     internal string Second => Path.Combine(_home.FullName, "工作区乙");
+    internal string Settings => Path.Combine(_home.FullName, "settings.json");
     internal Uri Endpoint { get; private set; } = null!;
 
     internal HttpClient CreateHttp(DelegatingHandler probe)
@@ -61,7 +62,7 @@ internal sealed class MiniMcpFixture(string cli) : IAsyncDisposable
             authentication = new { mode = "Local" },
             recoveryDirectory = "./history"
         };
-        File.WriteAllText(Path.Combine(_home.FullName, "settings.json"), JsonSerializer.Serialize(settings));
+        File.WriteAllText(Settings, JsonSerializer.Serialize(settings));
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;

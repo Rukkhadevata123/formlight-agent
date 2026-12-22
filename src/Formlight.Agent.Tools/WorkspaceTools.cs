@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
 using Formlight.Agent.Core;
 
@@ -10,6 +11,7 @@ public static class WorkspaceTools
 {
     private static readonly JsonSerializerOptions Arguments = new()
     {
+        TypeInfoResolver = JsonSerializerOptions.Default.TypeInfoResolver,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         AllowDuplicateProperties = false,
@@ -19,6 +21,16 @@ public static class WorkspaceTools
 
     private sealed record ReadArguments(string Path, int StartLine = 1, int? EndLine = null);
     private sealed record BashArguments(string Command, string Workdir = ".", int TimeoutSeconds = 30);
+
+    // Export the same constructor requirements and wire names used by Prepare.
+    private static readonly JsonElement ReadSchema = Schema<ReadArguments>();
+    private static readonly JsonElement BashSchema = Schema<BashArguments>();
+
+    private static JsonElement Schema<T>()
+    {
+        var options = new JsonSchemaExporterOptions { TreatNullObliviousAsNonNullable = true };
+        return JsonSerializer.SerializeToElement(Arguments.GetJsonSchemaAsNode(typeof(T), options));
+    }
 
     /// <summary>Bind both tools to the same session for the lifetime of the turn.</summary>
     public static IAgentTool[] Create(IWorkspaceSession session)
@@ -72,7 +84,7 @@ public static class WorkspaceTools
     private sealed class ReadFileTool(Func<string, int, int?, CancellationToken, Task<ToolResult>> read) : IAgentTool
     {
         public ToolDefinition Definition { get; } = new(
-            "read_file", "Read a relative path. Optional start_line and end_line are 1-based and inclusive.");
+            "read_file", "Read a relative path. Optional start_line and end_line are 1-based and inclusive.", ReadSchema);
 
         public ToolOperation Prepare(JsonElement arguments)
         {
@@ -88,7 +100,7 @@ public static class WorkspaceTools
     {
         public ToolDefinition Definition { get; } = new("bash",
             "Run command in Bash. Optional relative workdir (default .) and timeout_seconds (1..600, default 30). " +
-            "Check exitCode, timedOut and outputTruncated in data.");
+            "Check exitCode, timedOut and outputTruncated in data.", BashSchema);
 
         public ToolOperation Prepare(JsonElement arguments)
         {

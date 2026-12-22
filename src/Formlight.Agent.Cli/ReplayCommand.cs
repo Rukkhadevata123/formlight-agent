@@ -5,7 +5,7 @@ namespace Formlight.Agent.Cli;
 /// <summary>Command-line entry point for deterministic offline examples.</summary>
 public static class ReplayCommand
 {
-    private const string Usage = "Usage: Formlight.Agent.Cli --replay CompleteCall|MixedBatch";
+    private const string Usage = "Usage: Formlight.Agent.Cli --replay CompleteCall|MixedBatch\n" + AskCommand.Usage;
 
     /// <summary>Returns 0 for success, 2 for usage errors, 130 for cancellation and 1 for a failed replay.</summary>
     public static async Task<int> RunAsync(

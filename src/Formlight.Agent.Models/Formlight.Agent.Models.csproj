@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Formlight.Agent.Core/Formlight.Agent.Core.csproj" />
+    <PackageReference Include="OpenAI" />
+  </ItemGroup>
+</Project>

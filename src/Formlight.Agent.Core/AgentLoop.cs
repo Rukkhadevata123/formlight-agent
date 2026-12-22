@@ -25,9 +25,10 @@ public sealed class AgentLoop
     public async Task<TurnResult> RunAsync(string prompt, CancellationToken cancellationToken = default)
     {
         var history = ImmutableArray<AgentStep>.Empty;
+        ModelContinuation? continuation = null;
         for (var number = 1; number <= _maxRequests; number++)
         {
-            var request = new ModelRequest(number, prompt, _definitions, history);
+            var request = new ModelRequest(number, prompt, _definitions, history, _maxRequests - number, continuation);
             var response = new ModelResponse();
             List<(ToolCall Call, ToolOperation Run)> batch;
             try
@@ -40,7 +41,7 @@ public sealed class AgentLoop
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!response.Completed)
+                if (response.Completion is null)
                     return new(TurnStatus.Interrupted, number, history, "Stream ended without response completion.");
 
                 // No operation is invoked until the entire batch has been bound.
@@ -71,7 +72,8 @@ public sealed class AgentLoop
                     stop = result.Status;
             }
 
-            history = history.Add(new AgentStep(response.Text, results.MoveToImmutable()));
+            continuation = response.Completion.Continuation;
+            history = history.Add(new AgentStep(response.Text, results.MoveToImmutable(), response.Completion.Usage));
             if (stop is ToolStatus.Uncertain or ToolStatus.Unavailable)
                 return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");
             if (stop == ToolStatus.Cancelled || cancellationToken.IsCancellationRequested)

@@ -20,7 +20,11 @@ if (args.Length != 0)
     (nameof(ReplayChecks.CancelledCall), ReplayChecks.CancelledCall),
     (nameof(ReplayChecks.MixedBatch), ReplayChecks.MixedBatch),
     (nameof(ReplayChecks.RequestLimit), ReplayChecks.RequestLimit),
-    (nameof(ReplayChecks.CliExamples), ReplayChecks.CliExamples)
+    (nameof(ReplayChecks.CliExamples), ReplayChecks.CliExamples),
+    (nameof(ResponsesChecks.ResponsesRoundTrip), ResponsesChecks.ResponsesRoundTrip),
+    (nameof(ResponsesChecks.FinalRequestIsAnswerOnly), ResponsesChecks.FinalRequestIsAnswerOnly),
+    (nameof(ResponsesChecks.ResponsesBounds), ResponsesChecks.ResponsesBounds),
+    (nameof(ResponsesChecks.ResponsesStopBeforeDispatch), ResponsesChecks.ResponsesStopBeforeDispatch)
 ];
 
 foreach (var (name, run) in checks)

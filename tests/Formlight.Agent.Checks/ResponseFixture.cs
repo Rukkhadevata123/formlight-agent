@@ -1,0 +1,86 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using static Formlight.Agent.Checks.ReplayFixture;
+
+namespace Formlight.Agent.Checks;
+
+// Only the model endpoint is simulated. Use the SDK's real request serializer and SSE reader.
+internal sealed class ResponseFixture(params string[] streams) : HttpMessageHandler
+{
+    internal List<JsonElement> Requests { get; } = [];
+    internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        Expect(request.RequestUri == new Uri("https://provider.invalid/api/responses"), "Wrong endpoint.");
+        Expect(request.Headers.Authorization?.ToString() == "Bearer dummy-fixture", "Wrong model credential.");
+        var body = await request.Content!.ReadAsStringAsync(token);
+        Expect(!body.Contains("dummy-fixture", StringComparison.Ordinal), "Credential in model request body.");
+        Requests.Add(JsonElement.Parse(body));
+        Expect(Requests.Count <= streams.Length, "Unexpected request or retry.");
+        return new HttpResponseMessage(Status)
+        {
+            Content = new StringContent(streams[Requests.Count - 1], Encoding.UTF8,
+                Status == HttpStatusCode.OK ? "text/event-stream" : "application/json")
+        };
+    }
+
+    internal static string Event(object value)
+    {
+        var json = JsonSerializer.SerializeToElement(value);
+        return $"event: {json.GetProperty("type").GetString()}\ndata: {json.GetRawText()}\n\n";
+    }
+
+    internal static object Function(string id, string name, string arguments)
+    {
+        return new { type = "function_call", id = $"item_{id}", call_id = id, name, arguments };
+    }
+
+    internal static string Start(int index, string id, string name = "read_file")
+    {
+        return Event(new { type = "response.output_item.added", output_index = index, item = Function(id, name, "") });
+    }
+
+    internal static string Fragment(int index, string id, string text)
+    {
+        return Event(new
+        {
+            type = "response.function_call_arguments.delta",
+            output_index = index,
+            item_id = $"item_{id}",
+            delta = text
+        });
+    }
+
+    internal static string Finish(int index, object item)
+    {
+        return Event(new { type = "response.output_item.done", output_index = index, item });
+    }
+
+    internal static string Completed(params object[] output)
+    {
+        return Event(new
+        {
+            type = "response.completed",
+            response = new
+            {
+                status = "completed",
+                output,
+                usage = new { input_tokens = 23, output_tokens = 7, total_tokens = 30 }
+            }
+        });
+    }
+
+    internal static string Answer(string text)
+    {
+        var message = new
+        {
+            type = "message",
+            id = "message",
+            role = "assistant",
+            content = new[] { new { type = "output_text", text, annotations = Array.Empty<object>() } }
+        };
+        return Event(new { type = "response.output_text.delta", delta = text }) + Completed(message);
+    }
+}

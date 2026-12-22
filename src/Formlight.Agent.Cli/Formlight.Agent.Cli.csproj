@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Formlight.Agent.Core/Formlight.Agent.Core.csproj" />
+    <ProjectReference Include="../Formlight.Agent.Models/Formlight.Agent.Models.csproj" />
     <ProjectReference Include="../Formlight.Agent.Tools/Formlight.Agent.Tools.csproj" />
   </ItemGroup>
 </Project>

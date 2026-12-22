@@ -2,8 +2,8 @@ using System.Text.Json;
 
 namespace Formlight.Agent.Core;
 
-/// <summary>The name and instructions exposed to the model.</summary>
-public sealed record ToolDefinition(string Name, string Description);
+/// <summary>The name, instructions and JSON argument schema exposed to the model.</summary>
+public sealed record ToolDefinition(string Name, string Description, JsonElement Parameters);
 
 /// <summary>One complete call with its original ID and assembled JSON arguments.</summary>
 public sealed record ToolCall(string Id, string Name, string Arguments);

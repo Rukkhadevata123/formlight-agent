@@ -9,9 +9,16 @@ public interface IModelClient
     IAsyncEnumerable<ModelEvent> StreamAsync(ModelRequest request, CancellationToken cancellationToken);
 }
 
-/// <summary>A one-based request number, the original question, available tools and previous steps of this turn.</summary>
+/// <summary>One model request. RemainingRequests counts further requests available after this one.</summary>
 public sealed record ModelRequest(
-    int Number, string Prompt, ImmutableArray<ToolDefinition> Tools, ImmutableArray<AgentStep> History);
+    int Number, string Prompt, ImmutableArray<ToolDefinition> Tools, ImmutableArray<AgentStep> History,
+    int RemainingRequests, ModelContinuation? Continuation = null);
+
+/// <summary>Opaque state returned only to the same model on its next request in this turn.</summary>
+public abstract class ModelContinuation;
+
+/// <summary>Token counts reported by the provider for one response.</summary>
+public sealed record TokenUsage(int Input, int Output);
 
 /// <summary>A provider-independent part of a single streamed response.</summary>
 public abstract record ModelEvent;
@@ -29,7 +36,7 @@ public sealed record ArgumentsDelta(string Id, string Fragment) : ModelEvent;
 public sealed record CallCompleted(string Id) : ModelEvent;
 
 /// <summary>Signals that the whole response completed successfully.</summary>
-public sealed record ResponseCompleted : ModelEvent;
+public sealed record ResponseCompleted(TokenUsage? Usage = null, ModelContinuation? Continuation = null) : ModelEvent;
 
 /// <summary>Why the loop stopped.</summary>
 public enum TurnStatus
@@ -51,7 +58,7 @@ public sealed record TurnResult(
     TurnStatus Status, int RequestNumber, ImmutableArray<AgentStep> Steps, string? Error = null);
 
 /// <summary>Assistant text and all accepted calls in their original start order.</summary>
-public sealed record AgentStep(string Text, ImmutableArray<ToolExchange> Exchanges);
+public sealed record AgentStep(string Text, ImmutableArray<ToolExchange> Exchanges, TokenUsage? Usage = null);
 
 /// <summary>Pairs a tool's result with the exact request that produced it.</summary>
 public sealed record ToolExchange(ToolCall Call, ToolResult Result);

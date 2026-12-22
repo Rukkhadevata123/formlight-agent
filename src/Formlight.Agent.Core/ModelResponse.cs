@@ -12,7 +12,7 @@ internal sealed class ModelResponse
     private readonly StringBuilder _text = new();
     private int _remaining = MaxResponseCharacters;
 
-    internal bool Completed { get; private set; }
+    internal ResponseCompleted? Completion { get; private set; }
     internal string Text => _text.ToString();
 
     private sealed class PendingCall(string id, string name)
@@ -25,7 +25,7 @@ internal sealed class ModelResponse
 
     internal void Append(ModelEvent update)
     {
-        if (Completed)
+        if (Completion is not null)
             throw new InvalidDataException("Received more events after response completion.");
 
         switch (update)
@@ -57,13 +57,13 @@ internal sealed class ModelResponse
                 GetOpenCall(end.Id).Closed = true;
                 break;
 
-            case ResponseCompleted:
+            case ResponseCompleted completed:
                 foreach (var item in _ordered)
                 {
                     if (!item.Closed)
                         throw new InvalidDataException($"Tool call '{item.Id}' is incomplete.");
                 }
-                Completed = true;
+                Completion = completed;
                 break;
 
             default:

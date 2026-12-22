@@ -4,6 +4,11 @@ using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += OnCancel;
 try
 {
+    if (args is ["ask", ..])
+    {
+        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+        return await new AskCommand(http).RunAsync(args, Console.Out, Console.Error, stop.Token);
+    }
     return await ReplayCommand.RunAsync(args, Console.Out, Console.Error, stop.Token);
 }
 finally

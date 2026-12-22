@@ -17,6 +17,8 @@ internal static class MiniMcpChecks
         using var http = server.CreateHttp(probe);
         await using var client = await MiniMcpClient.ConnectAsync(server.Endpoint, http, token);
         await CheckTargetsAsync(client, token);
+        await ResponsesChecks.AskWithWorkspace(server.Settings, token);
+        Console.WriteLine("PASS ask with configured model, private key file and live MiniMcp tools");
         await using (var first = await client.OpenAsync("alpha", "main", "sample", cancellationToken: token))
         await using (var second = await client.OpenAsync("beta", "main", cancellationToken: token))
         {

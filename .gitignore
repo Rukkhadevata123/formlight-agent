@@ -18,6 +18,8 @@ TestResults/
 *.key
 *.pfx
 local-mcp-token
+settings.json
+*.secret
 tunnel-token
 *.log
 *.tmp

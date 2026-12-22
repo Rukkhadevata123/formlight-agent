@@ -1,0 +1,56 @@
+<aside class="rail">
+    <header><a class="brand" href="/"><img src="mark.svg" alt="" />Formlight<span>Agent</span></a>
+        <button class="icon-button mobile" aria-label="收起侧栏" @onclick="Close"><Icon Name="close" /></button>
+    </header>
+    <a class="new" href="/" @onclick="Close"><Icon Name="add" />新对话</a>
+    <label class="find"><Icon Name="search"/><input aria-label="搜索对话" placeholder="搜索对话" @bind="_query" @bind:event="oninput"/></label>
+    <h2>最近对话</h2>
+    <nav>
+        @foreach (var item in Threads.Where(t => t.Title.Contains(_query, StringComparison.OrdinalIgnoreCase)))
+        {
+            <div @key="item.Id" class="thread-row">
+            <a href="/@item.Id" class="thread" aria-current="@(item.Id == Selected ? "page" : null)"
+                title="@item.Title" @onclick="Close">
+                @if (item.Active) { <i class="busy"></i> } else { <Icon Name="chat"/> }
+                <span>@item.Title</span>
+            </a>
+            @if (!item.Active)
+            {
+                <button class="trash" title="删除对话" aria-label="删除对话" @onclick="() => _confirm = item"><Icon Name="delete"/></button>
+            }
+            </div>
+        }
+        @if (Threads.Count == 0) { <small>发起对话后，记录会保存在这里。</small> }
+    </nav>
+    <button class="manage" @onclick="Manage"><Icon Name="key" />模型提供方</button>
+</aside>
+
+@if (_confirm is { } pending)
+{
+    <div class="shade" @onclick="() => _confirm = null"></div>
+    <section role="alertdialog" aria-modal="true" aria-label="删除对话" class="panel confirm">
+        <h2>删除这段对话？</h2>
+        <p>「@pending.Title」的所有消息和工具记录将被永久删除。项目文件和补丁恢复记录会保留。</p>
+        <footer>
+            <button @onclick="() => _confirm = null">取消</button>
+            <button class="primary" @onclick="() => Confirm(pending)">确认删除</button>
+        </footer>
+    </section>
+}
+
+@code {
+    [Parameter] public EventCallback<ConversationSummary> Delete { get; set; }
+    private ConversationSummary? _confirm;
+
+    private async Task Confirm(ConversationSummary item)
+    {
+        _confirm = null;
+        await Delete.InvokeAsync(item);
+    }
+
+    [Parameter, EditorRequired] public IReadOnlyList<ConversationSummary> Threads { get; set; } = [];
+    [Parameter] public Guid? Selected { get; set; }
+    [Parameter] public EventCallback Close { get; set; }
+    [Parameter] public EventCallback Manage { get; set; }
+    private string _query = "";
+}

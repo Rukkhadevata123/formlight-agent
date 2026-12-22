@@ -4,7 +4,7 @@
 
 Formlight Agent 是一个用 C# 编写的编程助手，通过 Responses API 请求模型。默认由 [Formlight.Execution](https://github.com/Rukkhadevata123/formlight-execution) 在本机直接执行 `read_file` 和 `bash`。已由 [MiniMcp](https://github.com/Rukkhadevata123/formlight-minimcp) 管理的工作区可以显式选择 MCP 连接。离线示例和工作区回放都无需模型密钥。
 
-日常交互界面规划为 Web。CLI 每次推进一轮问答或编辑，也可以查看历史、执行自动化检查和回放。完成返回 `0`，执行失败返回 `1`，用法错误返回 `2`，用户取消返回 `130`。
+日常交互使用 Blazor Web。CLI 每次推进一轮问答或编辑，也可以查看历史、执行自动化检查和回放。完成返回 `0`，执行失败返回 `1`，用法错误返回 `2`，用户取消返回 `130`。
 
 ## 试试一批调用中有一项失败的情况
 
@@ -35,29 +35,55 @@ Turn Completed (model requests: 2)
 dotnet run --project src/Formlight.Agent.Cli --no-build -- --replay CompleteCall
 ```
 
-## 用模型查询仓库
+## 在本机启动 Web
 
-**真实问答会消耗 API 额度。** 模型服务将收到问题和工具结果，其中可能包含源码。Bash 具有服务账号的文件和网络访问能力。提示词要求只查阅源码，无法限制操作系统权限。请使用允许发送给模型的仓库快照，并为执行端隔离凭据和其他私有数据。
+在 Agent 仓库根目录运行。工作区由启动者选定。Web 只通过执行库访问本机目录，可同时打开多个工作区。需要使用已由 MiniMcp 接管的目录时，可通过下方 CLI 显式选择 MCP 连接。
 
-1. 准备 Bash 和 Git。Windows 使用 Git Bash，Linux 还需要 `/usr/bin/setsid`。本机模式使用当前目录，也可传入 `--root PATH`。Agent 会在配置文件旁预留 `recovery` 目录。配置、密钥和恢复目录都应位于工作区外。
-2. 在仓库外创建 Agent 配置。默认路径为 Windows 的 `%LOCALAPPDATA%\Formlight.Agent\settings.json` 或 Linux 的 `$XDG_DATA_HOME/Formlight.Agent/settings.json`（通常在 `~/.local/share` 下）。也可以在问题之前用 `--settings PATH` 指定另一份可信配置。
-3. 将下面的占位值换成服务商提供的 HTTPS API 基址、支持 Responses 流式函数调用的模型 ID 和密钥文件路径。`apiKeyFile` 可以是绝对路径，也可以相对 Agent 配置目录。单独文件中只写密钥，限制目录和文件的访问权限。切换提供方时一起核对目标域名和密钥。
+```sh
+dotnet run --project src/Formlight.Agent.Web -- --root /path/to/project
+dotnet run --project src/Formlight.Agent.Web -- --root /path/to/project --workspace docs /path/to/docs --port 8812
+```
+
+浏览器打开终端显示的回环地址，默认是 `http://127.0.0.1:8811`，输入本次启动的访问码。只在自己的设备上使用，避免将端口转发到外网。重启后访问码和登录会话都会失效。
+
+- 从左下角「模型提供方」添加配置。填写唯一 ID、HTTPS API 基址、支持 Responses 工具调用的模型 ID 和 API Key。OpenAI 的基址为 `https://api.openai.com/v1`。保存后当前页面选用该项，第一项自动成为默认。可单独设为默认、换密钥或删除。保存配置不会发起模型请求。
+- 选好目录和模型再发送。Enter 发送，Shift+Enter 换行。选择「编辑」会允许模型直接应用补丁和运行测试。运行中可以补充指令或停止本轮。当前工具先收尾，尚未启动的调用标为跳过。
+- 回答由 [Markdig](https://www.nuget.org/packages/Markdig) 渲染，支持标题、列表、表格和代码块，关闭原始 HTML 和图片加载。工具参数、命令及源码保持纯文本。
+- 如果模型以 `response.incomplete` 结束，页面会标出未完成的正文和可用的结束原因。没有服务端用量时显示「用量不完整」。该响应中的工具不会执行，程序也不会自动发起续写。可在「模型提供方」点击输入与输出预算，分别调整或恢复默认值，保存后下一轮生效，无需重新输入密钥。调高上限可能增加费用。
+- 在「最近对话」中悬停并点击删除图标，确认后永久移除整段本机对话。正在运行或确认期间已更新的对话不能删除。操作不修改项目文件、补丁恢复目录或服务商保存的记录。
+- 复制对话地址到另一标签页可以查看同一轮。离开页面不取消任务。重新打开后根据最新快照恢复对话、工具结果和状态。停止宿主会取消运行中的任务，已完成的记录保留在磁盘。
+- [Web](src/Formlight.Agent.Web/Hosting/AgentDesk.cs) 与 CLI 共享[提供方目录](src/Formlight.Agent.Models/ProviderCatalog.cs)及历史。新对话默认使用全局默认项，续接优先使用上轮的提供方。切换后，新的服务会收到选中的历史片段。手工修改文件后请重启 Web，避免旧页面覆盖新配置。
+
+## 配置与 CLI
+
+**真实问答和编辑会消耗 API 额度。** 模型服务会收到问题和工具结果，其中可能包含源码。Bash 能以当前系统账号权限访问文件和网络。请使用允许发送给模型的项目，按需隔离执行账号和私有数据。
+
+1. 准备 Bash 和 Git。Windows 使用 Git Bash，Linux 还需要 `/usr/bin/setsid`。CLI 默认使用当前目录，支持 `--root PATH`。配置、密钥、历史和恢复目录都应位于工作区外。
+2. Windows 使用 `%LOCALAPPDATA%\Formlight.Agent\settings.json`，Linux 使用 `$XDG_DATA_HOME/Formlight.Agent/settings.json`（通常在 `~/.local/share` 下）。两个宿主都可以传入 `--settings PATH`。配置结构已变更，旧版单个提供方对象可放在 `providers` 里的自选 ID 下，再用 `defaultProvider` 指向它。操作前保留原件。
+3. Windows 网页保存的 `protectedKey` 使用当前用户的 [DPAPI](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata) 加密，并绑定 ID 与端点。Linux 网页需明确同意在 `credentials/` 下新建权限为 `0600` 的独立明文文件。两端都可以手工用 `apiKeyFile` 指向已有文件，路径相对配置目录或使用绝对路径。每个提供方只能有一种密钥来源。删除配置或更换密钥会保留独立文件。密钥框提交后会清空，已有密钥不会返回浏览器。
 
 ```json
 {
-  "protocol": "responses",
-  "endpoint": "https://provider.example/v1",
-  "model": "<model-id>",
-  "apiKeyFile": "<private-key-file>",
-  "maxRequests": 6,
-  "maxOutputTokens": 1536
+  "defaultProvider": "sample",
+  "providers": {
+    "sample": {
+      "protocol": "responses",
+      "endpoint": "https://provider.example/v1",
+      "model": "<model-id>",
+      "apiKeyFile": "<private-key-file>",
+      "maxRequests": 6,
+      "maxInputTokens": 272000,
+      "maxOutputTokens": 128000
+    }
+  }
 }
 ```
 
-可选的 `reasoningEffort` 按服务商支持的取值填写。SDK 会在基址下请求 `responses`。例如，在 Agent 仓库根目录查询一份本机快照。
+可选的 `reasoningEffort` 按服务商支持的取值填写。SDK 会在基址下请求 `responses`。`providers` 只列出提供方信息，无需模型调用。`--provider ID` 只为本轮选择提供方，后续在同一对话中会沿用。
 
 ```sh
-dotnet run --project src/Formlight.Agent.Cli -- ask --root /path/to/snapshot "哪个测试覆盖发布冲突？请给出文件路径、行号和关键断言。"
+dotnet run --project src/Formlight.Agent.Cli -- providers
+dotnet run --project src/Formlight.Agent.Cli -- ask --provider sample --root /path/to/snapshot "哪个测试覆盖发布冲突？请给出文件路径、行号和关键断言。"
 ```
 
 同一目录只能有一个写入者。碰到占用时，选择其他 worktree，或显式连接拥有该目录的服务。Agent 不会自动切换执行端或重放命令。下面的命令适用于已经登记 `sample/main` 的服务。
@@ -76,7 +102,15 @@ dotnet run --project src/Formlight.Agent.Cli -- ask --project sample --workspace
 dotnet publish src/Formlight.Agent.Cli -c Release -p:IncludeMiniMcp=false --artifacts-path artifacts/local -o artifacts/local-cli
 ```
 
-[Responses 适配器](src/Formlight.Agent.Models/ResponsesModelClient.cs)使用 OpenAI .NET SDK，不自动重试。每轮限时 3 分钟，允许 2–8 次模型请求，每次输出上限 1–8192 token。每次请求前检查问题、历史回答、工具参数和结果的总长度，上限为 96 Ki 个 UTF-16 代码单元。最后一次请求只发送问题和收集到的证据，不提供工具。模型可以提前回答。
+[Responses 适配器](src/Formlight.Agent.Models/ResponsesModelClient.cs)使用 OpenAI .NET SDK，不自动重试。每轮限时 3 分钟，允许 2–8 次模型请求。最后一次请求只发送问题和收集到的证据，不提供工具。模型可以提前回答。
+
+### 单次请求的 token 预算
+
+省略配置中的 `maxInputTokens` 和 `maxOutputTokens` 时，默认使用 **272,000 输入 + 128,000 输出**。参考 [GPT-5.3-Codex](https://developers.openai.com/api/docs/models/gpt-5.3-codex) 的 400,000 上下文窗口和 128,000 最大输出，Agent 为输出保留足额空间。两项都应为正整数，输出最多 128,000，合计最多 400,000。调低其中一项不会自动增大另一项。请按实际服务支持的范围设置。
+
+- 发送前使用 [Microsoft.ML.Tokenizers 的 o200k_base 词表](https://www.nuget.org/packages/Microsoft.ML.Tokenizers.Data.O200kBase/3.0.0) 在本机估算本次请求中已组装的指令、工具定义和输入项，包括工具回包及供应商续接项。估算超限时停止发送。不会额外访问计数服务，分词、消息格式和私有续接项的实际计数因提供方而异。
+- 只将输出预算通过 `max_output_tokens` 传给模型。上限包含提供方计入输出的推理 token。实际用量以服务端返回为准。网页末尾的 token 数是整轮多次请求的累计用量。
+- 上下文窗口是单次请求的上限。跨轮历史摘录、工具输出裁剪和超时分别处理。网页单次输入最多 1 Mi 个 UTF-16 代码单元，中途更正仍单独限制长度。
 
 ## 编辑与续接
 
@@ -102,7 +136,7 @@ dotnet run --project src/Formlight.Agent.Cli -- ask --root /path/to/worktree --r
 1. [模型接口](src/Formlight.Agent.Core/Model.cs)逐项交付文本和工具参数分片。[响应缓冲](src/Formlight.Agent.Core/ModelResponse.cs)按调用 ID 拼接，同一批次允许不同调用的分片交错到达。
 2. [AgentLoop](src/Formlight.Agent.Core/AgentLoop.cs) 等待整次响应成功结束，才校验整批调用。参数已经是合法 JSON 时断流，仍然不会启动工具。
 3. [工具接口](src/Formlight.Agent.Core/Tools.cs)把参数校验和执行分开。某项参数无效时，整批都不执行。已通过校验的批次按调用开始顺序执行，单项读取失败保留诊断。取消时保留已完成结果，运行中的操作收到取消信号，未开始的操作标为跳过。
-4. 带着本轮历史再次请求模型。模型不再请求工具时完成本轮。CLI 默认最多请求模型 6 次，每次响应最多 32 个调用，文本、调用 ID、工具名和参数共用 256 Ki 个 UTF-16 代码单元的上限。
+4. 带着本轮历史再次请求模型。模型不再请求工具时完成本轮。CLI 默认最多请求模型 6 次，每次响应最多 32 个调用，文本、调用 ID、工具名和参数共用 4 Mi 个 UTF-16 代码单元的内存保护上限。
 
 ## 离线检查
 
@@ -126,8 +160,11 @@ dotnet run --project tests/Formlight.Agent.Checks --no-build
 | `CliExamples` | 核对示例输出、错误参数和取消退出码 |
 | `ResponsesRoundTrip` | 通过 SDK 模拟连续请求，核对交错参数、模型选择、调用 ID、用量与续接状态隔离 |
 | `FinalRequestIsAnswerOnly` | 最后一次请求只做总结，拒绝额外调用和已知的纯文本调用标记 |
-| `ResponsesBounds` | 请求前检查上下文大小、取消信号和 HTTPS 端点 |
+| `ResponsesBounds` | 大文本、超预算请求和续接项的本地估算、取消信号与 HTTPS 端点 |
 | `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 不重试 |
+| `IncompleteAnswer` | 截断时保留正文、原因和用量，工具不执行，服务不重试 |
+| `Markdown` | 每个前缀均可渲染，原始 HTML、图片和危险链接不能成为活动内容 |
+| `SharedCatalog` | 在两个提供方之间切换，核对加密推理项、调用 ID、凭据轮换与默认项 |
 
 ## 在两个真实工作区回放
 
@@ -155,8 +192,16 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --min
 - 测试让命令向文件追加一次内容，再模拟回包丢失。Agent 将结果标为 `Uncertain`，跳过后续调用并中断本轮。测试检查文件只写入一次。认证失败或读取目标不符也会停止本轮。
 - [补丁对照](tests/Formlight.Agent.Checks/PatchChecks.cs)在测试目录中比较预演、写入、冲突、文件字节与测试输出。[编辑检查](tests/Formlight.Agent.Checks/EditingChecks.cs)让两个临时 .NET 项目分别编译，核对产物、修改记录、取消和重新绑定。
 
+## 浏览器验收
+
+Windows 下安装 Chrome，完成 Release 构建后在仓库根目录运行。脚本使用临时浏览器配置、工作目录与模拟模型，检查登录、凭据遮蔽、CLI 读取、跨页更正、取消、重连、输出预算、未完成回答和删除确认。可加 `-Screenshots artifacts/screens` 保存截图。
+
+```powershell
+pwsh -NoProfile -File ./eng/check-browser.ps1
+```
+
 ## 开发方向
 
-下一步接入第二个模型提供方与 Web 界面。CI 只使用模拟模型和临时凭据，不访问付费模型服务。
+后续计划验证长任务和专业工具。CI 只使用模拟模型和临时凭据，不访问付费模型服务。
 
 [MIT License](LICENSE)

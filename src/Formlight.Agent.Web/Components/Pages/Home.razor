@@ -1,0 +1,66 @@
+@page "/"
+@page "/{ConversationId:guid}"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@implements IAsyncDisposable
+@inject AgentDesk Desk
+@inject NavigationManager Navigation
+
+<div class="shell @(_drawer ? "expanded" : "") @(_collapsed ? "collapsed" : "")" data-version="@_version">
+    @if (_drawer) { <button class="shade mobile" aria-label="收起侧栏" @onclick="CloseDrawer"></button> }
+    <ConversationRail Threads="_threads" Selected="ConversationId" Delete="Delete" Close="CloseDrawer" Manage="Manage" />
+    <main class="workbench">
+        <header class="top">
+            <button class="icon-button desktop" title="切换侧栏" aria-label="切换侧栏" @onclick="() => _collapsed = !_collapsed"><Icon Name="menu" /></button>
+            <button class="icon-button mobile" aria-label="打开侧栏" @onclick="() => _drawer = true"><Icon Name="menu"/></button>
+            <label class="picker">
+                <Icon Name="folder"/>
+                <select aria-label="工作区" @bind="_project" disabled="@ConversationId.HasValue">
+                    @foreach (var c in Desk.Options.Checkouts) { <option @key="c.Id" value="@c.Id">@c.Name</option> }
+                </select>
+                @if (!ConversationId.HasValue && Desk.Options.Checkouts.Length > 1) { <Icon Name="down"/> }
+            </label>
+            <small><i></i>本机</small>
+            <button class="icon-button theme" title="切换明暗主题" aria-label="切换明暗主题"><Icon Name="sun" /></button>
+        </header>
+
+        @if (ConversationId.HasValue && _thread is null)
+        {
+            <div class="empty"><p>当前工作区中没有这段对话。</p><a href="/">新建对话</a></div>
+        }
+        else
+        {
+            @if (ConversationId.HasValue)
+            {
+                <div class="scroll" data-thread="@ConversationId">
+                    <div class="transcript">
+                        @if (_history.FirstOrDefault()?.Sequence > 1)
+                        {
+                            <button class="earlier" @onclick="Older">加载更早的记录</button>
+                        }
+                        @foreach (var record in _history)
+                        {
+                            <TurnView @key="record.TurnId" Record="record" Active="@null" />
+                        }
+                        @if (_active is not null)
+                        {
+                            <TurnView @key="_active.Turn.TurnId" Record="_active.Turn" Active="_active" />
+                        }
+                    </div>
+                </div>
+            }
+            <section class="compose-area @(ConversationId is null ? "welcome" : "")">
+                @if (!ConversationId.HasValue)
+                {
+                    <img src="coast.svg" class="coast" alt=""/>
+                    <h1>今天从哪里开始？</h1>
+                }
+                @if ((_error ?? _thread?.Error) is { } error) { <p role="alert">@error</p> }
+                <Composer @ref="_composer" @key="(ConversationId, _active?.Turn.TurnId)" Empty="@(ConversationId is null)"
+                          Review="@(_active is null && _history.LastOrDefault()?.NeedsReview == true)"
+                          Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
+                          Submitted="Submit" Stop="Stop" Manage="Manage" />
+            </section>
+        }
+    </main>
+    @if (_managing) { <ProviderPanel Providers="_providers" Closed="ClosePanel" /> }
+</div>

@@ -9,12 +9,13 @@ namespace Formlight.Agent.Checks;
 internal sealed class ResponseFixture(params string[] streams) : HttpMessageHandler
 {
     internal List<JsonElement> Requests { get; } = [];
+    internal Uri Endpoint { get; init; } = new("https://provider.invalid/api/responses");
     internal string Credential { get; set; } = "dummy-fixture";
     internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
-        Expect(request.RequestUri == new Uri("https://provider.invalid/api/responses"), "Wrong endpoint.");
+        Expect(request.RequestUri == Endpoint, "Wrong endpoint.");
         Expect(request.Headers.Authorization?.ToString() == $"Bearer {Credential}", "Wrong model credential.");
         var body = await request.Content!.ReadAsStringAsync(token);
         Expect(!body.Contains(Credential, StringComparison.Ordinal), "Credential in model request body.");

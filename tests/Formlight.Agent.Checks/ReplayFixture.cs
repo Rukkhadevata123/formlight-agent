@@ -7,6 +7,11 @@ namespace Formlight.Agent.Checks;
 
 internal static class ReplayFixture
 {
+    internal static string ProfileJson(object settings)
+    {
+        return JsonSerializer.Serialize(new { defaultProvider = "fixture", providers = new { fixture = settings } });
+    }
+
     internal static ModelEvent[] Call(string id, string json, string name = "read_file")
     {
         return [new CallStarted(id, name), new ArgumentsDelta(id, json), new CallCompleted(id)];

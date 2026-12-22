@@ -1,0 +1,24 @@
+@page "/login"
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+
+<main class="gate">
+    <form action="/login" method="post" data-enhance="false">
+        <AntiforgeryToken />
+        <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+        <div class="brand"><img src="mark.svg" alt="" />Formlight Agent</div>
+        <img class="coast" src="coast.svg" alt="" />
+        <h1>连接本机工作区</h1>
+        <p>输入启动终端中显示的访问码。</p>
+        <input name="accessCode" type="password" placeholder="访问码" aria-label="访问码" autocomplete="off" required />
+        @if (Invalid)
+        {
+            <p role="alert">访问码不正确，请检查当前终端。</p>
+        }
+        <button class="primary" type="submit">进入工作区</button>
+    </form>
+</main>
+
+@code {
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery] private bool Invalid { get; set; }
+}

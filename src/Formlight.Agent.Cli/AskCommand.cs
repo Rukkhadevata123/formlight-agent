@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Formlight.Agent.Core;
+using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
 using Formlight.Agent.Tools.Local;
 using Formlight.Execution;
@@ -16,8 +17,8 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
-        "\n       Options: [--settings PATH] [--resume ID [--reviewed TURN]]" +
-        "\n       Formlight.Agent.Cli history [--settings PATH] [ID]";
+        "\n       Options: [--settings PATH] [--provider ID] [--resume ID [--reviewed TURN]]" +
+        "\n       Formlight.Agent.Cli history [--settings PATH] [ID]\n       Formlight.Agent.Cli providers [--settings PATH]";
 
     private static readonly JsonSerializerOptions Export = new(JsonSerializerDefaults.Web)
     {
@@ -27,7 +28,8 @@ public sealed class AskCommand(HttpClient modelHttp)
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        if (AskOptions.Parse(args) is not { } input)
+        var list = args is ["providers"] or ["providers", "--settings", _];
+        if (AskOptions.Parse(list ? ["history", .. args[1..]] : args) is not { } input)
         {
             error.WriteLine(Usage);
             return 2;
@@ -41,20 +43,29 @@ public sealed class AskCommand(HttpClient modelHttp)
             var settingsPath = Path.GetFullPath(input.Settings);
             var conversations = Path.Combine(Path.GetDirectoryName(settingsPath)!, "conversations");
             var store = new ConversationStore(conversations);
+            if (list)
+            {
+                output.WriteLine(JsonSerializer.Serialize(new ProviderCatalog(settingsPath).Choices(), Export));
+                return 0;
+            }
             if (input.Question is null)
             {
                 WriteHistory(store, input.Conversation, output);
                 return 0;
             }
-            var settings = await AskSettings.LoadAsync(settingsPath, token);
-            await using var host = await OpenHostAsync(input, settingsPath, settings.ApiKeyFile, conversations, token);
+            var providers = new ProviderCatalog(settingsPath);
+            var previous = input.Conversation is { } id ? store.Recent(id).FirstOrDefault() : null;
+            var settings = providers.Choices().SingleOrDefault(p => input.Provider is not null ? p.Id == input.Provider :
+                previous?.Model is { } modelLabel ? p.Label == modelLabel : p.IsDefault)
+                ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
+            await using var host = await OpenHostAsync(input, settingsPath, providers.ProtectedPaths(), conversations, token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
-            var (model, redact) = await settings.CreateModelAsync(modelHttp, token);
+            var (model, redact, maxRequests) = await providers.ConnectAsync(settings, modelHttp, token);
             using var current = store.Begin(session.Target, input.Question, input.Editing,
-                input.Conversation, input.Reviewed, input.ConfirmWorkspace);
-            var agent = new AgentLoop(model, WorkspaceTools.Create(session, input.Editing, redact), settings.MaxRequests);
+                input.Conversation, input.Reviewed, input.ConfirmWorkspace, settings.Label, previous?.TurnId);
+            var agent = new AgentLoop(model, WorkspaceTools.Create(session, input.Editing, redact), maxRequests);
             error.WriteLine($"Conversation {current.Snapshot.ConversationId:N} | Turn {current.Snapshot.TurnId:N}");
-            error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {settings.MaxRequests}");
+            error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {maxRequests}");
             var since = Stopwatch.GetTimestamp();
             var turn = await agent.RunAsync(current, token);
             Report(turn, Stopwatch.GetElapsedTime(since), error);
@@ -91,7 +102,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         }
         catch (Exception problem) when (problem is HttpRequestException or IOException
             or UnauthorizedAccessException or JsonException or ArgumentException or FormatException
-            or InvalidOperationException or KeyNotFoundException or TimeoutException)
+            or System.Security.Cryptography.CryptographicException or InvalidOperationException or KeyNotFoundException or TimeoutException)
         {
             // Do not echo paths, protocol payloads, configuration text or server error bodies.
             error.WriteLine($"Cannot complete question ({problem.GetType().Name}). Check settings and workspace access.");
@@ -121,7 +132,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         }
     }
 
-    private static async Task<IWorkspaceHost> OpenHostAsync(AskOptions input, string settingsPath, string keyPath,
+    private static async Task<IWorkspaceHost> OpenHostAsync(AskOptions input, string settingsPath, string[] protectedPaths,
         string conversations, CancellationToken token)
     {
 #if INCLUDE_MINIMCP
@@ -130,11 +141,14 @@ public sealed class AskCommand(HttpClient modelHttp)
 #endif
 
         var workspace = new WorkspaceDefinition(new(input.Workspace), Path.GetFullPath(input.Root!));
-        if (ProjectWorkspace.ContainsPath(conversations, workspace.Root))
+        if (ProjectWorkspace.ContainsPath(conversations, workspace.Root) ||
+            ProjectWorkspace.ContainsPath(Path.Combine(Path.GetDirectoryName(settingsPath)!, "credentials"), workspace.Root))
+        {
             throw new WorkspaceException("Conversation storage overlaps the workspace.");
+        }
         var history = Path.Combine(Path.GetDirectoryName(settingsPath)!, "recovery");
         var catalog = await WorkspaceCatalog.CreateAsync([new(new(input.Project), [workspace])], history,
-            token, [settingsPath, keyPath, conversations]);
+            token, [.. protectedPaths, conversations]);
         return new LocalWorkspaceHost(catalog);
     }
 
@@ -147,9 +161,7 @@ public sealed class AskCommand(HttpClient modelHttp)
                 error.WriteLine($"  {call.Name} {result.Status} | {result.Content.Length} chars{Details(result)}");
             }
         }
-        var usage = turn.Steps.All(s => s.Usage is not null) && turn.Steps.Length == turn.RequestNumber
-            ? $"{turn.Steps.Sum(s => (long)s.Usage!.Input)} in, {turn.Steps.Sum(s => (long)s.Usage!.Output)} out"
-            : "unknown";
+        var usage = turn.TotalUsage() is { } total ? $"{total.Input} in, {total.Output} out" : "unknown";
         error.WriteLine($"Turn {turn.Status} | {turn.RequestNumber} requests | Tokens {usage} | {elapsed.TotalSeconds:F2}s");
         if (turn.Error is not null)
             error.WriteLine(turn.Error);

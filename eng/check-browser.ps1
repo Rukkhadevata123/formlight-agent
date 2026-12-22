@@ -1,0 +1,234 @@
+# Requires Chrome. Use a private browser profile and a simulated Responses transport.
+param([string]$Screenshots, [string]$Chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe")
+$ErrorActionPreference = 'Stop'
+$fixture = [IO.Directory]::CreateTempSubdirectory('formlight-browser-')
+$clients = [Collections.Generic.List[object]]::new()
+$processes = [Collections.Generic.List[object]]::new()
+$script:requestId = 0
+
+function Start-TestProcess([string]$File, [string[]]$Arguments) {
+    $start = [Diagnostics.ProcessStartInfo]::new($File)
+    $start.WorkingDirectory = $fixture.FullName
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
+    $process = [Diagnostics.Process]::Start($start)
+    $processes.Add($process)
+    return $process
+}
+
+function Invoke-BrowserCommand($Tab, $Method, $Params = @{}) {
+    $token = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(12))
+    try {
+        $id = ++$script:requestId
+        $request = @{id = $id; method = $Method; params = $Params} | ConvertTo-Json -Depth 6 -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes($request)
+        $null = $Tab.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, $token.Token).GetAwaiter().GetResult()
+        $buffer = [byte[]]::new(65536)
+        do {
+            $data = [IO.MemoryStream]::new()
+            do {
+                $chunk = $Tab.ReceiveAsync([ArraySegment[byte]]::new($buffer), $token.Token).GetAwaiter().GetResult()
+                if ($chunk.MessageType -eq 'Close') { throw 'Tab closed unexpectedly' }
+                $data.Write($buffer, 0, $chunk.Count)
+            } until ($chunk.EndOfMessage)
+            $reply = [Text.Encoding]::UTF8.GetString($data.ToArray()) | ConvertFrom-Json
+            $data.Dispose()
+        } until ($reply.id -eq $id)
+        if ($reply.error -or $reply.result.exceptionDetails) { throw "Chrome failed $Method $($reply.result.exceptionDetails.exception.description)" }
+        return $reply.result
+    } finally { $token.Dispose() }
+}
+
+function Open-TestTab($Url) {
+    $entry = Invoke-RestMethod -Method Put -Uri "$debug/json/new?about:blank" -TimeoutSec 5
+    $tab = [Net.WebSockets.ClientWebSocket]::new()
+    $clients.Add($tab)
+    $null = $tab.ConnectAsync([uri]$entry.webSocketDebuggerUrl, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $null = Invoke-BrowserCommand $tab Page.navigate @{url=$Url}
+    return $tab
+}
+
+function Invoke-Page($Tab, [string]$Js) {
+    $response = Invoke-BrowserCommand $Tab Runtime.evaluate @{expression=$Js; returnByValue=$true; userGesture=$true}
+    return $response.result.value
+}
+
+function Wait-PageState($Tab, [string]$Js) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if (Invoke-Page $Tab $Js) { return }
+        Start-Sleep -Milliseconds 100
+    } until ($timer.Elapsed.TotalSeconds -gt 14)
+    throw "Page timed out waiting for $Js. $(Invoke-Page $Tab 'document.body?.innerText.slice(-500)')"
+}
+
+function Save-View($Tab, $Name) {
+    if (!$Screenshots) { return }
+    $null = [IO.Directory]::CreateDirectory($Screenshots)
+    $png = Invoke-BrowserCommand $Tab Page.captureScreenshot @{format='png'}
+    [IO.File]::WriteAllBytes((Join-Path $Screenshots "$Name.png"), [Convert]::FromBase64String($png.data))
+}
+
+function Send-Prompt($Tab, $Prompt = '请检查这个项目的程序入口') {
+    $null = Invoke-Page $Tab "var input=document.querySelector('textarea'); input.value='$Prompt';input.dispatchEvent(new Event('input',{bubbles:true}));true"
+    Wait-PageState $Tab "!!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $Tab "document.querySelector('.send').click()"
+}
+
+try {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    $url = "http://127.0.0.1:$port/"
+    $dll = (Resolve-Path "$PSScriptRoot/../tests/Formlight.Agent.Checks/bin/Release/net11.0/Formlight.Agent.Checks.dll").Path
+    $web = Start-TestProcess dotnet @($dll,'--browser-fixture',"$port")
+    $errors = $web.StandardError.ReadToEndAsync()
+    do {
+        $line = $web.StandardOutput.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(15)).GetAwaiter().GetResult()
+        if ($null -eq $line) { throw 'Host exited' }
+    } until ($line -match '^Access code: ([A-F0-9]{32})$')
+    $code = $Matches[1]
+    $logs = $web.StandardOutput.ReadToEndAsync()
+    $rejected = Invoke-WebRequest $url -Headers @{Origin='https://foreign.invalid'} -SkipHttpErrorCheck
+    if ($rejected.StatusCode -ne 403) { throw 'Foreign origin accepted' }
+
+    $profile = Join-Path $fixture.FullName 'chrome'
+    $browser = Start-TestProcess $Chrome @('--headless=new','--disable-background-networking','--disable-extensions',
+        '--no-default-browser-check','--no-first-run','--remote-debugging-port=0',"--user-data-dir=$profile",
+        '--window-size=1440,960','--disable-dev-shm-usage','about:blank')
+    $chromeErrors = $browser.StandardError.ReadToEndAsync()
+    $portFile = Join-Path $profile DevToolsActivePort
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 100
+        if ($browser.HasExited -or $timer.Elapsed.TotalSeconds -gt 12) { throw 'Chrome startup failed' }
+    } until ((Test-Path -LiteralPath $portFile) -and ([IO.File]::ReadAllText($portFile) -match '\A(\d+)\r?\n'))
+    $debug = "http://127.0.0.1:$($Matches[1])"
+    $a = Open-TestTab $url
+    Wait-PageState $a "!!document.querySelector('[name=accessCode]')"
+    Save-View $a 'login'
+    $null = Invoke-Page $a "document.querySelector('[name=accessCode]').value='$code';document.querySelector('form').requestSubmit()"
+    Wait-PageState $a "!!document.querySelector('.manage')"
+    $null = Invoke-Page $a "document.querySelector('.manage').click()"
+    Wait-PageState $a "document.querySelector('#key')?.type==='password'"
+    $null = Invoke-Page $a @'
+for (const [id,value] of Object.entries({'provider-id':'example',endpoint:'https://provider.invalid/api',model:'demo-model',key:'browser-fixture'})) {
+   const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+document.querySelector('.panel input[type=checkbox]')?.click();
+document.querySelector('.panel form').requestSubmit()
+'@
+    Wait-PageState $a "!document.querySelector('.panel') && !!document.querySelector('.picker option[value*=example]')"
+    $config = Join-Path $fixture.FullName settings.json
+    $cli = "$PSScriptRoot/../src/Formlight.Agent.Cli/bin/Release/net11.0/Formlight.Agent.Cli.dll"
+    $providers = dotnet $cli providers --settings $config | ConvertFrom-Json
+    if ($providers.id -ne 'example' -or (Get-Content $config -Raw).Contains('browser-fixture')) { throw 'Secret or registry mismatch' }
+    Save-View $a 'welcome'
+    $null = Invoke-Page $a "document.querySelector('.theme').click()"
+    Save-View $a 'welcome-alt'
+    $null = Invoke-Page $a "document.querySelector('.manage').click()"
+    Wait-PageState $a "document.querySelectorAll('.provider-row').length === 1 && document.querySelector('#key').value === ''"
+    Save-View $a 'providers'
+    $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
+    Wait-PageState $a "!document.querySelector('.panel')"
+    'PASS login, foreign origin rejection and provider shared with CLI'
+    Send-Prompt $a
+    Wait-PageState $a "location.pathname.length>30 && !!document.querySelector('.cancel') && !!document.querySelector('.tool')"
+    $thread = Invoke-Page $a 'location.href'
+    $b = Open-TestTab $thread
+    Wait-PageState $b "!!document.querySelector('.cancel') && !!document.querySelector('.tool')"
+    $null = Invoke-BrowserCommand $a Page.navigate @{url='about:blank'}
+    $null = Invoke-BrowserCommand $b Page.navigate @{url='about:blank'}
+    Wait-PageState $a "location.href==='about:blank'"
+    Wait-PageState $b "location.href==='about:blank'"
+    $root = Join-Path $fixture.FullName 'demo-project'
+    [IO.File]::WriteAllText((Join-Path $root 'release'),'done')
+    foreach ($tab in $a,$b) {
+        $null = Invoke-BrowserCommand $tab Page.navigate @{url=$thread}
+        Wait-PageState $tab "document.querySelectorAll('.tool').length===2 && document.querySelector('.facts')?.innerText.includes('Completed')"
+        $null = Invoke-Page $tab "document.querySelector('.tool').open=true"
+        Wait-PageState $tab "document.querySelector('.tool')?.innerText.includes('verified')"
+    }
+    if ([IO.File]::ReadAllText((Join-Path $root 'count')) -ne 'x') { throw 'Replayed work after reconnect' }
+    Save-View $a 'conversation'
+    'PASS both pages disconnect and recover both tools and the answer without replay'
+    $null = Invoke-BrowserCommand $b Emulation.setDeviceMetricsOverride @{width=390;height=840;deviceScaleFactor=1;mobile=$true}
+    $null = Invoke-Page $b "document.querySelector('.theme').click()"
+    Wait-PageState $b "document.documentElement.scrollWidth <= innerWidth && document.querySelector('.send').getBoundingClientRect().right<=innerWidth"
+    Save-View $b 'mobile'
+    'PASS mobile layout and theme switch'
+    $signal = Join-Path $root release
+    Remove-Item -LiteralPath $signal
+    Send-Prompt $a
+    Wait-PageState $b "!!document.querySelector('.cancel') && document.querySelectorAll('.turn').length===2"
+    $old = Invoke-Page $b "document.querySelector('article:last-child').dataset.turn"
+    Send-Prompt $b
+    Wait-PageState $a "!!document.querySelector('.correction')"
+    [IO.File]::WriteAllText($signal,'done')
+    Wait-PageState $a "document.querySelectorAll('.facts').length===2 && document.body.innerText.includes('Skipped')"
+    Remove-Item -LiteralPath $signal
+    Send-Prompt $a
+    Wait-PageState $b "!!document.querySelector('.cancel') && document.querySelector('article:last-child').dataset.turn!=='$old'"
+    $null = Invoke-Page $b "document.querySelector('.cancel').click()"
+    Wait-PageState $a "document.querySelectorAll('.facts').length===3 && document.querySelector('article:last-child .facts')?.innerText.includes('Cancelled')"
+    'PASS cross-tab steering, skipped operations and cancellation'
+    $null = Invoke-Page $a "document.querySelector('.manage').click()"
+    Wait-PageState $a "document.querySelector('.budget')?.innerText.includes('272000') && document.querySelector('.budget').innerText.includes('128000')"
+    $null = Invoke-Page $a "document.querySelector('.budget').click()"
+    Wait-PageState $a "!!document.querySelector('.limit input')"
+    $null = Invoke-Page $a "var limit=document.querySelector('.limit input[name=output-tokens]');limit.value=4096;limit.dispatchEvent(new Event('change',{bubbles:true}));limit.form.requestSubmit()"
+    Wait-PageState $a "document.querySelector('.budget').innerText.includes('4096')"
+    $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
+    Wait-PageState $a "!document.querySelector('.panel')"
+    # Verify that a paste beyond the old limits survives Blazor transport and the input budget.
+    $null = Invoke-Page $a "var longText = document.querySelector('textarea'); longText.value='partial-report ' + '测试 '.repeat(36000); longText.dispatchEvent(new Event('input',{bubbles:true}));true"
+    Wait-PageState $a "!!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.send').click()"
+    foreach ($tab in $a,$b) {
+        Wait-PageState $tab "!!document.querySelector('.partial') && document.querySelector('article:last-child .facts')?.innerText.includes('4096')"
+    }
+    $null = Invoke-BrowserCommand $a Page.reload
+    Wait-PageState $a "!!document.querySelector('.prose table') && !!document.querySelector('.prose h2') && !!document.querySelector('.prose li strong') && !!document.querySelector('.prose pre code') && !window.injected && !document.querySelector('.prose script')"
+    Wait-PageState $a "document.querySelector('article:last-child .user-message').textContent.length > 100000"
+    Save-View $a 'partial'
+    'PASS output limit, safe Markdown and partial answer after reload'
+    $null = Invoke-Page $a "document.querySelector('.manage').click()"
+    Wait-PageState $a "document.querySelector('.budget')?.innerText.includes('4096')"
+    $null = Invoke-Page $a "document.querySelector('.budget').click()"
+    Wait-PageState $a "!!document.querySelector('.limit .defaults')"
+    $null = Invoke-Page $a "document.querySelector('.limit .defaults').click()"
+    Wait-PageState $a "document.querySelector('[name=output-tokens]')?.value==='128000'"
+    $null = Invoke-Page $a "document.querySelector('.limit').requestSubmit()"
+    Wait-PageState $a "!document.querySelector('.limit') && document.querySelector('.budget').innerText.includes('128000')"
+    $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
+    Wait-PageState $a "!document.querySelector('.panel')"
+    $saved = dotnet $cli providers --settings $config | ConvertFrom-Json
+    if ($saved.maxInputTokens -ne 272000 -or $saved.maxOutputTokens -ne 128000) { throw 'Token budget mismatch' }
+    'PASS long paste and restore shared 272000 / 128000 token defaults'
+    $null = Invoke-Page $a "document.querySelector('.trash').click()"
+    Wait-PageState $a "!!document.querySelector('.confirm')"
+    $null = Invoke-Page $a "document.querySelector('.confirm button').click()"
+    Wait-PageState $a "!document.querySelector('.confirm') && !!document.querySelector('.thread')"
+    $null = Invoke-Page $a "document.querySelector('.trash').click()"
+    Wait-PageState $a "!!document.querySelector('.confirm .primary')"
+    $null = Invoke-Page $a "document.querySelector('.confirm .primary').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome') && !document.querySelector('.thread')"
+    Wait-PageState $b "!document.querySelector('.thread') && !document.querySelector('article')"
+    if (!(Test-Path -LiteralPath (Join-Path $root 'guide.txt'))) {throw 'Project modified by delete'}
+    'PASS cancellation of delete and confirmed removal in both tabs'
+}
+finally {
+    foreach ($client in $clients) { $client.Dispose() }
+    foreach ($process in $processes) {
+        if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+        $process.Dispose()
+    }
+    if ($errors) { $errors.GetAwaiter().GetResult() | Write-Host }
+    if ($logs) { $logs.GetAwaiter().GetResult() | Write-Host }
+    if ($fixture.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
+        $fixture.Name.StartsWith('formlight-browser-')) { $fixture.Delete($true) }
+}

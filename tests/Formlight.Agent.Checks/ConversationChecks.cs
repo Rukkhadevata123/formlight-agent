@@ -45,6 +45,24 @@ internal static class ConversationChecks
             "Accepted late input or lost the correction.");
     }
 
+    internal static async Task ReadDuringCheckpoint()
+    {
+        using var files = new WorkspaceFixture();
+        var store = new ConversationStore(files.History);
+        using var current = store.Begin(Target, new string('x', 120_000));
+        var id = current.Snapshot.ConversationId;
+        var path = Directory.EnumerateFiles(files.History, "*.json", SearchOption.AllDirectories).Single();
+        using var reader = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var view = store.Recent(id).GetEnumerator();
+        Expect(view.MoveNext() && view.Current.Result.RequestNumber == 0, "Missing initial snapshot.");
+        var model = new RecordingModel([new TextDelta("Done."), new ResponseCompleted()]);
+        var result = await new AgentLoop(model, []).RunAsync(current);
+        using var original = JsonDocument.Parse(reader);
+        Expect(original.RootElement.GetProperty("result").GetProperty("requestNumber").GetInt32() == 0 &&
+            view.Current.Result.RequestNumber == 0 && result.Status == TurnStatus.Completed &&
+            store.Recent(id).First().Result.Status == TurnStatus.Completed, "Open reader blocked or changed a checkpoint.");
+    }
+
     internal static async Task BoundedHistory()
     {
         using var files = new WorkspaceFixture();

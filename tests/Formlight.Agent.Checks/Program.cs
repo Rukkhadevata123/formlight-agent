@@ -1,5 +1,10 @@
 using Formlight.Agent.Checks;
 
+if (args is ["--browser-fixture", var port])
+{
+    await ProviderChecks.ServeAsync(port);
+    return 0;
+}
 if (args is ["--crash-probe"])
 {
     await ConversationChecks.CrashProbe();
@@ -28,7 +33,10 @@ if (args.Length != 0)
 
 (string Name, Func<Task> Run)[] checks =
 [
+    (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
+    (nameof(ProviderChecks.SharedCatalog), ProviderChecks.SharedCatalog),
     (nameof(ConversationChecks.Steering), ConversationChecks.Steering),
+    (nameof(ConversationChecks.ReadDuringCheckpoint), ConversationChecks.ReadDuringCheckpoint),
     (nameof(ConversationChecks.BoundedHistory), ConversationChecks.BoundedHistory),
     (nameof(ConversationChecks.RestartAfterWrite), ConversationChecks.RestartAfterWrite),
     (nameof(ReplayChecks.CompleteCall), ReplayChecks.CompleteCall),
@@ -40,6 +48,7 @@ if (args.Length != 0)
     (nameof(ReplayChecks.CliExamples), ReplayChecks.CliExamples),
     (nameof(ResponsesChecks.ResponsesRoundTrip), ResponsesChecks.ResponsesRoundTrip),
     (nameof(ResponsesChecks.FinalRequestIsAnswerOnly), ResponsesChecks.FinalRequestIsAnswerOnly),
+    (nameof(ResponsesChecks.IncompleteAnswer), ResponsesChecks.IncompleteAnswer),
     (nameof(ResponsesChecks.ResponsesBounds), ResponsesChecks.ResponsesBounds),
     (nameof(ResponsesChecks.ResponsesStopBeforeDispatch), ResponsesChecks.ResponsesStopBeforeDispatch)
 ];

@@ -6,7 +6,8 @@ namespace Formlight.Agent.Core;
 internal sealed class ModelResponse
 {
     private const int MaxCalls = 32;
-    private const int MaxResponseCharacters = 256 * 1024;
+    // A memory guard for malformed streams, independent of the provider's generation budget.
+    private const int MaxResponseCharacters = 4 * 1024 * 1024;
     private readonly Dictionary<string, PendingCall> _byId = [];
     private readonly List<PendingCall> _ordered = [];
     private readonly StringBuilder _text = new();

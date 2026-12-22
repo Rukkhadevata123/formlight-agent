@@ -15,7 +15,7 @@ internal static class ResponsesChecks
         var settings = Path.Combine(root, "model.json");
         var apiKeyFile = "arbitrary-file.secret";
         File.WriteAllText(Path.Combine(root, apiKeyFile), "dummy-fixture\n");
-        File.WriteAllText(settings, JsonSerializer.Serialize(new
+        File.WriteAllText(settings, ProfileJson(new
         {
             protocol = "responses",
             endpoint = "https://provider.invalid/api",
@@ -163,14 +163,81 @@ internal static class ResponsesChecks
             failed.Error == "Model request failed (HTTP 429).", $"Retry or unsafe diagnostic: {failed.Error}");
     }
 
+    internal static async Task IncompleteAnswer()
+    {
+        const string partial = "## 模块\n\n1. 已读取\n\n未完";
+        var call = Function("a", "read_file", ReadFirst);
+        var stop = Event(new
+        {
+            type = "response.incomplete",
+            response = new
+            {
+                status = "incomplete",
+                incomplete_details = new { reason = "max_output_tokens" },
+                usage = new { input_tokens = 55, output_tokens = 512, total_tokens = 567 },
+                output = new[] { new { type = "message", id = "partial", role = "assistant",
+                    content = new[] { new { type = "output_text", text = partial, annotations = Array.Empty<object>() } } } }
+            }
+        });
+        var delta = Event(new { type = "response.output_text.delta", delta = partial });
+        foreach (var prefix in new[] { "", delta, delta + Start(0, "a") + Finish(0, call) })
+        {
+            var fixture = new ResponseFixture(prefix + stop);
+            using var http = new HttpClient(fixture);
+            var reader = new RecordingReader();
+            var result = await Loop(http, reader).RunAsync("Summarize.");
+            Expect(result.Status == TurnStatus.Interrupted && result.Steps.IsEmpty &&
+                result.Error!.Contains("max_output_tokens", StringComparison.Ordinal) &&
+                result.Partial is { Text: partial, Reason: "max_output_tokens", MaxOutputTokens: 512 } &&
+                result.TotalUsage() == (55L, 512L),
+                $"Lost partial answer or stop reason: {result.Status} {result.Error}");
+            Expect(fixture.Requests.Count == 1 && reader.Started.Count == 0, "Incomplete response authorized a tool or retry.");
+        }
+    }
+
     internal static async Task ResponsesBounds()
     {
         var fixture = new ResponseFixture();
         using var http = new HttpClient(fixture);
         var agent = Loop(http, new RecordingReader());
-        var excess = await agent.RunAsync(new string('x', 96 * 1024 + 1));
-        Expect(excess.Status == TurnStatus.InvalidResponse && fixture.Requests.Count == 0,
+        // This exceeds the old character guard, but is small in o200k_base. The response also exceeds
+        // the old 256 Ki character guard while fitting comfortably within the new token budget.
+        var answer = new string('x', 300_000);
+        var large = new ResponseFixture(Answer(answer));
+        using var largeHttp = new HttpClient(large);
+        var defaultClient = new ResponsesModelClient(largeHttp, new Uri("https://provider.invalid/api"), "dummy-fixture", "fixture");
+        var accepted = await new AgentLoop(defaultClient, []).RunAsync(new string('x', 96 * 1024 + 1));
+        Expect(accepted.Status == TurnStatus.Completed && accepted.Steps.Single().Text == answer &&
+            large.Requests.Single().GetProperty("max_output_tokens").GetInt32() == 128_000,
+            "An obsolete character limit prevented a valid long exchange.");
+
+        var excess = await agent.RunAsync(string.Concat(Enumerable.Repeat(" a", 272_001)));
+        Expect(excess.Status == TurnStatus.InvalidResponse && excess.Error!.Contains("272000 tokens", StringComparison.Ordinal)
+            && fixture.Requests.Count == 0,
             "Oversized context reached the model endpoint.");
+        var call = Function("a", "read_file", ReadFirst);
+        var privateItem = new
+        {
+            type = "reasoning",
+            id = "rs_budget",
+            summary = Array.Empty<object>(),
+            encrypted_content = string.Concat(Enumerable.Repeat(" x", 5000))
+        };
+        var continued = new ResponseFixture(Start(1, "a") + Finish(1, call) + Completed(privateItem, call));
+        using var continuedHttp = new HttpClient(continued);
+        var client = new ResponsesModelClient(continuedHttp, new Uri("https://provider.invalid/api"), "dummy-fixture",
+            "fixture", maxInputTokens: 4096);
+        var reader = new RecordingReader();
+        var interrupted = await new AgentLoop(client, [reader]).RunAsync("Check first.");
+        Expect(interrupted.Status == TurnStatus.InvalidResponse && interrupted.RequestNumber == 2 &&
+            interrupted.Error!.Contains("4096 tokens", StringComparison.Ordinal) && reader.Started is ["first"] &&
+            continued.Requests.Count == 1, "Continuation escaped the input budget or replayed a tool.");
+
+        var small = new ResponsesModelClient(http, new Uri("https://provider.invalid/api"), "dummy-fixture", "fixture",
+            maxInputTokens: 5);
+        var tooSmall = await new AgentLoop(small, [new RecordingReader()]).RunAsync("ok");
+        Expect(tooSmall.Status == TurnStatus.InvalidResponse && fixture.Requests.Count == 0,
+            "Input budget ignored instructions and schemas.");
         using var stop = new CancellationTokenSource();
         await stop.CancelAsync();
         var cancelled = await agent.RunAsync("question", stop.Token);

@@ -22,7 +22,7 @@ public sealed record TurnInstruction(int RequestNumber, string Text);
 /// <summary>One replayable record of facts, never a queue of work to execute.</summary>
 public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, DateTimeOffset StartedAt,
     WorkspaceBinding Target, string Prompt, bool Editing, Guid? ReviewedTurn,
-    ImmutableArray<TurnInstruction> Instructions, TurnResult Result)
+    ImmutableArray<TurnInstruction> Instructions, TurnResult Result, string? Model = null)
 {
     /// <summary>Whether a dispatch lacks a confirmed outcome.</summary>
     [JsonIgnore]
@@ -72,8 +72,9 @@ public sealed class ConversationStore(string directory)
         {
             var file = FileFor(path, number);
             RejectLink(file);
-            using var input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            var entry = JsonSerializer.Deserialize<TurnRecord>(input, Json);
+            TurnRecord? entry;
+            using (var input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                entry = JsonSerializer.Deserialize<TurnRecord>(input, Json);
             yield return entry is null || entry.ConversationId != id || entry.Sequence != number || entry.TurnId == Guid.Empty
                 ? throw new InvalidDataException("Invalid conversation history.") : entry;
         }
@@ -81,7 +82,7 @@ public sealed class ConversationStore(string directory)
 
     /// <summary>Start a fresh turn, optionally continuing a conversation on a newly opened work session.</summary>
     public ConversationTurn Begin(WorkspaceBinding target, string prompt, bool editing = false, Guid? resume = null,
-        Guid? reviewedTurn = null, bool confirmWorkspace = false)
+        Guid? reviewedTurn = null, bool confirmWorkspace = false, string? model = null, Guid? expectedLastTurn = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         var id = resume ?? Guid.NewGuid();
@@ -90,29 +91,23 @@ public sealed class ConversationStore(string directory)
             throw new InvalidDataException("Unknown conversation.");
         RejectLink(_root);
         RejectLink(path);
-        if (OperatingSystem.IsWindows())
-            Directory.CreateDirectory(path);
-        else
-            Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-
-        var leasePath = Path.Combine(path, "writer.lock");
-        RejectLink(leasePath);
-        FileStream lease;
-        try
+        if (!resume.HasValue)
         {
-            lease = File.Open(leasePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        }
-        catch (IOException error)
-        {
-            throw new InvalidDataException("Cannot reserve conversation. Check for another active turn.", error);
+            if (OperatingSystem.IsWindows())
+                Directory.CreateDirectory(path);
+            else
+                Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
+        var lease = Reserve(path);
         try
         {
             using var recent = Recent(id).Take(8).GetEnumerator();
             var last = recent.MoveNext() ? recent.Current : null;
             if (resume.HasValue != (last is not null))
                 throw new InvalidDataException("Missing or unexpected conversation history.");
+            if (expectedLastTurn.HasValue && last?.TurnId != expectedLastTurn)
+                throw new InvalidDataException("Conversation advanced. Refresh before sending another message.");
             if (last is not null)
                 VerifyBinding(last.Target, target, confirmWorkspace);
             if (last?.NeedsReview == true && reviewedTurn != last.TurnId)
@@ -122,7 +117,7 @@ public sealed class ConversationStore(string directory)
 
             var context = last is null ? "" : ConversationContext.Build(recent);
             var entry = new TurnRecord(id, Guid.NewGuid(), (last?.Sequence ?? 0) + 1, DateTimeOffset.UtcNow,
-                target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."));
+                target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."), model);
             var file = FileFor(path, entry.Sequence);
             Save(file, entry, replace: false);
             return new ConversationTurn(lease, entry, context, next => Save(file, next, replace: true));
@@ -131,6 +126,66 @@ public sealed class ConversationStore(string directory)
         {
             lease.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>Remove the confirmed conversation without touching a workspace or its recovery store.</summary>
+    public void Delete(Guid id, Guid expectedLastTurn)
+    {
+        var path = PathFor(id);
+        RejectLink(_root);
+        RejectLink(path);
+        if (!Directory.Exists(path))
+            throw new InvalidDataException("Unknown conversation.");
+        var removed = Path.Combine(_root, $".deleting-{id:N}-{Guid.NewGuid():N}");
+        int count;
+        using (Reserve(path))
+        {
+            var latest = Recent(id).FirstOrDefault() ?? throw new InvalidDataException("Missing conversation.");
+            if (latest.TurnId != expectedLastTurn)
+                throw new InvalidDataException("对话已有新消息，请重新确认。");
+            count = latest.Sequence;
+            // Leave an unexpected entry untouched, including any unrelated file or link.
+            var marker = Path.Combine(path, "writer.lock");
+            RejectLink(marker);
+            var hasMarker = File.Exists(marker);
+            if (hasMarker)
+            {
+                using var check = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                if (check.Length != 0)
+                    throw new InvalidDataException("Unexpected contents in the writer lock.");
+            }
+            if (Directory.EnumerateFileSystemEntries(path).Count() != count + (hasMarker ? 1 : 0))
+                throw new InvalidDataException("对话目录中存在额外文件，已停止删除。");
+            for (var number = 1; number <= count; number++)
+            {
+                var file = FileFor(path, number);
+                RejectLink(file);
+                if (!File.Exists(file))
+                    throw new InvalidDataException("对话记录不完整，已停止删除。");
+            }
+            // Publish the removal in one rename. A crash during cleanup cannot resurrect an older turn.
+            Directory.Move(path, removed);
+        }
+        for (var number = 1; number <= count; number++)
+            File.Delete(FileFor(removed, number));
+        File.Delete(Path.Combine(removed, "writer.lock"));
+        Directory.Delete(removed);
+    }
+
+    private static FileStream Reserve(string path)
+    {
+        // Windows does not allow moving a directory with an open descendant.
+        var leasePath = path + ".lock";
+        RejectLink(leasePath);
+        try
+        {
+            return new FileStream(leasePath, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                FileShare.None, 1, FileOptions.DeleteOnClose);
+        }
+        catch (IOException error)
+        {
+            throw new InvalidDataException("Cannot reserve conversation. Check for another active turn.", error);
         }
     }
 
@@ -158,7 +213,12 @@ public sealed class ConversationStore(string directory)
             JsonSerializer.Serialize(output, entry, Json);
             output.Flush(flushToDisk: true);
         }
-        File.Move(temp, file, overwrite: replace);
+        // On Windows an overlapping reader can deny Move(..., overwrite: true) even with FileShare.Delete.
+        // Replace lets that reader finish on the original file while new readers see the next checkpoint.
+        if (replace)
+            File.Replace(temp, file, null);
+        else
+            File.Move(temp, file);
     }
 
     private static void RejectLink(string path)

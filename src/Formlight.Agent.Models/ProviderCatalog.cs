@@ -1,0 +1,269 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Formlight.Agent.Models;
+
+/// <summary>Non-secret information shared with UI and script callers.</summary>
+public sealed record ProviderChoice(string Id, string Address, string Model, bool IsDefault, string Storage,
+    int MaxInputTokens, int MaxOutputTokens)
+{
+    /// <summary>Identify both the deployment and model in history.</summary>
+    public string Label => $"{Id} · {Model} · {new Uri(Address).Authority}";
+}
+
+/// <summary>Shared provider settings. Each turn uses a fixed endpoint and its matching credential.</summary>
+public sealed class ProviderCatalog
+{
+    private sealed record Profile(string Protocol, Uri Endpoint, string Model, int MaxRequests = 6,
+        int MaxInputTokens = TokenLimits.DefaultInput, int MaxOutputTokens = TokenLimits.MaxOutput,
+        string? ReasoningEffort = null, string? ApiKeyFile = null, string? ProtectedKey = null);
+    private sealed record Settings(string? DefaultProvider, Dictionary<string, Profile> Providers);
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    private readonly Lock _gate = new();
+    private readonly string _file;
+    private readonly string _directory;
+    private Settings _settings;
+    private byte[]? _source;
+
+    /// <summary>Configuration used by both hosts when no path is supplied.</summary>
+    public static string DefaultPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Formlight.Agent", "settings.json");
+
+    /// <summary>Notify connected views only after a successful write.</summary>
+    public event Action? Changed;
+
+    /// <summary>Open a registry. A missing file represents an empty first-run configuration.</summary>
+    public ProviderCatalog(string file)
+    {
+        _file = Path.GetFullPath(file);
+        _directory = Path.GetDirectoryName(_file)!;
+        _source = Read();
+        _settings = _source is null ? new(null, []) :
+            JsonSerializer.Deserialize<Settings>(_source, Json) ?? throw new InvalidDataException("Invalid provider settings.");
+        if (_settings.Providers.Count > 0 && !_settings.Providers.ContainsKey(_settings.DefaultProvider ?? ""))
+            throw new InvalidDataException("Select a valid defaultProvider.");
+        foreach (var (id, profile) in _settings.Providers)
+        {
+            if (profile is not { Protocol: "responses", MaxRequests: >= 2 and <= 8 }
+                || string.IsNullOrWhiteSpace(profile.ApiKeyFile) == string.IsNullOrWhiteSpace(profile.ProtectedKey))
+            {
+                throw new InvalidDataException("Expected a Responses model, valid budgets and exactly one credential source.");
+            }
+            Validate(id, profile.Endpoint, profile.Model);
+            TokenLimits.Validate(profile.MaxInputTokens, profile.MaxOutputTokens);
+        }
+    }
+
+    /// <summary>Locations that must remain outside the workspaces.</summary>
+    public string[] ProtectedPaths()
+    {
+        lock (_gate)
+        {
+            return [_file, Path.Combine(_directory, "credentials"),
+                .. _settings.Providers.Values.Where(p => p.ApiKeyFile is not null)
+                    .Select(p => Path.GetFullPath(p.ApiKeyFile!, _directory))];
+        }
+    }
+
+    /// <summary>List only the safe descriptors, never key material or local filenames.</summary>
+    public ProviderChoice[] Choices()
+    {
+        lock (_gate)
+        {
+            return [.. _settings.Providers.Select(pair => new ProviderChoice(pair.Key, pair.Value.Endpoint.AbsoluteUri,
+                pair.Value.Model, pair.Key == _settings.DefaultProvider, pair.Value.ProtectedKey is not null ? "DPAPI" : "file",
+                pair.Value.MaxInputTokens, pair.Value.MaxOutputTokens))];
+        }
+    }
+
+    /// <summary>Read a fresh credential at admission. Never switch providers on failure.</summary>
+    public async Task<(ResponsesModelClient Model, Func<string, string> Redact, int MaxRequests)> ConnectAsync(
+        ProviderChoice selected, HttpClient http, CancellationToken token)
+    {
+        var id = selected.Id;
+        Profile profile;
+        lock (_gate)
+        {
+            VerifySource();
+            profile = _settings.Providers.GetValueOrDefault(id) ?? throw new InvalidDataException("请先选择模型提供方。");
+            if (profile.Model != selected.Model || profile.Endpoint.AbsoluteUri != selected.Address)
+                throw new InvalidDataException("模型或端点已更改，请重新选择。");
+        }
+        string key;
+        if (profile.ProtectedKey is { } blob)
+        {
+            if (!OperatingSystem.IsWindows())
+                throw new InvalidDataException("This provider needs the original Windows account.");
+            var bytes = ProtectedData.Unprotect(Convert.FromBase64String(blob), Purpose(id, profile.Endpoint),
+                DataProtectionScope.CurrentUser);
+            try { key = Encoding.UTF8.GetString(bytes); }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+        else
+        {
+            key = (await File.ReadAllTextAsync(Path.GetFullPath(profile.ApiKeyFile!, _directory), token)).Trim();
+        }
+        CheckKey(key);
+        var client = new ResponsesModelClient(http, profile.Endpoint, key, profile.Model,
+            profile.MaxOutputTokens, profile.ReasoningEffort, profile.MaxInputTokens);
+        var encoded = JsonEncodedText.Encode(key).ToString();
+        return (client, json => json.Replace(encoded, "[redacted]", StringComparison.Ordinal), profile.MaxRequests);
+    }
+
+    /// <summary>Add a provider or rotate its key without changing its endpoint or budgets.</summary>
+    public void Save(string id, string address, string model, string key, bool replace, bool allowPrivateFile = false)
+    {
+        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var endpoint))
+            throw new InvalidDataException("请填写完整的 HTTPS API 基址。");
+        Validate(id, endpoint, model);
+        key = key.Trim();
+        CheckKey(key);
+        lock (_gate)
+        {
+            VerifySource();
+            _settings.Providers.TryGetValue(id, out var previous);
+            if (replace != (previous is not null) ||
+                previous is not null && (previous.Endpoint.AbsoluteUri != endpoint.AbsoluteUri || previous.Model != model))
+            {
+                throw new InvalidDataException("提供方 ID 已占用或配置已变更，请重新检查。");
+            }
+            var entry = previous ?? new Profile("responses", endpoint, model);
+            var bytes = Encoding.UTF8.GetBytes(key);
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    var encrypted = ProtectedData.Protect(bytes, Purpose(id, endpoint), DataProtectionScope.CurrentUser);
+                    entry = entry with { ApiKeyFile = null, ProtectedKey = Convert.ToBase64String(encrypted) };
+                }
+                else
+                {
+                    if (!allowPrivateFile)
+                        throw new InvalidDataException("需要明确同意以权限 0600 保存独立密钥文件。");
+                    var path = Path.Combine("credentials", $"{Guid.NewGuid():N}.secret");
+                    Directory.CreateDirectory(Path.Combine(_directory, "credentials"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                    using var output = new FileStream(Path.Combine(_directory, path), new FileStreamOptions
+                    {
+                        Mode = FileMode.CreateNew,
+                        Access = FileAccess.Write,
+                        UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+                    });
+                    output.Write(bytes);
+                    output.Flush(true);
+                    entry = entry with { ApiKeyFile = path, ProtectedKey = null };
+                }
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+            var profiles = new Dictionary<string, Profile>(_settings.Providers) { [id] = entry };
+            Commit(new(_settings.DefaultProvider ?? id, profiles));
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Update the input and output budgets for future calls without asking for the key again.</summary>
+    public void SetTokenLimits(ProviderChoice expected, int input, int output)
+    {
+        TokenLimits.Validate(input, output);
+        lock (_gate)
+        {
+            if (!Choices().Contains(expected))
+                throw new InvalidDataException("提供方已更新，请重新选择。");
+            var entries = new Dictionary<string, Profile>(_settings.Providers)
+            {
+                [expected.Id] = _settings.Providers[expected.Id] with { MaxInputTokens = input, MaxOutputTokens = output }
+            };
+            Commit(_settings with { Providers = entries });
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Change the default for new conversations, or forget the chosen provider. External files are retained.</summary>
+    public void Update(ProviderChoice expected, bool remove)
+    {
+        lock (_gate)
+        {
+            if (!Choices().Contains(expected))
+                throw new InvalidDataException("提供方已更新，请重新选择。");
+            var entries = new Dictionary<string, Profile>(_settings.Providers);
+            var next = expected.Id;
+            if (remove)
+            {
+                entries.Remove(expected.Id);
+                if (expected.IsDefault && entries.Count > 0)
+                    throw new InvalidDataException("请先指定其他默认提供方。");
+                next = entries.Count == 0 ? null : _settings.DefaultProvider;
+            }
+            Commit(new(next, entries));
+        }
+        Changed?.Invoke();
+    }
+
+    private static void Validate(string id, Uri endpoint, string model)
+    {
+        if (id.Length is 0 or > 48 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new InvalidDataException("提供方 ID 限 1–48 个英文字母、数字、连字符或下划线。");
+        if (endpoint is not { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 })
+            throw new InvalidDataException("请填写 HTTPS API 基址，不含用户名、查询参数或片段。");
+        if (model.Length is 0 or > 160 || model.Any(char.IsWhiteSpace))
+            throw new InvalidDataException("请检查模型 ID，不能包含空白。");
+    }
+
+    private static void CheckKey(string key)
+    {
+        if (key.Length is 0 or > 4096 || key.Any(char.IsWhiteSpace))
+            throw new InvalidDataException("请检查 API Key，不能包含空白。");
+    }
+
+    private static byte[] Purpose(string id, Uri endpoint)
+    {
+        return Encoding.UTF8.GetBytes($"Formlight.Agent\n{id}\n{endpoint.AbsoluteUri}");
+    }
+
+    private byte[]? Read()
+    {
+        if (!File.Exists(_file))
+            return null;
+        using var source = File.Open(_file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var data = new MemoryStream();
+        source.CopyTo(data);
+        return data.ToArray();
+    }
+
+    private void VerifySource()
+    {
+        if (!Read().AsSpan().SequenceEqual(_source))
+            throw new InvalidDataException("配置文件已在外部修改，请重启宿主重新载入。");
+    }
+
+    private void Commit(Settings settings)
+    {
+        Directory.CreateDirectory(_directory);
+        using var writer = File.Open(_file + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        VerifySource();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(settings, Json);
+        var temp = $"{_file}.{Guid.NewGuid():N}.tmp";
+        using (var output = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            output.Write(bytes);
+            output.Flush(true);
+        }
+        if (_source is null)
+            File.Move(temp, _file);
+        else
+            File.Replace(temp, _file, null);
+        _source = bytes;
+        _settings = settings;
+    }
+}

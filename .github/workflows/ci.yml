@@ -44,6 +44,10 @@ jobs:
         run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
       - name: Check the in-process execution host
         run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --local
+      - name: Check the Blazor host in two isolated Chrome tabs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/check-browser.ps1
       - name: Replay CLI examples
         run: |
           dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay CompleteCall

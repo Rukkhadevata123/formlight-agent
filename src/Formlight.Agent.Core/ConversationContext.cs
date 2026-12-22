@@ -24,6 +24,8 @@ internal static class ConversationContext
                 text.Append("Correction: ").AppendLine(Excerpt(instruction.Text, 512));
             if (result.Status == TurnStatus.Completed)
                 text.Append("Answer: ").AppendLine(Excerpt(result.Steps[^1].Text, 2048));
+            if (result.Partial is { Text.Length: > 0 } partial)
+                text.Append("Incomplete draft, verify before continuing: ").AppendLine(Excerpt(partial.Text, 2048));
             foreach (var (call, output) in result.Steps.SelectMany(s => s.Exchanges).TakeLast(6))
             {
                 text.Append(call.Name).Append(' ').Append(output.Status).Append(' ')

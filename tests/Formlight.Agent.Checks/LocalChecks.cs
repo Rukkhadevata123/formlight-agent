@@ -12,6 +12,7 @@ internal static class LocalChecks
 {
     internal static async Task RunAsync(CancellationToken token)
     {
+        await DeskChecks.SubscriptionAsync(token);
         await EditingChecks.InterleaveAsync(token);
         await EditingChecks.CliAsync(token);
         using var files = new WorkspaceFixture();
@@ -61,7 +62,7 @@ internal static class LocalChecks
         var secret = Path.Combine(files.Second, "arbitrary-file.secret");
         var privateSettings = Path.Combine(files.Home, "private-model.json");
         File.WriteAllText(secret, "dummy-fixture");
-        File.WriteAllText(privateSettings, JsonSerializer.Serialize(new
+        File.WriteAllText(privateSettings, ProfileJson(new
         {
             protocol = "responses",
             endpoint = "https://provider.invalid/api",

@@ -1,0 +1,168 @@
+@inject AgentDesk Desk
+
+<div class="shade" @onclick="Close"></div>
+<section class="panel" role="dialog" aria-modal="true" aria-label="模型提供方" @onkeydown="Escape">
+    <header><h2>模型提供方</h2><button class="icon-button" aria-label="关闭" @onclick="Close"><Icon Name="close"/></button></header>
+    <p>使用 Responses API。切换提供方后，下一轮会把当前对话的历史片段发送给所选服务。</p>
+    @foreach (var item in Providers)
+    {
+        <div class="provider-row" @key="item.Label">
+            <div><strong>@item.Id · @item.Model</strong><small>@item.Address</small>
+                <small>••••••••　@(item.Storage == "DPAPI" ? "已加密" : "密钥文件")</small>
+            </div>
+            @if (item.IsDefault) { <small class="accent">默认</small> }
+            else { <button @onclick="() => Update(item, false)">设为默认</button> }
+            <button class="budget" title="单次请求预算" @onclick="() => EditLimit(item)">输入 @item.MaxInputTokens · 输出 @item.MaxOutputTokens</button>
+            <button @onclick="() => Rotate(item)">换密钥</button>
+            <button class="danger" @onclick="() => Update(item, true)">@(_deleting == item.Id ? "确认删除" : "删除")</button>
+        </div>
+        @if (_limitFor?.Id == item.Id)
+        {
+            <form class="limit" @onsubmit="SaveLimit" @onsubmit:preventDefault>
+                <label>输入上限（本地估算）
+                    <input type="number" name="input-tokens" min="1" max="@(TokenLimits.ContextWindow - 1)" required @bind="_input" />
+                </label>
+                <label>输出上限（含推理）
+                    <input type="number" name="output-tokens" min="1" max="@TokenLimits.MaxOutput" required @bind="_output" />
+                </label>
+                <small>单次合计 @((long)_input + _output) / @TokenLimits.ContextWindow token。请按模型能力设置，实际生成较长时费用可能增加。</small>
+                <footer>
+                    <button type="button" class="defaults" @onclick="ResetLimits">恢复默认</button>
+                    <button type="button" @onclick="() => _limitFor = null">取消</button>
+                    <button class="primary" type="submit">保存上限</button>
+                </footer>
+            </form>
+        }
+    }
+    <form @onsubmit="Save" @onsubmit:preventDefault autocomplete="off">
+        <h3>@(_replace ? "更新密钥" : "添加提供方")</h3>
+        <label>提供方 ID<input id="provider-id" @bind="_id" disabled="@_replace" maxlength="48" placeholder="如 openai" required /></label>
+        <label>API 基址<input type="url" id="endpoint" @bind="_address" disabled="@_replace"
+                placeholder="https://api.openai.com/v1" required /></label>
+        <label>模型 ID<input id="model" @bind="_model" disabled="@_replace" maxlength="160" placeholder="填写服务商提供的模型 ID" required /></label>
+        <label>API Key<input @key="_field" id="key" type="password" autocomplete="new-password" maxlength="4096"
+                placeholder="粘贴密钥" required @onchange="e => _key = e.Value as string ?? string.Empty" /></label>
+        @if (OperatingSystem.IsWindows())
+        {
+            <small>密钥由当前 Windows 用户加密保存。网页和 CLI 共用配置。</small>
+        }
+        else
+        {
+            <label><input type="checkbox" @bind="_allowFile" required /> 同意以 0600 权限保存独立明文密钥文件。删除配置后文件仍会保留。</label>
+        }
+        @if (_error is not null) { <p role="alert">@_error</p> }
+        <footer><button type="button" @onclick="Close">取消</button><button type="submit" class="primary">保存并使用</button></footer>
+    </form>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
+    [Parameter] public EventCallback<string?> Closed { get; set; }
+    private string _address = "", _model = "", _key = "";
+    private bool _replace, _allowFile;
+    private string _id = "";
+    private string? _deleting;
+    private int _field;
+    private string? _error;
+
+    private ProviderChoice? _limitFor;
+    private int _input, _output;
+
+    private void EditLimit(ProviderChoice item)
+    {
+        _limitFor = item;
+        _input = item.MaxInputTokens;
+        _output = item.MaxOutputTokens;
+        _error = null;
+    }
+
+    private void ResetLimits()
+    {
+        _input = TokenLimits.DefaultInput;
+        _output = TokenLimits.MaxOutput;
+        _error = null;
+    }
+
+    private void SaveLimit()
+    {
+        try
+        {
+            Desk.Providers.SetTokenLimits(_limitFor!, _input, _output);
+            _limitFor = null;
+            _error = null;
+        }
+        catch (InvalidDataException error) { _error = error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _error = "保存失败，请检查配置。";
+        }
+    }
+
+    private Task Escape(KeyboardEventArgs e)
+    {
+        return e.Key == "Escape" ? Close() : Task.CompletedTask;
+    }
+
+    private Task Close()
+    {
+        _key = "";
+        return Closed.InvokeAsync(null);
+    }
+
+    private void Rotate(ProviderChoice provider)
+    {
+        _error = null;
+        _key = "";
+        _field++;
+        _replace = true;
+        _id = provider.Id;
+        _address = provider.Address;
+        _model = provider.Model;
+        _deleting = null;
+    }
+
+    private void Update(ProviderChoice item, bool remove)
+    {
+        if (remove && _deleting != item.Id)
+        {
+            _deleting = item.Id;
+            return;
+        }
+        try
+        {
+            Desk.Providers.Update(item, remove);
+            if (remove && _id == item.Id)
+            {
+                _replace = false;
+                _field++;
+                _id = _address = _model = _key = "";
+            }
+            _error = null;
+            _deleting = null;
+        }
+        catch (InvalidDataException e) { _error = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _error = "保存失败，请检查配置。";
+        }
+    }
+
+    private async Task Save()
+    {
+        try
+        {
+            Desk.Providers.Save(_id, _address, _model, _key, _replace, _allowFile);
+            await Closed.InvokeAsync(_id);
+        }
+        catch (InvalidDataException error) { _error = error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            _error = "无法保护提供方配置，请检查用户权限。";
+        }
+        finally
+        {
+            _key = "";
+            _field++;
+        }
+    }
+}

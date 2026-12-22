@@ -45,6 +45,12 @@ public sealed record CallCompleted(string Id) : ModelEvent;
 /// <summary>Signals that the whole response completed successfully.</summary>
 public sealed record ResponseCompleted(TokenUsage? Usage = null, ModelContinuation? Continuation = null) : ModelEvent;
 
+/// <summary>The provider stopped generation before completing the response. No pending calls are authorized.</summary>
+public sealed record ResponseIncomplete(string? Reason, TokenUsage? Usage, int MaxOutputTokens) : ModelEvent;
+
+/// <summary>Visible text from an interrupted stream. This is never an accepted step or provider continuation.</summary>
+public sealed record PartialAnswer(string Text, string? Reason = null, TokenUsage? Usage = null, int? MaxOutputTokens = null);
+
 /// <summary>Why the loop stopped.</summary>
 public enum TurnStatus
 {
@@ -62,7 +68,16 @@ public enum TurnStatus
 
 /// <summary>The terminal request number and accepted steps, including any individual tool failures.</summary>
 public sealed record TurnResult(
-    TurnStatus Status, int RequestNumber, ImmutableArray<AgentStep> Steps, string? Error = null);
+    TurnStatus Status, int RequestNumber, ImmutableArray<AgentStep> Steps, string? Error = null, PartialAnswer? Partial = null)
+{
+    /// <summary>Count known usage without presenting an incomplete sum as the total.</summary>
+    public (long Input, long Output)? TotalUsage()
+    {
+        return Steps.Length + (Partial?.Usage is null ? 0 : 1) != RequestNumber || Steps.Any(s => s.Usage is null)
+            ? null : (Steps.Sum(s => (long)s.Usage!.Input) + (Partial?.Usage?.Input ?? 0),
+            Steps.Sum(s => (long)s.Usage!.Output) + (Partial?.Usage?.Output ?? 0));
+    }
+}
 
 /// <summary>Assistant text and all accepted calls in their original start order.</summary>
 public sealed record AgentStep(string Text, ImmutableArray<ToolExchange> Exchanges, TokenUsage? Usage = null);

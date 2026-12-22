@@ -16,6 +16,7 @@ public sealed class ResponsesModelClient : IModelClient
 {
     private readonly ResponsesClient _client;
     private readonly string _model;
+    private readonly int _maxInputTokens;
     private readonly int _maxOutputTokens;
     private readonly string? _effort;
 
@@ -28,11 +29,11 @@ public sealed class ResponsesModelClient : IModelClient
 
     /// <summary>Use a dedicated caller-owned HTTP client with redirects disabled and a trusted API base URI.</summary>
     public ResponsesModelClient(HttpClient http, Uri endpoint, string apiKey, string model,
-        int maxOutputTokens, string? reasoningEffort = null)
+        int maxOutputTokens = TokenLimits.MaxOutput, string? reasoningEffort = null, int maxInputTokens = TokenLimits.DefaultInput)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxOutputTokens);
+        TokenLimits.Validate(maxInputTokens, maxOutputTokens);
         if (!endpoint.IsAbsoluteUri || endpoint.Scheme != Uri.UriSchemeHttps ||
             endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
         {
@@ -45,6 +46,7 @@ public sealed class ResponsesModelClient : IModelClient
             RetryPolicy = new ClientRetryPolicy(0)
         });
         _model = model;
+        _maxInputTokens = maxInputTokens;
         _maxOutputTokens = maxOutputTokens;
         _effort = reasoningEffort;
     }
@@ -86,17 +88,31 @@ public sealed class ResponsesModelClient : IModelClient
     private async IAsyncEnumerable<ModelEvent> ReadAsync(ModelRequest request,
         [EnumeratorCancellation] CancellationToken token)
     {
-        if (request.Prompt.Length + request.PriorContext.Length + request.Instructions.Sum(i => (long)i.Text.Length)
-            + request.History.Sum(step => (long)step.Text.Length +
-            step.Exchanges.Sum(exchange => (long)exchange.Call.Arguments.Length + ModelOutput(exchange.Result).Length)) > 96 * 1024)
-        {
-            throw new InvalidDataException("Visible model context exceeded 96 Ki characters.");
-        }
+        token.ThrowIfCancellationRequested();
         var options = CreateOptions(request);
+        InputTokenEstimate.Check(ModelReaderWriter.Write(options), _maxInputTokens, token);
         await using var stream = await _client.CreateResponseStreamingAsync(options, token);
         var state = new ResponsesStream();
         await foreach (var update in stream.WithCancellation(token))
         {
+            if (update is StreamingResponseIncompleteUpdate incomplete)
+            {
+                var result = incomplete.Response;
+                if (result?.Status != ResponseStatus.Incomplete)
+                    throw new InvalidDataException("Invalid incomplete response.");
+                var reason = result.IncompleteStatusDetails?.Reason?.ToString() switch
+                {
+                    "max_output_tokens" => "max_output_tokens",
+                    "content_filter" => "content_filter",
+                    _ => null
+                };
+                if (!state.HasText && reason != "content_filter" && result.GetOutputText() is { Length: > 0 } draft)
+                    yield return new TextDelta(draft);
+                var usage = result.Usage;
+                yield return new ResponseIncomplete(reason,
+                    usage is null ? null : new TokenUsage(usage.InputTokenCount, usage.OutputTokenCount), _maxOutputTokens);
+                yield break;
+            }
             if (update is StreamingResponseCompletedUpdate completed)
             {
                 var result = completed.Response;

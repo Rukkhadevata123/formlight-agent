@@ -1,0 +1,15 @@
+<div class="prose">@_content</div>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    private string? _previous;
+    private MarkupString _content;
+
+    protected override void OnParametersSet()
+    {
+        if (Text == _previous)
+            return;
+        _content = new MarkupString(AnswerMarkdown.Render(Text));
+        _previous = Text;
+    }
+}

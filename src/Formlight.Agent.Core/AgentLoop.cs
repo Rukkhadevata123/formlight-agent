@@ -11,6 +11,9 @@ public sealed class AgentLoop
     private readonly ImmutableArray<ToolDefinition> _definitions;
     private readonly int _maxRequests;
 
+    /// <summary>Observe the active request. A null fragment signals a new checkpoint, replacing temporary text.</summary>
+    public event Action<int, string?>? Progress;
+
     /// <summary>Registers a fixed set of uniquely named tools for this loop.</summary>
     public AgentLoop(IModelClient model, IEnumerable<IAgentTool> tools, int maxRequests = 8)
     {
@@ -56,6 +59,7 @@ public sealed class AgentLoop
                 PriorContext = turn?.Context ?? "",
                 Instructions = turn?.Request(number, history, number == _maxRequests) ?? []
             };
+            Progress?.Invoke(number, null);
             var response = new ModelResponse();
             List<(ToolCall Call, ToolOperation Run)> batch;
             try
@@ -64,12 +68,29 @@ public sealed class AgentLoop
                 await foreach (var update in _model.StreamAsync(request, cancellationToken))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (update is ResponseIncomplete incomplete && response.Completion is null)
+                    {
+                        var message = incomplete.Reason switch
+                        {
+                            "max_output_tokens" => $"Output limit reached (max_output_tokens={incomplete.MaxOutputTokens}).",
+                            "content_filter" => "Generation stopped by the provider (content_filter).",
+                            _ => "The provider stopped generation without a known reason."
+                        };
+                        var draft = incomplete.Reason == "content_filter" ? "" : response.Text;
+                        return new(TurnStatus.Interrupted, number, history, message,
+                            new PartialAnswer(draft, incomplete.Reason, incomplete.Usage, incomplete.MaxOutputTokens));
+                    }
                     response.Append(update);
+                    if (update is TextDelta text)
+                        Progress?.Invoke(number, text.Text);
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
                 if (response.Completion is null)
-                    return new(TurnStatus.Interrupted, number, history, "Stream ended without response completion.");
+                {
+                    return new(TurnStatus.Interrupted, number, history, "Stream ended without response completion.",
+                        new PartialAnswer(response.Text));
+                }
 
                 // No operation is invoked until the entire batch has been bound.
                 batch = PrepareBatch(response);
@@ -84,7 +105,7 @@ public sealed class AgentLoop
             }
             catch (IOException error)
             {
-                return new(TurnStatus.Interrupted, number, history, error.Message);
+                return new(TurnStatus.Interrupted, number, history, error.Message, new PartialAnswer(response.Text));
             }
 
             var exchanges = batch.Select(item => new ToolExchange(item.Call,
@@ -99,10 +120,12 @@ public sealed class AgentLoop
                     var pending = new ToolExchange(call, new(ToolStatus.Uncertain, "Dispatch recorded without a confirmed result."));
                     if (!turn.TryDispatch(history.Add(step with { Exchanges = step.Exchanges.SetItem(i, pending) })))
                         break;
+                    Progress?.Invoke(number, null);
                 }
                 var result = await InvokeAsync(run, _tools[call.Name].Definition.MayWrite, cancellationToken);
                 step = step with { Exchanges = step.Exchanges.SetItem(i, new ToolExchange(call, result)) };
                 turn?.Checkpoint(history.Add(step));
+                Progress?.Invoke(number, null);
                 if (result.Status is ToolStatus.Uncertain or ToolStatus.Unavailable or ToolStatus.Cancelled)
                 {
                     stop = result.Status;

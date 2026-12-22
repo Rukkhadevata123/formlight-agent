@@ -1,0 +1,98 @@
+using System.Net;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Formlight.Agent.Web.Components;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Formlight.Agent.Web.Hosting;
+
+/// <summary>Run an authenticated, loopback-only Blazor host. Tests can supply a simulated model transport.</summary>
+public static class AgentServer
+{
+    /// <summary>Run until shutdown. The host owns the optional transport and all open workspaces.</summary>
+    public static async Task RunAsync(string[] args, HttpMessageHandler? transport = null, CancellationToken token = default)
+    {
+        var options = await WebOptions.LoadAsync(args, token);
+        var origin = $"http://127.0.0.1:{options.Port}";
+        var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = typeof(App).Assembly.GetName().Name,
+            ContentRootPath = AppContext.BaseDirectory
+        });
+        builder.WebHost.UseStaticWebAssets();
+        builder.WebHost.ConfigureKestrel(server =>
+        {
+            server.Configure(new ConfigurationBuilder().Build());
+            server.Listen(IPAddress.Loopback, options.Port);
+        });
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+        builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        builder.Services.AddAntiforgery(o => o.Cookie.Name = $"Formlight.Agent.Csrf.{options.Port}");
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
+        {
+            o.LoginPath = "/login";
+            o.Cookie.Name = $"Formlight.Agent.Session.{options.Port}";
+            o.Cookie.SameSite = SameSiteMode.Strict;
+        });
+        builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(
+            new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+        builder.Services.AddRazorComponents().AddInteractiveServerComponents()
+            .AddHubOptions(o => o.MaximumReceiveMessageSize = 8 * AgentDesk.MaxPromptCharacters);
+        builder.Services.AddSingleton(services => new AgentDesk(options,
+            transport ?? new SocketsHttpHandler { AllowAutoRedirect = false },
+            services.GetRequiredService<IHostApplicationLifetime>(), services.GetRequiredService<ILogger<AgentDesk>>()));
+
+        var app = builder.Build();
+        await using var lifetime = app;
+        app.Use(async (context, next) =>
+        {
+            var request = context.Request;
+            var headers = request.Headers;
+            if (request.Host != new HostString("127.0.0.1", options.Port)
+                || headers.ContainsKey("X-Forwarded-For") || headers.ContainsKey("Forwarded") || headers.ContainsKey("CF-Ray")
+                || (headers.Origin.Count > 0 && headers.Origin.ToString() != origin))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            context.Response.Headers.XFrameOptions = "DENY";
+            context.Response.Headers.CacheControl = "no-cache, no-store";
+            context.Response.Headers.Pragma = "no-cache";
+            await next(context);
+        });
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.UseAntiforgery();
+        app.MapStaticAssets().AllowAnonymous();
+        app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+        app.MapPost("/login", async (HttpContext context, [FromForm] string? accessCode, [FromForm] string? returnUrl) =>
+        {
+            if (accessCode?.Trim() is not { Length: 32 } entered ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(code), Encoding.ASCII.GetBytes(entered)))
+            {
+                return Results.LocalRedirect("/login?invalid=true");
+            }
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "owner")],
+                CookieAuthenticationDefaults.AuthenticationScheme);
+            await context.SignInAsync(new ClaimsPrincipal(identity));
+            return Results.LocalRedirect(Microsoft.AspNetCore.Http.HttpResults.RedirectHttpResult.IsLocalUrl(returnUrl)
+                ? returnUrl : "/");
+        }).AllowAnonymous();
+
+        // Reject conflicts before advertising a usable listener.
+        _ = app.Services.GetRequiredService<AgentDesk>();
+        using var started = app.Lifetime.ApplicationStarted.Register(() =>
+        {
+            Console.WriteLine($"Formlight Agent {origin}");
+            Console.WriteLine($"Access code: {code}");
+        });
+        await app.StartAsync(token);
+        await app.WaitForShutdownAsync(token);
+    }
+}

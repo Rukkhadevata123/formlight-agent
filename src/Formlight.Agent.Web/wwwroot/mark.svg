@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <path id="ray" d="M24 3v10M24 35v10" stroke="currentColor" stroke-width="4.8" stroke-linecap="round"/>
+  </defs>
+  <g color="#ee6335">
+    <use href="#ray"/><use href="#ray" transform="rotate(45 24 24)"/>
+    <use href="#ray" transform="rotate(90 24 24)"/><use href="#ray" transform="rotate(135 24 24)"/>
+  </g>
+  <path fill="#ff9d47" d="M24 14 27.2 21 34 24 27.2 27 24 34 20.8 27 14 24 20.8 21Z"/>
+</svg>

@@ -7,6 +7,7 @@
     <Project Path="src/Formlight.Agent.Models/Formlight.Agent.Models.csproj" />
     <Project Path="src/Formlight.Agent.Tools/Formlight.Agent.Tools.csproj" />
     <Project Path="src/Formlight.Agent.MiniMcp/Formlight.Agent.MiniMcp.csproj" />
+    <Project Path="src/Formlight.Agent.Web/Formlight.Agent.Web.csproj" />
     <Project Path="src/Formlight.Agent.Cli/Formlight.Agent.Cli.csproj" />
   </Folder>
   <Folder Name="/tests/">

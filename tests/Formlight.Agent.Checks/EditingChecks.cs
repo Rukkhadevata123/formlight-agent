@@ -132,7 +132,7 @@ internal static class EditingChecks
         var settings = Path.Combine(files.Home, "model.json");
         var key = Path.Combine(files.Home, "credential");
         File.WriteAllText(key, "dummy-fixture");
-        File.WriteAllText(settings, JsonSerializer.Serialize(new
+        File.WriteAllText(settings, ProfileJson(new
         {
             protocol = "responses",
             endpoint = "https://provider.invalid/api",

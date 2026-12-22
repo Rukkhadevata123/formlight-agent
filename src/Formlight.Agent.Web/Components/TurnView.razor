@@ -1,0 +1,58 @@
+<article class="turn" data-turn="@Record.TurnId">
+    <div class="user-message">@Record.Prompt</div>
+    <div class="byline"><img src="mark.svg" alt="" /><strong>Formlight</strong><small>@Record.Model</small>
+        @if (Record.Editing) { <small>编辑</small> }
+    </div>
+    @foreach (var step in Record.Result.Steps.Index())
+    {
+        @foreach (var note in Record.Instructions.Where(i => i.RequestNumber == step.Index + 1))
+        {
+            <div class="correction">@note.Text</div>
+        }
+        @if (!string.IsNullOrWhiteSpace(step.Item.Text)) { <MessageText Text="@step.Item.Text"/> }
+        @foreach (var exchange in step.Item.Exchanges)
+        {
+            <ToolCallView @key="(step.Index, exchange.Call.Id)" Exchange="exchange"
+                          Pending="@(Active is not null && exchange.Result.Status == ToolStatus.Uncertain)" />
+        }
+    }
+    @foreach (var note in Record.Instructions.Where(i => i.RequestNumber > Record.Result.Steps.Length))
+    {
+        <div class="correction">@note.Text</div>
+    }
+    @if (Active is not null)
+    {
+        @if (Active.Draft.Length > 0) { <MessageText Text="@Active.Draft" /> }
+        <div class="progress"><i class="busy"></i> 请求 @Record.Result.RequestNumber · @(Active.Cancelling ? "正在停止" : "处理中")</div>
+    }
+    else
+    {
+        @if (Record.Result.Partial is { } partial)
+        {
+            @if (partial.Text.Length > 0)
+            {
+                <small class="partial">未完成的回答</small>
+                <MessageText Text="@partial.Text"/>
+            }
+            <p role="alert">@(partial.Reason switch
+            {
+                "max_output_tokens" => $"本次生成提前结束，输出上限为 {partial.MaxOutputTokens} token。可以在「模型提供方」里调高上限，再发送续写要求。",
+                "content_filter" => "服务商因内容过滤停止了生成。",
+                _ => "生成中断，未收到完整回答。没有自动重试。"
+            })</p>
+        }
+        else if (Record.Result.Error is not null) { <p role="alert">@Record.Result.Error</p> }
+        <small class="facts">@Record.Result.Status · @Record.Result.RequestNumber 次请求 · @Record.StartedAt.ToLocalTime().ToString("MM-dd HH:mm")
+            @if (Record.Result.TotalUsage() is { } usage)
+            {
+                <span> · @usage.Input 输入 / @usage.Output 输出</span>
+            }
+            else { <span> · 用量不完整</span> }
+        </small>
+    }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public TurnRecord Record { get; set; } = default!;
+    [Parameter] public ActiveView? Active { get; set; }
+}

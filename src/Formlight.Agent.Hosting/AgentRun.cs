@@ -6,7 +6,7 @@ namespace Formlight.Agent.Hosting;
 
 /// <summary>A model selection and the exact conversation revision admitted by the caller.</summary>
 public sealed record TurnRequest(string Prompt, bool Editing, string ModelLabel, Guid? ConversationId,
-    Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false);
+    Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false, string? ReasoningEffort = null);
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
 public sealed class AgentRun : IDisposable
@@ -19,7 +19,7 @@ public sealed class AgentRun : IDisposable
         Func<TurnRecord, OutputRedactor, JobTools>? bindJobs = null)
     {
         Turn = store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
-            request.ConfirmWorkspace, request.ModelLabel, request.ExpectedTurn);
+            request.ConfirmWorkspace, request.ModelLabel, request.ExpectedTurn, request.ReasoningEffort);
         try
         {
             var jobs = bindJobs?.Invoke(Turn.Snapshot, provider.Redact);

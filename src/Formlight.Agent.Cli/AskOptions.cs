@@ -3,7 +3,8 @@ using Formlight.Agent.Models;
 namespace Formlight.Agent.Cli;
 
 internal sealed record AskOptions(string Project, string Workspace, string? Root, string? Service, string Settings,
-    string? Question, bool Editing, Guid? Conversation, Guid? Reviewed, bool ConfirmWorkspace, string? Provider = null)
+    string? Question, bool Editing, Guid? Conversation, Guid? Reviewed, bool ConfirmWorkspace, string? Provider = null,
+    string? Model = null, string? Effort = null)
 {
     internal static AskOptions? Parse(string[] args)
     {
@@ -23,7 +24,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
                 continue;
             }
             if (name != "--settings" && (history || name is not ("--provider" or "--resume" or "--reviewed" or "--root"
-                or "--project" or "--workspace" or "--minimcp-config")))
+                or "--project" or "--workspace" or "--minimcp-config" or "--model" or "--effort")))
             {
                 return null;
             }
@@ -77,6 +78,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
             return null;
         }
         return new(project ?? "local", workspace ?? "main", service is null ? root ?? Environment.CurrentDirectory : null,
-            service, settings, args[i], args[0] == "edit", resume, reviewed, confirm, options.GetValueOrDefault("--provider"));
+            service, settings, args[i], args[0] == "edit", resume, reviewed, confirm, options.GetValueOrDefault("--provider"),
+            options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"));
     }
 }

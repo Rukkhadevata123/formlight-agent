@@ -1,19 +1,24 @@
 # 在 Web 中处理一个项目
 
-按 [README](../README.md) 完成 Release 构建。在 Agent 根目录运行以下命令之一，路径换成自己的绝对路径。
+按 [README](../README.md) 完成 Release 构建。在 Agent 根目录运行以下命令之一。第一条从网页选择项目，其余命令用绝对路径预选目录。
 
 ```sh
+dotnet run --project src/Formlight.Agent.Web -c Release --no-build
 dotnet run --project src/Formlight.Agent.Web -c Release --no-build -- --root /path/to/project
 dotnet run --project src/Formlight.Agent.Web -c Release --no-build -- --root /path/to/project --workspace docs /path/to/handbook --port 8812
 ```
 
-`--root` 登记 `local/main`，每组 `--workspace ID PATH` 另登记 `ID/main`。这里的 ID 是项目短名。Web 启动时会保留清单里所有目录的写入权。不同目录可以同时执行，两个对话共用同一目录时，Bash 和补丁会排队。希望分别修改同一仓库时，请准备两个 Git worktree。
+`--root` 登记 `local/main`，每组 `--workspace ID PATH` 另登记 `ID/main`。这里的 ID 是项目短名。命令行指定的第一个目录是新对话的启动默认值。
 
 ## 登录与选择模型
 
 打开终端显示的回环地址，默认端口为 8811。输入本次启动的访问码，重启后需重新登录。只在自己的设备上使用，不要把端口转发到外网。
 
-左下角的「模型提供方」负责[配置模型和预算](configuration.md)。新对话默认使用全局默认项，续接时优先使用上轮的选择。切换服务会把下一次请求需要的历史片段发给新的提供方。
+在顶部「选择工作区」粘贴绝对路径或浏览目录，检查完整路径、Git 分支或分离提交后确认。网页登记的目录保存在配置旁的 `workspaces.json` 中。从最近列表移除只隐藏入口，保留目录绑定、文件和对话。在已有对话中换目录会新建对话，后台任务留在原目录。目录被替换或分支变化时先核对实际状态，旧对话不会跟随新目标。
+
+发送时才取得目录写入权，最后一个轮次或后台任务释放后可交给 CLI 或 MiniMcp。遇到占用可释放后重新发送，或者改选另一个目录。不同目录可以同时执行，同一目录中的 Bash 与补丁会排队。希望分别修改同一仓库时，请准备两个 Git worktree。
+
+左下角的「模型提供方」负责[配置模型和预算](configuration.md)。新对话默认使用全局默认项，续接时优先使用上轮的模型。输入区可单独指定本轮思考等级。历史显示本轮请求设置，无法据此确认服务端采用的计算量。切换服务会把下一次请求需要的历史片段发给新的提供方。
 
 ![选择模型、设置预算和更新凭据](images/providers.png)
 

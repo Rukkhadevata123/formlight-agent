@@ -22,6 +22,9 @@ public sealed class AgentHome
     /// <summary>Private history directory, including the Web host's job archives.</summary>
     public string Conversations { get; }
 
+    /// <summary>Local workspace bookmarks, separate from API credentials and turn history.</summary>
+    public string WorkspaceFile => Path.Combine(_directory, "workspaces.json");
+
     /// <summary>Conversation checkpoints in this home.</summary>
     public ConversationStore Store { get; }
 
@@ -36,7 +39,7 @@ public sealed class AgentHome
         string[] protectedPaths, CancellationToken token)
     {
         return WorkspaceCatalog.CreateAsync(projects, Path.Combine(_directory, "recovery"), token,
-            [.. protectedPaths, Conversations]);
+            [.. protectedPaths, Conversations, WorkspaceFile]);
     }
 
     /// <summary>Reject roots inside private directories before the catalog checks the opposite containment.</summary>

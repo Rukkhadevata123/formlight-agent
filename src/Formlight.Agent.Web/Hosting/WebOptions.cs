@@ -1,16 +1,13 @@
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
-using Formlight.Execution;
 
 namespace Formlight.Agent.Web.Hosting;
 
-internal sealed record Checkout(string Id, string Name, string Identity, string Root);
-
-internal sealed record WebOptions(int Port, WorkspaceCatalog Catalog, Checkout[] Checkouts,
+internal sealed record WebOptions(int Port, WorkspaceRegistry Workspaces, string? InitialProject,
     ProviderCatalog Providers, AgentHome Home)
 {
     internal string Conversations => Home.Conversations;
-    internal const string Usage = "Formlight.Agent.Web --root PATH [--workspace ID PATH]... [--settings PATH] [--port PORT]";
+    internal const string Usage = "Formlight.Agent.Web [--root PATH] [--workspace ID PATH]... [--settings PATH] [--port PORT]";
 
     internal static async Task<WebOptions> LoadAsync(string[] args, CancellationToken token)
     {
@@ -39,20 +36,10 @@ internal sealed record WebOptions(int Port, WorkspaceCatalog Catalog, Checkout[]
             }
         }
 
-        if (roots.Count == 0)
-            throw new InvalidDataException(Usage);
         var home = new AgentHome(file ?? ProviderCatalog.DefaultPath);
         var providers = home.OpenProviders();
-        if (roots.Any(root => home.IsPrivateDirectory(root.Path)))
-            throw new InvalidDataException("Choose workspaces outside conversation storage.");
-        var projects = roots.Select(r => new ProjectDefinition(new(r.Id), [new(new("main"), r.Path)]));
-        var catalog = await home.CreateCatalogAsync(projects, providers.ProtectedPaths(), token);
-        var choices = catalog.Targets.Select(target =>
-        {
-            var directory = catalog.GetWorkspace(target.Key);
-            var identity = directory.Identity;
-            return new Checkout(target.Key.ProjectId, Path.GetFileName(directory.Root), $"{identity.Device:X16}-{identity.File:X16}", directory.Root);
-        }).ToArray();
-        return new(port, catalog, choices, providers, home);
+        var workspaces = new WorkspaceRegistry(home, providers);
+        await workspaces.LoadAsync(roots, token);
+        return new(port, workspaces, roots.Count > 0 ? roots[0].Id : null, providers, home);
     }
 }

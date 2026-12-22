@@ -10,6 +10,10 @@ Web 与 CLI 默认共用一份 [ProviderCatalog](../src/Formlight.Agent.Models/P
 - 填写 API 基址，SDK 会在基址下请求 `responses`。不要在 URL 中放入账号、密钥、查询参数或片段。
 - CLI 的 `--provider ID` 优先于上轮选择和全局默认项。选中的配置不存在或连接失败时，程序会停止，避免把请求悄悄发给另一个服务。
 
+在「模型与思考」中添加同一连接下的其他模型，或调整每个模型的可选等级和默认值。它们共用 API 基址、密钥与请求预算。首次添加的模型是该连接的主模型。已发出的轮次保持原配置。
+
+OpenAI、DeepSeek 官方地址有可编辑的候选档位，具体模型可能只支持其中一部分。自定义地址可以手工声明。输入区的覆盖只影响本轮。选择「省略参数」会省略 `reasoning.effort`，而 `none` 会显式发送该值。自定义模型没有声明档位时不显示等级选择器。
+
 ## 手动配置
 
 Windows 默认文件为 `%LOCALAPPDATA%\Formlight.Agent\settings.json`。Linux 默认使用 `$XDG_DATA_HOME/Formlight.Agent/settings.json`，通常在 `~/.local/share` 下。两个宿主都可以传入 `--settings PATH`，要共享配置和历史请传入同一个绝对路径。这个文件与 MiniMcp 的服务配置各自独立。
@@ -24,6 +28,11 @@ Windows 默认文件为 `%LOCALAPPDATA%\Formlight.Agent\settings.json`。Linux �
       "protocol": "responses",
       "endpoint": "https://provider.example/v1",
       "model": "<model-id>",
+      "efforts": "none,low,high",
+      "reasoningEffort": "high",
+      "additionalModels": {
+        "<another-model-id>": { "efforts": "low,high", "reasoningEffort": "low" }
+      },
       "apiKeyFile": "<private-key-file>",
       "maxRequests": 6,
       "maxInputTokens": 272000,

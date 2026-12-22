@@ -15,8 +15,9 @@ internal static class BrowserFixture
         JobChecks.Project(root);
         GeometryChecks.CopyReport(root);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-        var second = Directory.CreateDirectory("second-project");
-        await AgentServer.RunAsync(["--root", root, "--workspace", "second", second.FullName, "--settings", "settings.json", "--port", port],
+        var second = Directory.CreateDirectory(Path.Combine("other", "demo-project"));
+        File.WriteAllText(Path.Combine(second.FullName, "guide.txt"), "A different entry point.");
+        await AgentServer.RunAsync(["--settings", "settings.json", "--port", port],
             new ResponseFixture { Credential = "browser-fixture", Respond = Respond }, deadline.Token);
     }
 
@@ -24,7 +25,14 @@ internal static class BrowserFixture
     {
         var input = body.GetProperty("input");
         string stream;
-        if (input.GetRawText().Contains("ui-patch", StringComparison.Ordinal))
+        if (input.GetRawText().Contains("model-check", StringComparison.Ordinal))
+        {
+            var effort = body.TryGetProperty("reasoning", out var reasoning) ? reasoning.GetProperty("effort").GetString() : "omitted";
+            stream = input.EnumerateArray().Any(i => i.TryGetProperty("call_id", out _))
+                ? Answer($"Received {body.GetProperty("model")} / {effort}")
+                : ToolStream("inspect", "read_file", """{"path":"guide.txt"}""");
+        }
+        else if (input.GetRawText().Contains("ui-patch", StringComparison.Ordinal))
         {
             stream = EditGuide(input);
         }

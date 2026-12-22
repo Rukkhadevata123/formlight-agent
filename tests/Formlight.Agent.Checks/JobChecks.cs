@@ -49,7 +49,7 @@ internal static class JobChecks
 
     internal static async Task<JobRecord> SubmittedAsync(AgentDesk desk, string project, CancellationToken token)
     {
-        var id = await desk.StartAsync(new("Build", project, desk.Providers.Choices().Single().Label,
+        var id = await desk.StartAsync(new("Build", project, desk.Providers.Choices().Single(),
             true, null, null, false));
         await DeskFixture.FinishedAsync(desk, id, token);
         var turn = desk.Read(id, 1).Single();
@@ -84,6 +84,8 @@ internal static class JobChecks
             await DeskFixture.WaitAsync(desk, () => Read(first).Stdout.Since(0).Text.Contains("BUILD_GATE", StringComparison.Ordinal), token);
             var timer = Stopwatch.StartNew();
             var live = Read(first);
+            Expect(options.Workspaces.Find("first")!.Slot!.InUse && !options.Workspaces.Find("second")!.Slot!.InUse,
+                "A background job must hold only its own workspace.");
             Expect(live is { Active: true, RunId: not null, CallId: not null, SessionNumber: > 0 }, "Missing live call.");
             Console.WriteLine($"RUN {first.JobId} blocked in CoreCompile after turn {first.TurnId}");
             DeskFixture.RejectDelete(() => desk.Delete(desk.Threads().Single()));
@@ -109,7 +111,8 @@ internal static class JobChecks
             Expect(!desk.Jobs.Cancel(first.ConversationId, first.OperationId, first.JobId) &&
                 !File.Exists(Path.Combine(files.First, "should-not-run")), "Stale cancellation or unexpected write.");
             Console.WriteLine($"PASS isolated builds and queued cancellation, elapsed {timer.Elapsed}, {complete.ArtifactBytes} bytes");
-            var follow = await desk.StartAsync(new("Check status", "first", desk.Providers.Choices().Single().Label,
+            Expect(!options.Workspaces.Find("first")!.Slot!.InUse, "Writer survived the last job.");
+            var follow = await desk.StartAsync(new("Check status", "first", desk.Providers.Choices().Single(),
                 false, first.ConversationId, first.TurnId, false));
             await DeskFixture.FinishedAsync(desk, follow, token);
             Expect(responses.Requests.Count == 8 && responses.Requests.Last().GetRawText().Contains("BUILD_RELEASED",

@@ -3,23 +3,22 @@ using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Tools.Local;
 using Formlight.Execution;
 using Formlight.Execution.Processes;
 
 namespace Formlight.Agent.Web.Hosting.Jobs;
 
 // The desk owns these calls until cleanup. Model deadlines and circuit cancellation only govern admission.
-internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversations, DeskUpdates updates,
+internal sealed class BackgroundJobs(string conversations, DeskUpdates updates,
     CancellationToken shutdown, ILogger log)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, Running> _live = [];
     private readonly JobArchive _archive = new(conversations);
 
-    internal JobTools Bind(TurnRecord turn, OutputRedactor filter)
+    internal JobTools Bind(TurnRecord turn, OutputRedactor filter, WorkspaceSlot.Lease lease)
     {
-        return new((call, request, token) => Submit(turn, call, request, filter, token),
+        return new((call, request, token) => Submit(turn, call, request, filter, lease, token),
             (call, request) => Find(turn, call, request), query => Query(turn, query));
     }
 
@@ -92,7 +91,7 @@ internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversatio
     }
 
     private Task<ToolResult> Submit(TurnRecord turn, ToolCall call, JobRequest request, OutputRedactor filter,
-        CancellationToken token)
+        WorkspaceSlot.Lease lease, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var id = call.OperationId!.Value;
@@ -107,7 +106,7 @@ internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversatio
                 return Task.FromResult(Find(turn, call, request) ?? new ToolResult(ToolStatus.Uncertain, "Existing unverified operation."));
             var running = new Running(job, shutdown);
             _live.Add(id, running);
-            running.Completion = RunAsync(running, request, filter);
+            running.Completion = RunAsync(running, request, filter, lease.Retain());
         }
         updates.Signal();
         return Task.FromResult(job.ToToolResult(new()));
@@ -141,13 +140,14 @@ internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversatio
         return record is null ? null : _archive.Download(record, file);
     }
 
-    private async Task RunAsync(Running run, JobRequest request, OutputRedactor filter)
+    private async Task RunAsync(Running run, JobRequest request, OutputRedactor filter, WorkspaceSlot.Lease lease)
     {
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         var record = run.Record;
         try
         {
-            record = await ExecuteAsync(run, request, filter);
+            await using (lease)
+                record = await ExecuteAsync(run, request, filter, lease);
         }
         catch (Exception error)
         {
@@ -184,7 +184,7 @@ internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversatio
         }
     }
 
-    private async Task<JobRecord> ExecuteAsync(Running run, JobRequest request, OutputRedactor filter)
+    private async Task<JobRecord> ExecuteAsync(Running run, JobRequest request, OutputRedactor filter, WorkspaceSlot.Lease lease)
     {
         var token = run.Stop.Token;
         var job = run.Record;
@@ -198,7 +198,7 @@ internal sealed class BackgroundJobs(LocalWorkspaceHost host, string conversatio
             updates.Signal();
         }, job.Artifact, stream => bytes = JobArchive.CopyArtifact(stream, path));
 
-        var session = await host.OpenJobAsync(job.Target, token);
+        var session = await lease.Host.OpenJobAsync(job.Target, token);
         try
         {
             var call = session.Bash(request.Command, request.Workdir, request.TimeoutSeconds, token, capture);

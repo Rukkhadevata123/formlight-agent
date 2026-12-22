@@ -105,7 +105,7 @@ public static class AgentServer
                 ? returnUrl : "/");
         }).AllowAnonymous();
 
-        // Reject conflicts before advertising a usable listener.
+        // Load history before advertising the listener. Writers are acquired on demand.
         _ = app.Services.GetRequiredService<AgentDesk>();
         using var started = app.Lifetime.ApplicationStarted.Register(() =>
         {

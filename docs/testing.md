@@ -16,6 +16,8 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 
 [离线检查](../tests/Formlight.Agent.Checks/ReplayChecks.cs)使用确定性输入，失败时返回非零退出码。CI 在 Windows 和 Linux 上运行相同的检查和两个 CLI 示例。完整清单见[检查入口](../tests/Formlight.Agent.Checks/Program.cs)。
 
+[SelectionChecks](../tests/Formlight.Agent.Checks/SelectionChecks.cs) 对照 Web 和 CLI 发到模拟端点的模型 ID 和思考档位，覆盖省略参数、显式关闭、无效选择与删除。工作区检查覆盖空列表启动、目录占用、重试、空闲释放、重启、原路径替换和历史绑定。
+
 | 检查 | 关键断言 |
 | --- | --- |
 | `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |
@@ -109,7 +111,7 @@ Windows 下安装 Chrome，完成 Release 构建后在仓库根目录运行。�
 pwsh -NoProfile -File ./eng/check-browser.ps1
 ```
 
-[浏览器脚本](../eng/check-browser.ps1)还会在两页重连后检查同一份构建日志和产物，并检查桌面与窄屏下的几何报告。截图可能含临时目录、用户名和命令，分享前先逐张核对。
+[浏览器脚本](../eng/check-browser.ps1)从未登记目录的 Web 开始，覆盖同名目录切换、独立草稿、构建期间另开对话、两页重连后的日志与产物。脚本还检查桌面与窄屏下的几何报告、补丁差异、单轮思考设置和新对话的默认选择。截图可能含临时目录、用户名和命令，分享前先逐张核对。
 
 ## 何时需要真实模型
 

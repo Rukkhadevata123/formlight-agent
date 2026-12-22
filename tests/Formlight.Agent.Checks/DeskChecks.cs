@@ -19,7 +19,7 @@ internal static class DeskChecks
         await using var desk = Open(options, pause);
         await using var slow = desk.Updates.WatchAsync(token).GetAsyncEnumerator(token);
         Expect(await slow.MoveNextAsync() && slow.Current == 0, "Missing initial subscription.");
-        var model = options.Providers.Choices().Single().Label;
+        var model = options.Providers.Choices().Single();
         var id = await desk.StartAsync(new("first", "local", model, false, null, null, false));
         await FinishedAsync(desk, id, token);
         var original = desk.Read(id, 1).Single();

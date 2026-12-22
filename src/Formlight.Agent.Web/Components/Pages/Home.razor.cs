@@ -23,7 +23,10 @@ public partial class Home
     private TurnDetails[] _history = [];
     private TurnDetails? _running;
     private TurnDetails? Latest => _running ?? _history.LastOrDefault();
-    private Checkout Checkout => Desk.Options.Checkouts.First(c => c.Id == _project);
+    private Checkout? Checkout => Desk.Options.Workspaces.Find(_project);
+    private Checkout? _selection;
+    private string? _nextProject;
+    private bool _choosing;
     private bool _drawer, _collapsed, _managing, _hideDetails, _inspect;
 
     /// <inheritdoc/>
@@ -65,12 +68,20 @@ public partial class Home
         {
             _count = 12;
             _error = null;
-            _project = _thread?.Project ?? Desk.Options.Checkouts[0].Id;
+            _project = _thread?.Project ?? _nextProject ?? Desk.Options.InitialProject ?? _project;
+            _nextProject = null;
+            _selection = Checkout;
+            _choosing = false;
             _selected = _thread?.Model
                 ?? _providers.FirstOrDefault(p => p.IsDefault)?.Label;
         }
         if (!_providers.Any(p => p.Label == _selected))
             _selected = null;
+        if (ConversationId is null && Checkout?.Recent == false)
+        {
+            _selection = null;
+            _project = "";
+        }
         if (reset || _thread != before)
             ReadHistory();
     }
@@ -105,12 +116,26 @@ public partial class Home
         _managing = true;
     }
 
+    private void ChooseProject(string id)
+    {
+        _choosing = false;
+        if (ConversationId.HasValue)
+        {
+            _nextProject = id;
+            Navigation.NavigateTo("/");
+            return;
+        }
+        _error = null;
+        _project = id;
+        _selection = Checkout;
+    }
+
     private void ClosePanel(string? id)
     {
         _managing = false;
         Refresh();
         if (id is not null)
-            _selected = _providers.SingleOrDefault(p => p.Id == id)?.Label;
+            _selected = _providers.SingleOrDefault(p => p.Id == id && p.Primary)?.Label;
     }
 
     private void Delete(ConversationSummary item)
@@ -152,8 +177,10 @@ public partial class Home
                 return;
             }
 
-            var id = await Desk.StartAsync(new(message.Prompt, _project, _selected ?? "", message.Editing,
-                ConversationId, _thread?.LastTurn, message.Reviewed));
+            var choice = _providers.SingleOrDefault(p => p.Label == _selected)
+                ?? throw new InvalidDataException("模型已失效，请重新选择。");
+            var id = await Desk.StartAsync(new(message.Prompt, _project, choice, message.Editing,
+                ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection));
             if (Drafts[key].Trim() == message.Prompt)
                 Drafts[key] = "";
             if (_leaving.IsCancellationRequested || key != (_project, ConversationId))
@@ -164,7 +191,9 @@ public partial class Home
                 Refresh();
         }
         catch (InvalidDataException e) { _error = e.Message; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or WorkspaceException
+        catch (WorkspaceBusyException) { _error = $"目录已被占用 · {Checkout?.Root}。释放后重新发送，或另选工作区。"; }
+        catch (WorkspaceException) { _error = "无法使用此目录，请核对路径与目录身份后重新选择。"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException
             or System.Security.Cryptography.CryptographicException or ArgumentException or FormatException)
         {
             _error = "无法开始本轮，请核对提供方密钥、工作区和历史目录。";

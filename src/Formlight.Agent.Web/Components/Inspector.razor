@@ -60,6 +60,7 @@
                 <div class="kv"><span>本轮起点</span><span>@reference</span></div>
             }
             <div class="kv"><span>模型</span><span>@Details.Record.Model</span></div>
+            <div class="kv"><span>思考设置</span><span>@(Details.Record.ReasoningEffort ?? "未指定")</span></div>
             <div class="kv"><span>模式</span><span>@(Details.Record.Editing ? "编辑" : "问答")</span></div>
             <div class="kv"><span>模型请求</span><span>@Details.Record.Result.RequestNumber 次</span></div>
             <div class="kv"><span>开始时间</span><span>@Details.Record.StartedAt.ToLocalTime().ToString("MM-dd HH:mm:ss")</span></div>

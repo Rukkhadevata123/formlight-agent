@@ -18,7 +18,9 @@ public sealed class ResponsesModelClient : IModelClient
     private readonly string _model;
     private readonly int _maxInputTokens;
     private readonly int _maxOutputTokens;
-    private readonly string? _effort;
+
+    /// <summary>Configured effort for this turn. A null value omits the request parameter.</summary>
+    public string? ReasoningEffort { get; }
 
     // Keep the original, ordered provider items (including reasoning) outside the public turn history.
     private sealed class Continuation(ResponsesModelClient owner, ResponseItem[] items) : ModelContinuation
@@ -48,7 +50,7 @@ public sealed class ResponsesModelClient : IModelClient
         _model = model;
         _maxInputTokens = maxInputTokens;
         _maxOutputTokens = maxOutputTokens;
-        _effort = reasoningEffort;
+        ReasoningEffort = reasoningEffort;
     }
 
     /// <inheritdoc/>
@@ -143,8 +145,8 @@ public sealed class ResponsesModelClient : IModelClient
             StoredOutputEnabled = false,
             MaxOutputTokenCount = _maxOutputTokens
         };
-        if (_effort is not null)
-            options.ReasoningOptions = new() { ReasoningEffortLevel = new ResponseReasoningEffortLevel(_effort) };
+        if (ReasoningEffort is not null)
+            options.ReasoningOptions = new() { ReasoningEffortLevel = new ResponseReasoningEffortLevel(ReasoningEffort) };
 
         // Some compatible endpoints emit raw tool markup when tool_choice=none follows tool calls.
         // Reserve the last request for a fresh, text-only synthesis of the observed results.

@@ -13,17 +13,10 @@
         <header class="top">
             <button class="icon-button show-rail desktop" title="打开侧栏" aria-label="打开侧栏" @onclick="() => _collapsed = false"><Icon Name="menu" /></button>
             <button class="icon-button show-rail mobile" aria-label="打开侧栏" @onclick="() => _drawer = true"><Icon Name="menu"/></button>
-            <label class="picker" title="@Checkout.Root">
-                <Icon Name="folder"/>
-                <select aria-label="工作区" @bind="_project" disabled="@ConversationId.HasValue">
-                    @foreach (var c in Desk.Options.Checkouts)
-                    {
-                        <option @key="c.Id" value="@c.Id">@(Desk.Options.Checkouts.Count(p => p.Name == c.Name) > 1 ? $"{c.Name} · {c.Id}" : c.Name)</option>
-                    }
-                </select>
-                @if (!ConversationId.HasValue && Desk.Options.Checkouts.Length > 1) { <Icon Name="down"/> }
-            </label>
-            @if (Latest?.Reference is { } reference)
+            <button class="picker workspace-picker" title="@(Checkout?.Root ?? "选择工作区")" aria-label="选择工作区" @onclick="() => _choosing = true">
+                <Icon Name="folder"/><span>@(Checkout?.Name ?? "选择工作区")</span><Icon Name="down"/>
+            </button>
+            @if ((Latest?.Reference ?? (_selection?.Head is null ? null : _selection.Reference)) is { } reference)
             {
                 <span class="branch" title="本轮开始时 · @reference"><Icon Name="branch" /><span>@reference</span></span>
             }
@@ -72,10 +65,18 @@
                     <button class="jump" hidden><Icon Name="bottom" />回到底部</button>
                 }
                 @if ((_error ?? _thread?.Error) is { } error) { <p role="alert">@error</p> }
-                <Composer @key="(_project, ConversationId)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
-                          ReviewTurn="@(_active is null && Latest?.Record.NeedsReview == true ? Latest.Record.TurnId : null)"
-                          Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
-                          Submitted="Submit" Stop="Stop" Manage="Manage" />
+                @if (Checkout is null)
+                {
+                    <button class="primary choose-first" @onclick="() => _choosing = true"><Icon Name="folder" />选择工作区</button>
+                    <p>选择一个本机项目目录，开始新对话。</p>
+                }
+                else
+                {
+                    <Composer @key="(_project, ConversationId, _thread?.LastTurn)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
+                              ReviewTurn="@(_active is null && Latest?.Record.NeedsReview == true ? Latest.Record.TurnId : null)"
+                              Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
+                              Submitted="Submit" Stop="Stop" Manage="Manage" />
+                }
                 @if (Latest is { } latest)
                 {
                     <div class="status-line">
@@ -96,7 +97,11 @@
     </main>
     @if (Latest is { } details)
     {
-        <Inspector Details="details" Root="@Checkout.Root" Close="CloseDetails" />
+        <Inspector Details="details" Root="@(Checkout?.Root ?? "目录失效")" Close="CloseDetails" />
+    }
+    @if (_choosing)
+    {
+        <WorkspacePanel Current="@_project" Bound="ConversationId.HasValue" Chosen="ChooseProject" Closed="() => _choosing = false" />
     }
     @if (_managing) { <ProviderPanel Providers="_providers" Closed="ClosePanel" /> }
 </div>

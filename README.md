@@ -25,13 +25,13 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay M
 
 ## 在本机打开 Web
 
-Windows x64 使用 Git for Windows，Linux x64 需要 Bash、Git 和 `/usr/bin/setsid`。把示例路径换成一个允许发给模型的项目绝对路径，建议先用临时副本。
+Windows x64 使用 Git for Windows，Linux x64 需要 Bash、Git 和 `/usr/bin/setsid`。首次体验建议先用临时副本。
 
 ```sh
-dotnet run --project src/Formlight.Agent.Web -c Release --no-build -- --root /path/to/project
+dotnet run --project src/Formlight.Agent.Web -c Release --no-build
 ```
 
-1. 打开 `http://127.0.0.1:8811`，用终端输出的访问码登录。
+1. 打开 `http://127.0.0.1:8811`，用终端输出的访问码登录。在「选择工作区」粘贴路径或浏览本机目录，核对路径和 Git 分支后确认。
 2. 在「模型提供方」添加支持 Responses 流式工具调用的服务，核对基址、模型 ID、密钥和预算。保存配置不会请求模型。
 3. 选「问答」，试着问「请找出程序入口和测试命令，给出文件路径与行号」。展开工具结果，核对模型引用的文件。
 

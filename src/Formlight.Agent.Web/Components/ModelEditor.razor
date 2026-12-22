@@ -1,0 +1,84 @@
+@inject AgentDesk Desk
+
+<section class="model-editor">
+    <h3>模型与思考</h3>
+    <p>同一连接下的模型共用密钥和请求预算。候选档位可按模型调整，服务端实际支持情况以提供方说明为准。</p>
+    <div class="model-list">
+        @foreach (var model in Models)
+        {
+            <button @key="model.Label" aria-pressed="@(model == _editing ? "true" : "false")" @onclick="() => Edit(model)">
+                @model.Model @(model.Primary ? "· 主模型" : "")
+            </button>
+        }
+        <button class="new-model" @onclick="() => Edit(null)"><Icon Name="add"/>添加模型</button>
+    </div>
+    <form @onsubmit="() => Save(false)" @onsubmit:preventDefault>
+        <label>模型 ID<input name="model-id" required disabled="@(_editing is not null)" maxlength="160" @bind="_name"/></label>
+        <label>可选思考等级<input name="efforts" @bind="_levels" @bind:event="oninput" @bind:after="CheckDefault" placeholder="逗号分隔，留空不提供档位"/></label>
+        <label>默认思考等级
+            <select name="default-effort" @bind="_default">
+                <option value="">省略参数，由服务端决定</option>
+                @foreach (var value in _levels.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct())
+                {
+                    <option value="@value">@value</option>
+                }
+            </select>
+        </label>
+        @if (_error is not null) { <p role="alert">@_error</p> }
+        <footer>
+            @if (_editing is { Primary: false })
+            {
+                <button class="danger" type="button" @onclick="() => Save(true)">@(_confirm ? "确认移除" : "移除模型")</button>
+            }
+            <button class="primary" type="submit">保存模型</button>
+        </footer>
+    </form>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ProviderChoice> Models { get; set; } = [];
+    private ProviderChoice? _editing;
+    private string _name = "", _levels = "", _default = "";
+    private bool _confirm;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        Edit(Models[0]);
+    }
+
+    private void CheckDefault()
+    {
+        if (!_levels.Split(',', StringSplitOptions.TrimEntries).Contains(_default))
+            _default = "";
+    }
+
+    private void Edit(ProviderChoice? model)
+    {
+        _editing = model;
+        _name = model?.Model ?? "";
+        _levels = model?.Efforts ?? ProviderCatalog.SuggestedEfforts(Models[0].Address);
+        _default = model?.ReasoningEffort ?? "";
+        _confirm = false;
+        _error = null;
+    }
+
+    private void Save(bool remove)
+    {
+        if (remove && !_confirm)
+        {
+            _confirm = true;
+            return;
+        }
+        try
+        {
+            var primary = Models[0];
+            if (_editing is null && Models.Any(m => m.Model == _name))
+                throw new InvalidDataException("此模型已存在，请先选中它再修改。");
+            Desk.Providers.ConfigureModel(_editing ?? primary, _name, _levels, _default.Length == 0 ? null : _default, remove);
+            Edit(remove ? primary : Desk.Providers.SelectProvider(primary.Id, null, _name));
+        }
+        catch (InvalidDataException e) { _error = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _error = "无法保存模型，请检查配置目录。"; }
+    }
+}

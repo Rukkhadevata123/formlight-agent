@@ -4,7 +4,6 @@ using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Tools.Local;
 using Formlight.Agent.Web.Hosting;
 using Formlight.Agent.Web.Hosting.Jobs;
 using Formlight.Execution;
@@ -60,7 +59,7 @@ internal static class JobFailureChecks
             using var child = Process.GetProcessById(pid);
             try
             {
-                await using var premature = new LocalWorkspaceHost(options.Catalog);
+                await using var premature = await options.Workspaces.Find("local")!.Slot!.AcquireAsync(token);
                 throw new InvalidOperationException("Surviving process lost the workspace lease.");
             }
             catch (WorkspaceBusyException) { }
@@ -85,12 +84,13 @@ internal static class JobFailureChecks
         var path = Path.Combine(files.Home, "conversations");
         var store = new ConversationStore(path);
         using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(token);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(token));
-        var jobs = new BackgroundJobs(host, path, new DeskUpdates(), shutdown.Token, NullLogger.Instance);
-        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        var slot = new WorkspaceSlot(await files.CatalogAsync(token));
+        await using var lease = await slot.AcquireAsync(token);
+        var jobs = new BackgroundJobs(path, new DeskUpdates(), shutdown.Token, NullLogger.Instance);
+        await using var session = await lease.Host.OpenAsync("alpha", "main", cancellationToken: token);
         using var turn = store.Begin(session.Target, "Build", editing: true);
         var id = turn.Snapshot.ConversationId;
-        var tools = jobs.Bind(turn.Snapshot, Filter);
+        var tools = jobs.Bind(turn.Snapshot, Filter, lease);
         try
         {
             var starts = 0;
@@ -146,7 +146,7 @@ internal static class JobFailureChecks
                 Expect(actual == expected, "Truncated archived output.");
             }
             using var missing = store.Begin(session.Target, "No acknowledgement", editing: true);
-            var absent = jobs.Bind(missing.Snapshot, Filter) with { Start = (_, _, _) => throw new IOException() };
+            var absent = jobs.Bind(missing.Snapshot, Filter, lease) with { Start = (_, _, _) => throw new IOException() };
             var unconfirmed = new RecordingModel([.. Call("same", """{"command":"exit 0"}""", "start_job"), new ResponseCompleted()]);
             await new AgentLoop(unconfirmed, WorkspaceTools.Create(session, true, Filter.Json, absent)).RunAsync(missing, token);
             Expect(missing.Snapshot.NeedsReview && unconfirmed.Requests.Count == 1 && absent.Query(new(jobId)).Status == ToolStatus.Failed &&

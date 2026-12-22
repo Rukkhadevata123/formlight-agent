@@ -17,7 +17,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
-        "\n       Options: [--settings PATH] [--provider ID] [--resume ID [--reviewed TURN]]" +
+        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--effort LEVEL|omit] [--resume ID [--reviewed TURN]]" +
         "\n       Formlight.Agent.Cli history [--settings PATH] [ID]\n       Formlight.Agent.Cli providers [--settings PATH]";
 
     private static readonly JsonSerializerOptions Export = new(JsonSerializerDefaults.Web)
@@ -52,13 +52,15 @@ public sealed class AskCommand(HttpClient modelHttp)
             }
             var providers = home.OpenProviders();
             var previous = input.Conversation is { } id ? home.Store.Recent(id).FirstOrDefault() : null;
-            var settings = providers.SelectProvider(input.Provider, previous?.Model)
+            if (input.Service is null && previous?.Target.DirectoryId is not null)
+                input = input with { Project = previous.Target.ProjectId };
+            var settings = providers.SelectProvider(input.Provider, previous?.Model, input.Model)
                 ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
             await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
-            var provider = await providers.ConnectAsync(settings, modelHttp, token);
+            var provider = await providers.ConnectAsync(settings, modelHttp, token, input.Effort);
             var request = new TurnRequest(input.Question, input.Editing, settings.Label, input.Conversation,
-                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace);
+                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, provider.Model.ReasoningEffort);
             using var run = new AgentRun(home.Store, session, request, provider);
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");

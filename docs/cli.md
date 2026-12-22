@@ -12,7 +12,9 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --roo
 
 `providers` 只列出[提供方配置](configuration.md)的公开信息。`ask` 和 `edit` 会请求真实模型并消耗额度。问题放在选项之后，作为一个参数传入。省略 `--root` 时使用 CLI 进程的当前工作目录，建议传入绝对路径。问答也能运行 Bash，编辑另有补丁工具。后台任务仅在 Web 提供。
 
-如果 Web 已经启动并持有目标工作区，先停止占用该目录的宿主，或改用独立 worktree。请勿让并行脚本修改同一份文件。
+用 `--provider ID --model MODEL_ID` 选择连接下的模型。省略 `--model` 时，显式选择提供方会使用其主模型，续接同一对话时默认沿用上轮模型。`--effort high` 在本轮指定已配置的等级，`--effort omit` 省略服务端推理参数。没有传 `--effort` 时使用模型配置的默认值。`providers` 每个模型返回一项，`primary` 标记主模型，`isDefault` 标记全局默认项。
+
+如果 Web 正在使用目标工作区，可以等待该目录的轮次和后台任务结束，或改用独立 worktree。请勿让并行脚本修改同一份文件。
 
 ## 检查历史并继续
 

@@ -81,6 +81,23 @@ function Send-Prompt($Tab, $Prompt = '请检查这个项目的程序入口') {
     $null = Invoke-Page $Tab "document.querySelector('.send').click()"
 }
 
+function Select-Workspace($Tab, $Path, [switch] $Recent, [switch] $Capture) {
+    $rootJson = ConvertTo-Json $Path -Compress
+    $null = Invoke-Page $Tab "document.querySelector('.workspace-picker').click()"
+    Wait-PageState $Tab "!!document.querySelector('#workspace-path')"
+    if ($Recent) {
+        $null = Invoke-Page $Tab "Array.from(document.querySelectorAll('.choose-recent')).find(b=>b.querySelector('span small').textContent===$rootJson).click()"
+    } else {
+        $null = Invoke-Page $Tab "var p=document.querySelector('#workspace-path');p.value=$rootJson;p.dispatchEvent(new Event('input',{bubbles:true}));true"
+        Wait-PageState $Tab "!!document.querySelector('.check-path:enabled')"
+        $null = Invoke-Page $Tab "document.querySelector('.check-path').click()"
+    }
+    Wait-PageState $Tab "document.querySelector('.target-card strong')?.textContent===$rootJson"
+    if ($Capture) { Save-View $Tab 'workspaces' }
+    $null = Invoke-Page $Tab "document.querySelector('.use-workspace').click()"
+    Wait-PageState $Tab "!document.querySelector('.workspaces') && !!document.querySelector('.welcome textarea') && document.querySelector('.workspace-picker').title===$rootJson"
+}
+
 try {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
@@ -129,9 +146,24 @@ try {
     $debug = "http://127.0.0.1:$($Matches[1])"
     $a = Open-TestTab $url
     Wait-PageState $a "!!document.querySelector('[name=accessCode]')"
+    $null = Invoke-BrowserCommand $a Page.bringToFront
+    Wait-PageState $a "document.readyState==='complete' && document.activeElement.matches('.gate h1')"
     Save-View $a 'login'
+    if (!(Invoke-Page $a "getComputedStyle(document.activeElement).outlineStyle==='none'")) { throw 'Login heading shows a focus ring' }
+    foreach ($target in '[name=accessCode]', '.gate button') {
+        $null = Invoke-BrowserCommand $a Input.dispatchKeyEvent @{type='keyDown';key='Tab';code='Tab';windowsVirtualKeyCode=9}
+        $null = Invoke-BrowserCommand $a Input.dispatchKeyEvent @{type='keyUp';key='Tab';code='Tab';windowsVirtualKeyCode=9}
+        Wait-PageState $a "document.activeElement.matches('$target') && getComputedStyle(document.activeElement).outlineStyle!=='none'"
+    }
+    'PASS login heading has no ring and keyboard focus stays visible on form controls'
     $null = Invoke-Page $a "document.querySelector('[name=accessCode]').value='$code';document.querySelector('form').requestSubmit()"
     Wait-PageState $a "!!document.querySelector('.manage')"
+    Wait-PageState $a "!!document.querySelector('.choose-first') && !document.querySelector('textarea')"
+    Save-View $a 'empty'
+    $root = Join-Path $fixture.FullName 'demo-project'
+    $second = Join-Path $fixture.FullName 'other/demo-project'
+    Select-Workspace $a $root
+    'PASS authenticated web startup without pre-registered workspaces'
     $null = Invoke-Page $a "document.querySelector('.manage').click()"
     Wait-PageState $a "document.querySelector('#key')?.type==='password'"
     $null = Invoke-Page $a @'
@@ -280,6 +312,12 @@ document.querySelector('.panel form').requestSubmit()
     $null = Invoke-BrowserCommand $b Page.navigate @{url=$thread}
     Wait-PageState $b "document.querySelector('.job')?.dataset.job==='$job' && !!document.querySelector('.job button')"
     Save-View $a 'running'
+    $null = Invoke-BrowserCommand $b Page.bringToFront
+    Select-Workspace $b $second
+    Send-Prompt $b 'model-check inspect another workspace'
+    Wait-PageState $b "document.querySelector('.output')?.textContent.includes('A different entry point.') && !!document.querySelector('.facts')"
+    Wait-PageState $a "document.querySelector('.job')?.dataset.job==='$job' && !!document.querySelector('.job button')"
+    'PASS same-name workspace in a second tab while the first build retains its original directory'
     foreach ($tab in $a,$b) {
         $null = Invoke-BrowserCommand $tab Page.navigate @{url='about:blank'}
         Wait-PageState $tab "location.href==='about:blank'"
@@ -310,6 +348,7 @@ true
     'PASS both tabs rejoin one background build after turn completion, authenticated logs and DLL'
     $null = Invoke-BrowserCommand $a Page.navigate @{url=$url}
     Wait-PageState $a "!!document.querySelector('.welcome')"
+    Select-Workspace $a $root -Recent
     Send-Prompt $a '请检查 nurbs-grid.json 中的位置误差、法向夹角和折痕。'
     Wait-PageState $a "!!document.querySelector('.facts') && document.querySelectorAll('.prose tbody tr').length===2"
     $thread = Invoke-Page $a 'location.href'
@@ -337,22 +376,17 @@ function typeDraft(value) {
     input.value=value;
     input.dispatchEvent(new Event('input',{bubbles:true}));
 }
-function pickProject(id) {
-    const select=document.querySelector('.top select');
-    select.value=id;
-    select.dispatchEvent(new Event('change',{bubbles:true}));
-}
 typeDraft('本机项目草稿');
 '@
     Wait-PageState $a "!!document.querySelector('.send:enabled')"
-    $null = Invoke-Page $a "pickProject('second')"
-    Wait-PageState $a "document.querySelector('textarea').value==='' && document.querySelector('.top .picker').title.endsWith('second-project')"
+    Select-Workspace $a $second -Recent -Capture
+    Wait-PageState $a "document.querySelector('textarea').value===''"
     $null = Invoke-Page $a "typeDraft('另一个目录的草稿')"
     Wait-PageState $a "!!document.querySelector('.send:enabled')"
-    $null = Invoke-Page $a "pickProject('local')"
+    Select-Workspace $a $root -Recent
     Wait-PageState $a "document.querySelector('textarea').value==='本机项目草稿'"
     $null = Invoke-Page $a "document.querySelector('.thread').click()"
-    Wait-PageState $a "document.querySelector('textarea').value==='' && document.querySelector('.top select').disabled"
+    Wait-PageState $a "document.querySelector('textarea').value==='' && !!document.querySelector('.turn') && !document.querySelector('.welcome')"
     $null = Invoke-Page $a "typeDraft('旧对话草稿')"
     Wait-PageState $a "!!document.querySelector('.send:enabled')"
     $null = Invoke-Page $a "document.querySelector('.new').click()"
@@ -398,6 +432,54 @@ typeDraft('本机项目草稿');
     $null = Invoke-Page $b "document.querySelector('.curtain').click()"
     Wait-PageState $b "!document.querySelector('.expanded')"
     'PASS grouped tool calls, nonzero exit, committed diff, usage and narrow inspector'
+    $null = Invoke-BrowserCommand $a Page.bringToFront
+    Select-Workspace $a $second -Recent
+    Wait-PageState $a "document.querySelector('textarea').value==='另一个目录的草稿'"
+    $null = Invoke-Page $a "document.querySelector('.manage').click()"
+    Wait-PageState $a "!!document.querySelector('.manage-models')"
+    $null = Invoke-Page $a "document.querySelector('.manage-models').click()"
+    Wait-PageState $a "!!document.querySelector('.new-model')"
+    $null = Invoke-Page $a "document.querySelector('.new-model').click()"
+    Wait-PageState $a "!!document.querySelector('[name=model-id]:enabled')"
+    $null = Invoke-Page $a @'
+function changeField(name,value,event='change') {
+    const field=document.querySelector('[name='+name+']');
+    field.value=value;
+    field.dispatchEvent(new Event(event,{bubbles:true}));
+}
+changeField('model-id','alternate');
+changeField('efforts','none,low,high','input');
+'@
+    Wait-PageState $a "!!document.querySelector('[name=default-effort] option[value=low]')"
+    $null = Invoke-Page $a "changeField('default-effort','low');document.querySelector('.model-editor form').requestSubmit()"
+    Wait-PageState $a "document.querySelectorAll('.model-list button').length===3 && !document.querySelector('[name=model-id]:enabled')"
+    Save-View $a 'models'
+    $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
+    Wait-PageState $a "!!document.querySelector('.model-picker option[value*=alternate]') && !document.querySelector('.panel')"
+    $null = Invoke-Page $a "var sel=document.querySelector('.model-picker select');sel.selectedIndex=1;sel.dispatchEvent(new Event('change',{bubbles:true}));true"
+    Wait-PageState $a "!!document.querySelector('.effort option[value=high]')"
+    $null = Invoke-Page $a "var effort=document.querySelector('.effort select');effort.value='high';effort.dispatchEvent(new Event('change',{bubbles:true}));true"
+    Send-Prompt $a 'model-check 核实当前项目的入口'
+    Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('Received alternate / high') && document.querySelector('.turn-effort')?.innerText==='high'"
+    if (!(Invoke-Page $a "document.querySelector('.output').textContent.includes('A different entry point.')")) { throw 'Same-name workspace cross-read' }
+    $null = Invoke-BrowserCommand $a Page.reload
+    Wait-PageState $a "document.querySelector('.turn-effort')?.innerText==='high' && document.querySelector('.effort select')?.value===''"
+    Send-Prompt $a 'model-check 使用默认设置'
+    Wait-PageState $a "document.querySelector('article:last-child .prose')?.innerText.includes('Received alternate / low') && document.querySelector('.turn-effort')?.innerText==='high'"
+    Save-View $a 'effort'
+    $null = Invoke-BrowserCommand $b Page.navigate @{url=(Invoke-Page $a 'location.href')}
+    Wait-PageState $b "!!document.querySelector('.effort') && document.querySelector('.send').getBoundingClientRect().right<=innerWidth"
+    Save-View $b 'effort-mobile'
+    'PASS same-name checkout, alternate model, per-turn effort, provider default and immutable history'
+    $null = Invoke-BrowserCommand $a Page.bringToFront
+    $null = Invoke-Page $a "var override=document.querySelector('.effort select');override.value='high';override.dispatchEvent(new Event('change',{bubbles:true}));true"
+    Wait-PageState $a "document.querySelector('.compact-effort')?.textContent==='high'"
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome') && document.querySelector('.model-picker select')?.value.includes('demo-model') && !document.querySelector('.effort')"
+    Send-Prompt $a 'model-check 新对话使用提供方默认值'
+    Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('Received demo-model / omitted')"
+    Wait-PageState $b "document.querySelectorAll('.turn-effort').length===2 && document.querySelector('.turn-effort').textContent==='high'"
+    'PASS new conversation resets model and effort without changing another tab'
 }
 finally {
     foreach ($client in $clients) { $client.Dispose() }

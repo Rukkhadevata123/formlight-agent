@@ -19,7 +19,7 @@
             }
             else
             {
-                <label class="picker" title="@Selected">
+                <label class="picker model-picker" title="@Selected">
                     <Icon Name="model" />
                     <select aria-label="模型提供方" value="@Selected" @onchange="e => Select.InvokeAsync(e.Value?.ToString())">
                         @if (Selected is null) { <option value="">选择模型</option> }
@@ -27,6 +27,23 @@
                     </select>
                     <Icon Name="down"/>
                 </label>
+                @if (Choice is { } model && model.Efforts.Length > 0)
+                {
+                    <label class="picker effort" title="本轮思考强度。省略参数时由服务端决定">
+                        <Icon Name="brain"/>
+                        <span class="compact-effort" aria-hidden="true">@(_effort switch { "" => model.ReasoningEffort ?? "默认", "omit" => "省略", _ => _effort })</span>
+                        <select aria-label="思考等级" @bind="_effort">
+                            <option value="">@(model.ReasoningEffort is { } level ? $"默认 · {level}" : "服务默认")</option>
+                            @if (model.ReasoningEffort is not null) { <option value="omit">省略参数</option> }
+                            @foreach (var value in model.Efforts.Split(','))
+                            {
+                                <option value="@value">@(value == "none" ? "关闭 · none" : value)</option>
+                            }
+                        </select>
+                        <Icon Name="down"/>
+                    </label>
+                }
+                <button class="icon-button edit-provider" aria-label="管理模型" title="管理模型和思考选项" @onclick="Manage"><Icon Name="tune"/></button>
             }
         }
         else
@@ -59,7 +76,10 @@
     [Parameter] public EventCallback<Guid> Stop { get; set; }
     [Parameter] public EventCallback<Message> Submitted { get; set; }
 
-    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn);
+    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort);
+    private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
+    private ProviderChoice? _previous;
+    private string _effort = "";
     private string Prompt { get => Drafts[DraftKey]; set => Drafts[DraftKey] = value; }
     private bool Review => ReviewTurn.HasValue;
     private Guid? _confirmedTurn;
@@ -68,6 +88,13 @@
     private bool Disabled => _sending || Active?.Cancelling == true || (Review && !Confirmed) || string.IsNullOrWhiteSpace(Prompt);
     private string Placeholder => Active is not null ? "补充指令，正在执行的工具会先完成…" :
         _editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";
+
+    protected override void OnParametersSet()
+    {
+        if (Active is not null || Choice != _previous)
+            _effort = "";
+        _previous = Choice;
+    }
 
     private async Task Send()
     {
@@ -81,7 +108,8 @@
         _sending = true;
         try
         {
-            await Submitted.InvokeAsync(new Message(Prompt.Trim(), _editing, Confirmed, Active?.Turn.TurnId));
+            await Submitted.InvokeAsync(new Message(Prompt.Trim(), _editing, Confirmed, Active?.Turn.TurnId,
+                _effort.Length == 0 ? null : _effort));
         }
         finally { _sending = false; }
     }

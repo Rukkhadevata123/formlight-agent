@@ -22,7 +22,7 @@ public sealed record TurnInstruction(int RequestNumber, string Text);
 /// <summary>One replayable record of facts, never a queue of work to execute.</summary>
 public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, DateTimeOffset StartedAt,
     WorkspaceBinding Target, string Prompt, bool Editing, Guid? ReviewedTurn,
-    ImmutableArray<TurnInstruction> Instructions, TurnResult Result, string? Model = null)
+    ImmutableArray<TurnInstruction> Instructions, TurnResult Result, string? Model = null, string? ReasoningEffort = null)
 {
     /// <summary>Whether a dispatch lacks a confirmed outcome.</summary>
     [JsonIgnore]
@@ -82,7 +82,8 @@ public sealed class ConversationStore(string directory)
 
     /// <summary>Start a fresh turn, optionally continuing a conversation on a newly opened work session.</summary>
     public ConversationTurn Begin(WorkspaceBinding target, string prompt, bool editing = false, Guid? resume = null,
-        Guid? reviewedTurn = null, bool confirmWorkspace = false, string? model = null, Guid? expectedLastTurn = null)
+        Guid? reviewedTurn = null, bool confirmWorkspace = false, string? model = null, Guid? expectedLastTurn = null,
+        string? reasoningEffort = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         var id = resume ?? Guid.NewGuid();
@@ -117,7 +118,8 @@ public sealed class ConversationStore(string directory)
 
             var context = last is null ? "" : ConversationContext.Build(recent);
             var entry = new TurnRecord(id, Guid.NewGuid(), (last?.Sequence ?? 0) + 1, DateTimeOffset.UtcNow,
-                target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."), model);
+                target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."),
+                model, reasoningEffort);
             var file = FileFor(path, entry.Sequence);
             Save(file, entry, replace: false);
             return new ConversationTurn(lease, entry, context, next => Save(file, next, replace: true));

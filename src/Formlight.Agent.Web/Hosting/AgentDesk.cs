@@ -3,7 +3,6 @@ using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Tools.Local;
 using Formlight.Agent.Web.Hosting.Jobs;
 
 namespace Formlight.Agent.Web.Hosting;
@@ -15,8 +14,8 @@ public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, s
 /// <summary>Current turn with transient model text.</summary>
 public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling);
 
-internal sealed record Submission(string Prompt, string Project, string Provider, bool Editing, Guid? ConversationId,
-    Guid? ExpectedTurn, bool Reviewed);
+internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
+    Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null);
 
 // One host owns the workspaces and running turns. Blazor circuits own only their subscriptions.
 internal sealed class AgentDesk : IAsyncDisposable
@@ -29,9 +28,9 @@ internal sealed class AgentDesk : IAsyncDisposable
     private readonly Lock _history = new();
     private readonly SemaphoreSlim _admission = new(1, 1);
     private readonly Dictionary<Guid, ConversationSummary> _threads = [];
+    private readonly Dictionary<string, List<ConversationSummary>> _unregistered = [];
     private readonly Dictionary<Guid, Running> _active = [];
     private readonly ConversationStore _store;
-    private readonly LocalWorkspaceHost _host;
     private readonly HttpClient _http;
     private readonly CancellationTokenSource _shutdown;
     private readonly ILogger<AgentDesk> _log;
@@ -50,13 +49,62 @@ internal sealed class AgentDesk : IAsyncDisposable
         _store = options.Home.Store;
         foreach (var item in _store.Latest())
         {
-            if (options.Checkouts.Any(c => c.Id == item.Target.ProjectId && c.Identity == item.Target.DirectoryId))
+            if (item.Target.DirectoryId is not { } identity || item.Target.Host != $"local:{Environment.MachineName}" ||
+                item.Target.WorkspaceId != "main")
+            {
+                continue;
+            }
+            if (options.Workspaces.Find(item.Target.ProjectId)?.Identity == identity)
+            {
                 _threads.Add(item.ConversationId, Describe(item, false));
+            }
+            else
+            {
+                if (!_unregistered.TryGetValue(identity, out var pending))
+                    _unregistered.Add(identity, pending = []);
+                pending.Add(Describe(item, false));
+            }
         }
-        _host = new LocalWorkspaceHost(options.Catalog);
         _http = new HttpClient(handler);
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
-        Jobs = new(_host, options.Conversations, Updates, _shutdown.Token, _log);
+        Jobs = new(options.Conversations, Updates, _shutdown.Token, _log);
+    }
+
+    internal async Task<Checkout> RegisterAsync(Checkout preview, CancellationToken token)
+    {
+        await _admission.WaitAsync(token);
+        try
+        {
+            // Reopening a directory used with --root can reuse its original binding, never another directory's ID.
+            _unregistered.TryGetValue(preview.Identity, out var pending);
+            var existing = pending?.FirstOrDefault(t => Options.Workspaces.Find(t.Project) is null);
+            if (existing is not null && Options.Workspaces.Find(preview.Id) is null)
+                preview = preview with { Id = existing.Project };
+            var selected = await Options.Workspaces.RegisterAsync(preview, token);
+            if (pending is not null)
+            {
+                lock (_gate)
+                {
+                    foreach (var item in pending.Where(t => t.Project == selected.Id))
+                        _threads.TryAdd(item.Id, item);
+                }
+                _unregistered.Remove(preview.Identity);
+            }
+            Updates.Signal();
+            return selected;
+        }
+        finally { _admission.Release(); }
+    }
+
+    internal async Task ForgetAsync(string project, CancellationToken token)
+    {
+        await _admission.WaitAsync(token);
+        try
+        {
+            Options.Workspaces.Forget(project);
+            Updates.Signal();
+        }
+        finally { _admission.Release(); }
     }
 
     private static ConversationSummary Describe(TurnRecord record, bool active)
@@ -154,23 +202,32 @@ internal sealed class AgentDesk : IAsyncDisposable
                     throw new InvalidDataException("对话已更新，请核对最新一轮。");
                 }
             }
-            var selected = Providers.SelectProvider(null, input.Provider)
-                ?? throw new InvalidDataException("请重新选择提供方。");
-            var provider = await Providers.ConnectAsync(selected, _http, token);
-            var session = await _host.OpenAsync(input.Project, "main", cancellationToken: token);
+            var workspace = Options.Workspaces.Find(input.Project);
+            if (workspace?.Slot is null || input.ConversationId is null && !workspace.Recent ||
+                input.Selection is { } expected && (workspace.Identity != expected.Identity || workspace.Head != expected.Head))
+            {
+                throw new InvalidDataException("工作区已移除、失效或分支已改变，请重新选择。");
+            }
+            var provider = await Providers.ConnectAsync(input.Provider, _http, token, input.Effort);
+            var lease = await workspace.Slot.AcquireAsync(token);
+            IWorkspaceSession? session = null;
             AgentRun? agent = null;
             try
             {
-                var request = new TurnRequest(input.Prompt, input.Editing, selected.Label, input.ConversationId,
-                    input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null);
-                agent = new AgentRun(_store, session, request, provider, Jobs.Bind);
+                session = await lease.Host.OpenAsync(input.Project, "main", cancellationToken: token);
+                var head = session.Target.Branch is { } branch ? "refs/heads/" + branch : session.Target.Commit;
+                if (session.Target.DirectoryId != workspace.Identity || head != workspace.Head)
+                    throw new InvalidDataException("目录或 Git 状态已改变，请重新选择工作区。");
+                var request = new TurnRequest(input.Prompt, input.Editing, input.Provider.Label, input.ConversationId,
+                    input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null, ReasoningEffort: provider.Model.ReasoningEffort);
+                agent = new AgentRun(_store, session, request, provider, (turn, filter) => Jobs.Bind(turn, filter, lease));
                 var entry = Describe(agent.Turn.Snapshot, true);
                 var run = new Running(agent);
                 lock (_gate)
                 {
                     _active.Add(entry.Id, run);
                     _threads[entry.Id] = entry;
-                    run.Completion = ExecuteAsync(entry.Id, run, session);
+                    run.Completion = ExecuteAsync(entry.Id, run, session, lease);
                 }
                 Updates.Signal();
                 return entry.Id;
@@ -178,7 +235,11 @@ internal sealed class AgentDesk : IAsyncDisposable
             catch
             {
                 agent?.Dispose();
-                await session.DisposeAsync();
+                await using (lease)
+                {
+                    if (session is not null)
+                        await session.DisposeAsync();
+                }
                 throw;
             }
         }
@@ -188,7 +249,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         }
     }
 
-    private async Task ExecuteAsync(Guid id, Running run, IWorkspaceSession session)
+    private async Task ExecuteAsync(Guid id, Running run, IWorkspaceSession session, WorkspaceSlot.Lease lease)
     {
         // Leave the submitting circuit's synchronization context before starting the model stream.
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
@@ -196,6 +257,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         try
         {
             using var deadline = AgentRun.StartDeadline(_shutdown.Token);
+            await using (lease)
             await using (session)
             {
                 var result = await run.Agent.RunAsync(deadline.Token, Progress);
@@ -242,7 +304,6 @@ internal sealed class AgentDesk : IAsyncDisposable
             running = [.. _active.Values.Select(run => run.Completion)];
         await Task.WhenAll(running);
         await Jobs.DrainAsync();
-        await _host.DisposeAsync();
         _http.Dispose();
         _admission.Dispose();
         _shutdown.Dispose();

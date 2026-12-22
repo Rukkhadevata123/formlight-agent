@@ -1,0 +1,168 @@
+@using Formlight.Execution
+@inject AgentDesk Desk
+@implements IDisposable
+
+<div class="shade" @onclick="Closed"></div>
+<section class="panel workspaces" role="dialog" aria-modal="true" aria-label="选择工作区" @onkeydown="Escape">
+    <header><h2>选择工作区</h2><button class="icon-button" aria-label="关闭" @onclick="Closed"><Icon Name="close" /></button></header>
+    @if (Bound && Desk.Options.Workspaces.Find(Current) is { } bound)
+    {
+        <p>原对话与后台任务仍绑定 <strong>@bound.Root</strong>。选择目录后将新建对话。</p>
+    }
+    else
+    {
+        <p>选择可信的本机项目。问答和编辑都可以运行 Bash。</p>
+    }
+    <form @onsubmit="Inspect" @onsubmit:preventDefault>
+        <label for="workspace-path">完整路径</label>
+        <div class="path-row">
+            <input id="workspace-path" placeholder="粘贴目录路径" autocomplete="off" disabled="@_busy"
+                   @bind="_path" @bind:event="oninput" @bind:after="Reset" />
+            <button type="button" class="browse" disabled="@_busy" @onclick="Browse"><Icon Name="folder"/>浏览</button>
+            <button class="check-path" disabled="@(_busy || string.IsNullOrWhiteSpace(_path))">检查</button>
+        </div>
+    </form>
+    @if (_folders is not null)
+    {
+        <div class="folders">
+            @if (Directory.GetParent(_path) is { } parent)
+            {
+                <button @onclick="() => BrowsePath(parent.FullName)">↑ 上一级</button>
+            }
+            @foreach (var folder in _folders)
+            {
+                <button @key="folder" @onclick="() => BrowsePath(folder)"><Icon Name="folder"/>@Path.GetFileName(folder)</button>
+            }
+            @if (_folders.Length == 0) { <small>没有可浏览的子目录</small> }
+        </div>
+    }
+    @if (_error is not null) { <p role="alert">@_error</p> }
+    @if (_preview is { } preview)
+    {
+        <div class="target-card">
+            <strong>@preview.Root</strong>
+            <span><Icon Name="branch"/>@preview.Reference</span>
+            <button class="primary use-workspace" disabled="@_busy" @onclick="() => Use(preview)">
+                @(Bound ? "在此工作区新建对话" : "使用此工作区")
+            </button>
+        </div>
+    }
+    <h3>最近工作区</h3>
+    <input type="search" aria-label="搜索最近工作区" placeholder="搜索名称、路径或分支" @bind="_query" @bind:event="oninput"/>
+    <div class="recents">
+        @foreach (var item in Matches())
+        {
+            <div @key="item.Id" class="recent" data-project="@item.Id">
+                <button class="choose-recent" aria-pressed="@(item.Id == Current ? "true" : "false")" disabled="@_busy" @onclick="() => Pick(item)">
+                    <Icon Name="folder"/>
+                    <span><strong>@item.Name</strong><small>@item.Root</small></span>
+                    <small>@(item.Slot is null ? "需核对" : item.Reference)@(item.Slot?.InUse == true ? " · 使用中" : "")</small>
+                </button>
+                <button class="icon-button forget" title="从最近列表移除，保留文件和对话" aria-label="从最近列表移除" disabled="@_busy"
+                        @onclick="() => Run(token => Desk.ForgetAsync(item.Id, token))"><Icon Name="close"/></button>
+            </div>
+        }
+        @if (!Matches().Any()) { <p>没有匹配的工作区。</p> }
+    </div>
+</section>
+
+@code {
+    [Parameter] public string Current { get; set; } = "";
+    [Parameter] public bool Bound { get; set; }
+    [Parameter] public EventCallback<string> Chosen { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private readonly CancellationTokenSource _leaving = new();
+    private string _query = "", _path = "";
+    private string? _error;
+    private Checkout? _preview;
+    private string[]? _folders;
+    private bool _busy;
+
+    private IEnumerable<Checkout> Matches()
+    {
+        return Desk.Options.Workspaces.Items.Where(c => c.Recent &&
+            (c.Root.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase)
+             || c.Reference.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private void Reset()
+    {
+        _error = null;
+        _preview = null;
+        _folders = null;
+    }
+
+    private Task Escape(KeyboardEventArgs e)
+    {
+        return e.Key == "Escape" ? Closed.InvokeAsync() : Task.CompletedTask;
+    }
+
+    private void Browse()
+    {
+        BrowsePath(string.IsNullOrWhiteSpace(_path) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : _path);
+    }
+
+    private void BrowsePath(string path)
+    {
+        Reset();
+        try
+        {
+            _path = WorkspaceRegistry.LocalPath(path);
+            ProjectWorkspace.RejectLinksInPath(_path);
+            if (Desk.Options.Home.IsPrivateDirectory(_path))
+                throw new WorkspaceException("不能浏览 Agent 私有目录。");
+            _folders = Directory.EnumerateDirectories(_path, "*", new EnumerationOptions
+                { AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint })
+                .Where(p => !Path.GetFileName(p).StartsWith('.') && !Desk.Options.Home.IsPrivateDirectory(p))
+                .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (Exception e) when (e is WorkspaceException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _error = "无法浏览此目录，请检查路径和访问权限。";
+        }
+    }
+
+    private Task Pick(Checkout item)
+    {
+        _path = item.Root;
+        return Inspect();
+    }
+
+    private Task Inspect()
+    {
+        Reset();
+        return Run(async token => _preview = await Desk.Options.Workspaces.InspectAsync(_path, token));
+    }
+
+    private Task Use(Checkout preview)
+    {
+        return Run(async token =>
+        {
+            var selected = await Desk.RegisterAsync(preview, token);
+            if (!token.IsCancellationRequested)
+                await Chosen.InvokeAsync(selected.Id);
+        });
+    }
+
+    private async Task Run(Func<CancellationToken, Task> action)
+    {
+        if (_busy)
+            return;
+        _busy = true;
+        _error = null;
+        try { await action(_leaving.Token); }
+        catch (OperationCanceledException) when (_leaving.IsCancellationRequested) { }
+        catch (Exception e) when (e is InvalidDataException or WorkspaceException) { _error = e.Message; }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            _error = "无法读取目录或保存最近列表，请核对路径和权限。";
+        }
+        finally { _busy = false; }
+    }
+
+    public void Dispose()
+    {
+        _leaving.Cancel();
+        _leaving.Dispose();
+    }
+}

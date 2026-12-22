@@ -5,10 +5,18 @@ namespace Formlight.Agent.Models;
 
 /// <summary>Non-secret information shared with UI and script callers.</summary>
 public sealed record ProviderChoice(string Id, string Address, string Model, bool IsDefault, string Storage,
-    int MaxInputTokens, int MaxOutputTokens)
+    int MaxInputTokens, int MaxOutputTokens, bool Primary, string? ReasoningEffort, string Efforts, int MaxRequests)
 {
     /// <summary>Identify both the deployment and model in history.</summary>
-    public string Label => $"{Id} · {Model} · {new Uri(Address).Authority}";
+    public string Label => $"{Id} · {Model} · {Address["https://".Length..].TrimEnd('/')}";
+
+    /// <summary>Omission is different from sending an explicit "none".</summary>
+    public string? ResolveEffort(string? selection)
+    {
+        var effort = selection switch { null => ReasoningEffort, "omit" => null, _ => selection };
+        return effort is null || Efforts.Split(',', StringSplitOptions.RemoveEmptyEntries).Contains(effort)
+            ? effort : throw new InvalidDataException("当前模型没有配置这个思考等级，请重新选择。");
+    }
 }
 
 /// <summary>Shared provider settings. Each turn uses a fixed endpoint and its matching credential.</summary>
@@ -16,7 +24,9 @@ public sealed class ProviderCatalog
 {
     private sealed record Profile(string Protocol, Uri Endpoint, string Model, int MaxRequests = 6,
         int MaxInputTokens = TokenLimits.DefaultInput, int MaxOutputTokens = TokenLimits.MaxOutput,
-        string? ReasoningEffort = null, string? ApiKeyFile = null, string? ProtectedKey = null);
+        string? ReasoningEffort = null, string? ApiKeyFile = null, string? ProtectedKey = null,
+        string? Efforts = null, Dictionary<string, ExtraModel>? AdditionalModels = null);
+    private sealed record ExtraModel(string? ReasoningEffort = null, string? Efforts = null);
     private sealed record Settings(string? DefaultProvider, Dictionary<string, Profile> Providers);
 
     private static readonly JsonSerializerOptions Json = new()
@@ -63,6 +73,13 @@ public sealed class ProviderCatalog
             }
             Validate(id, profile.Endpoint, profile.Model);
             TokenLimits.Validate(profile.MaxInputTokens, profile.MaxOutputTokens);
+            if (profile.AdditionalModels?.ContainsKey(profile.Model) == true)
+                throw new InvalidDataException("默认模型不能在附加模型中重复。");
+            foreach (var model in DescribeModels(id, profile))
+            {
+                Validate(id, profile.Endpoint, model.Model);
+                model.ResolveEffort(null);
+            }
         }
     }
 
@@ -82,46 +99,85 @@ public sealed class ProviderCatalog
     {
         lock (_gate)
         {
-            return [.. _settings.Providers.Select(pair => Describe(pair.Key, pair.Value))];
+            return [.. _settings.Providers.SelectMany(pair => DescribeModels(pair.Key, pair.Value))];
         }
     }
 
     /// <summary>An explicit ID overrides a saved selection. Never substitute the default if either is missing.</summary>
-    public ProviderChoice? SelectProvider(string? id, string? label)
+    public ProviderChoice? SelectProvider(string? id, string? label, string? model = null)
     {
-        return Choices().SingleOrDefault(choice =>
-            id is not null ? choice.Id == id : label is not null ? choice.Label == label : choice.IsDefault);
+        var all = Choices();
+        var selected = all.SingleOrDefault(choice => id is not null ? choice.Id == id && choice.Primary
+            : label is not null ? choice.Label == label : choice.IsDefault);
+        return model is null || selected is null ? selected :
+            all.SingleOrDefault(choice => choice.Id == selected.Id && choice.Model == model);
     }
 
-    private ProviderChoice Describe(string id, Profile profile)
+    /// <summary>Editable protocol presets. Individual models may support fewer levels.</summary>
+    public static string SuggestedEfforts(string address)
     {
-        return new ProviderChoice(id, profile.Endpoint.AbsoluteUri, profile.Model, id == _settings.DefaultProvider,
-            profile.ProtectedKey is not null ? "DPAPI" : "file", profile.MaxInputTokens, profile.MaxOutputTokens);
+        return (Uri.TryCreate(address, UriKind.Absolute, out var api) ? api.Host : null) switch
+        {
+            "api.deepseek.com" => "none,low,high,max",
+            "api.openai.com" => "none,minimal,low,medium,high,xhigh,max",
+            _ => ""
+        };
+    }
+
+    private static string Levels(Uri endpoint, string? levels, string? effort)
+    {
+        var suggested = SuggestedEfforts(endpoint.AbsoluteUri);
+        var list = (levels ?? (suggested.Length == 0 ? effort : suggested) ?? "")
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var invalid = list.Length > 16 || list.Distinct().Count() != list.Length ||
+            list.Any(v => v is "omit" || v.Length > 32 || v.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_'))) ||
+            endpoint.Host == "api.deepseek.com" && list.Any(v => !suggested.Split(',').Contains(v));
+        return invalid ? throw new InvalidDataException("请核对思考等级列表。使用逗号分隔，不要重复或包含不支持的档位。")
+            : string.Join(',', list);
+    }
+
+    private IEnumerable<ProviderChoice> DescribeModels(string id, Profile profile)
+    {
+        yield return Describe(profile.Model, true, profile.ReasoningEffort, profile.Efforts);
+        if (profile.AdditionalModels is not null)
+        {
+            foreach (var (name, model) in profile.AdditionalModels)
+            {
+                yield return model is null ? throw new InvalidDataException("附加模型的配置不能为空。")
+                    : Describe(name, false, model.ReasoningEffort, model.Efforts);
+            }
+        }
+
+        ProviderChoice Describe(string name, bool primary, string? effort, string? levels)
+        {
+            return new(id, profile.Endpoint.AbsoluteUri, name, primary && id == _settings.DefaultProvider,
+                profile.ProtectedKey is not null ? "DPAPI" : "file", profile.MaxInputTokens, profile.MaxOutputTokens,
+                primary, effort, Levels(profile.Endpoint, levels, effort), profile.MaxRequests);
+        }
     }
 
     private Profile RequireCurrent(ProviderChoice expected)
     {
         return expected is not null && _settings.Providers.TryGetValue(expected.Id, out var profile) &&
-            Describe(expected.Id, profile) == expected
+            DescribeModels(expected.Id, profile).Contains(expected)
             ? profile : throw new InvalidDataException("提供方已更新，请重新选择。");
     }
 
     /// <summary>Read a fresh credential at admission. Never switch providers on failure.</summary>
     public async Task<(ResponsesModelClient Model, OutputRedactor Redact, int MaxRequests)> ConnectAsync(
-        ProviderChoice selected, HttpClient http, CancellationToken token)
+        ProviderChoice selected, HttpClient http, CancellationToken token, string? effort = null)
     {
         var id = selected.Id;
         Profile profile;
         lock (_gate)
         {
             VerifySource();
-            profile = _settings.Providers.GetValueOrDefault(id) ?? throw new InvalidDataException("请先选择模型提供方。");
-            if (profile.Model != selected.Model || profile.Endpoint.AbsoluteUri != selected.Address)
-                throw new InvalidDataException("模型或端点已更改，请重新选择。");
+            profile = RequireCurrent(selected);
         }
+        var resolved = selected.ResolveEffort(effort);
         var key = await _credentials.ReadAsync(id, profile.Endpoint, profile.ApiKeyFile, profile.ProtectedKey, token);
-        var client = new ResponsesModelClient(http, profile.Endpoint, key, profile.Model,
-            profile.MaxOutputTokens, profile.ReasoningEffort, profile.MaxInputTokens);
+        var client = new ResponsesModelClient(http, profile.Endpoint, key, selected.Model,
+            profile.MaxOutputTokens, resolved, profile.MaxInputTokens);
         return (client, new OutputRedactor(key), profile.MaxRequests);
     }
 
@@ -150,6 +206,34 @@ public sealed class ProviderCatalog
         Changed?.Invoke();
     }
 
+    /// <summary>Edit a model without duplicating the provider's credential or connection settings.</summary>
+    public void ConfigureModel(ProviderChoice expected, string model, string levels, string? effort, bool remove = false)
+    {
+        lock (_gate)
+        {
+            var current = RequireCurrent(expected);
+            Validate(expected.Id, current.Endpoint, model);
+            var extra = new Dictionary<string, ExtraModel>(current.AdditionalModels ?? []);
+            if (model != expected.Model && (remove || model == current.Model || extra.ContainsKey(model)))
+                throw new InvalidDataException("模型已存在或配置已更改，请重新选择。");
+            if (model == current.Model && remove)
+                throw new InvalidDataException("不能单独移除主模型。");
+            var normalized = Levels(current.Endpoint, levels, effort);
+            if (model == current.Model)
+                current = current with { Efforts = normalized, ReasoningEffort = effort };
+            else if (remove)
+                extra.Remove(model);
+            else
+                extra[model] = new(effort, normalized);
+            current = current with { AdditionalModels = extra };
+            if (!remove)
+                DescribeModels(expected.Id, current).Single(c => c.Model == model).ResolveEffort(null);
+            var entries = new Dictionary<string, Profile>(_settings.Providers) { [expected.Id] = current };
+            Commit(_settings with { Providers = entries });
+        }
+        Changed?.Invoke();
+    }
+
     /// <summary>Update the input and output budgets for future calls without asking for the key again.</summary>
     public void SetTokenLimits(ProviderChoice expected, int input, int output)
     {
@@ -169,6 +253,8 @@ public sealed class ProviderCatalog
     /// <summary>Change the default for new conversations, or forget the chosen provider. External files are retained.</summary>
     public void Update(ProviderChoice expected, bool remove)
     {
+        if (!expected.Primary)
+            throw new InvalidDataException("请从主模型管理提供方。");
         lock (_gate)
         {
             RequireCurrent(expected);

@@ -4,7 +4,7 @@
 <section class="panel" role="dialog" aria-modal="true" aria-label="模型提供方" @onkeydown="Escape">
     <header><h2>模型提供方</h2><button class="icon-button" aria-label="关闭" @onclick="Close"><Icon Name="close"/></button></header>
     <p>使用 Responses API。切换提供方后，下一轮会把当前对话的历史片段发送给所选服务。</p>
-    @foreach (var item in Providers)
+    @foreach (var item in Providers.Where(p => p.Primary))
     {
         <div class="provider-row" @key="item.Label">
             <div><strong>@item.Id · @item.Model</strong><small>@item.Address</small>
@@ -12,10 +12,15 @@
             </div>
             @if (item.IsDefault) { <small class="accent">默认</small> }
             else { <button @onclick="() => Update(item, false)">设为默认</button> }
+            <button class="manage-models" @onclick="() => _models = _models == item.Id ? null : item.Id">模型与思考</button>
             <button class="budget" title="单次请求预算" @onclick="() => EditLimit(item)">输入 @item.MaxInputTokens · 输出 @item.MaxOutputTokens</button>
             <button @onclick="() => Rotate(item)">换密钥</button>
             <button class="danger" @onclick="() => Update(item, true)">@(_deleting == item.Id ? "确认删除" : "删除")</button>
         </div>
+        @if (_models == item.Id)
+        {
+            <ModelEditor @key="item.Id" Models="Providers.Where(p => p.Id == item.Id).ToArray()" />
+        }
         @if (_limitFor?.Id == item.Id)
         {
             <form class="limit" @onsubmit="SaveLimit" @onsubmit:preventDefault>
@@ -62,6 +67,7 @@
     private bool _replace, _allowFile;
     private string _id = "";
     private string? _deleting;
+    private string? _models;
     private int _field;
     private string? _error;
 

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Formlight.Agent.Core/Formlight.Agent.Core.csproj" />
+    <Project Path="src/Formlight.Agent.Tools/Formlight.Agent.Tools.csproj" />
     <Project Path="src/Formlight.Agent.Cli/Formlight.Agent.Cli.csproj" />
   </Folder>
   <Folder Name="/tests/">

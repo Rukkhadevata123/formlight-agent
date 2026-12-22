@@ -5,6 +5,20 @@ using Formlight.Agent.Core;
 
 namespace Formlight.Agent.Checks;
 
+internal static class ReplayFixture
+{
+    internal static ModelEvent[] Call(string id, string json, string name = "read_file")
+    {
+        return [new CallStarted(id, name), new ArgumentsDelta(id, json), new CallCompleted(id)];
+    }
+
+    internal static void Expect(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+}
+
 internal sealed class RecordingModel(params ModelEvent[][] responses) : IModelClient
 {
     internal List<ModelRequest> Requests { get; } = [];
@@ -13,6 +27,8 @@ internal sealed class RecordingModel(params ModelEvent[][] responses) : IModelCl
         ModelRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var index = Requests.Count;
+        if (index >= responses.Length)
+            throw new InvalidOperationException($"Unexpected model request {request.Number}.");
         Requests.Add(request);
         foreach (var update in responses[index])
         {

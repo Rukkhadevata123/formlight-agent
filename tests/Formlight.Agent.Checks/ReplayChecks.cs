@@ -1,6 +1,7 @@
 using System.Globalization;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
+using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -8,17 +9,6 @@ internal static class ReplayChecks
 {
     private const string Read = "read_file";
     private const string First = """{"path":"first"}""";
-
-    private static ModelEvent[] Call(string id, string json, string name = Read)
-    {
-        return [new CallStarted(id, name), new ArgumentsDelta(id, json), new CallCompleted(id)];
-    }
-
-    private static void Expect(bool condition, string message)
-    {
-        if (!condition)
-            throw new InvalidOperationException(message);
-    }
 
     internal static async Task CompleteCall()
     {
@@ -79,6 +69,10 @@ internal static class ReplayChecks
             Call("not-object", "[]"),
             Call("duplicate-field", """{"path":"first","path":"last"}"""),
             Call("missing-path", "{}"),
+            Call("absolute-path", """{"path":"/etc/profile"}"""),
+            Call("drive-path", """{"path":"C:/data/file"}"""),
+            Call("escape", """{"path":"dir/../../file"}"""),
+            Call("retarget", """{"path":"first","project_id":"beta"}"""),
             Call("extra-field", """{"path":"first","unused":0}"""),
             Call("bad-range", """{"path":"last","start_line":3,"end_line":1}"""),
             [new CallStarted("unclosed", Read), new ArgumentsDelta("unclosed", First)],

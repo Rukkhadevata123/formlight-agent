@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    name: Offline checks (${{ matrix.os }})
+    name: Agent checks (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -38,3 +38,5 @@ jobs:
         run: |
           dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay CompleteCall
           dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay MixedBatch
+      - name: Check isolated MiniMcp workspaces
+        run: bash eng/check-minimcp.sh

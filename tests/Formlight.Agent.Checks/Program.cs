@@ -1,5 +1,17 @@
 using Formlight.Agent.Checks;
 
+if (args is ["--minimcp", var cli])
+{
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+    await MiniMcpChecks.RunAsync(Path.GetFullPath(cli), deadline.Token);
+    return 0;
+}
+if (args.Length != 0)
+{
+    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--minimcp <path to minimcp.dll>]");
+    return 2;
+}
+
 (string Name, Func<Task> Run)[] checks =
 [
     (nameof(ReplayChecks.CompleteCall), ReplayChecks.CompleteCall),

@@ -1,0 +1,108 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Formlight.Agent.Core;
+
+namespace Formlight.Agent.Tools;
+
+/// <summary>Expose only workspace-relative operations to the model.</summary>
+public static class WorkspaceTools
+{
+    private static readonly JsonSerializerOptions Arguments = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true
+    };
+
+    private sealed record ReadArguments(string Path, int StartLine = 1, int? EndLine = null);
+    private sealed record BashArguments(string Command, string Workdir = ".", int TimeoutSeconds = 30);
+
+    /// <summary>Bind both tools to the same session for the lifetime of the turn.</summary>
+    public static IAgentTool[] Create(IWorkspaceSession session)
+    {
+        return
+        [
+            ReadFile(async (path, start, end, token) =>
+                ForModel(await session.ReadFileAsync(path, start, end, token))),
+            new BashTool(session)
+        ];
+    }
+
+    /// <summary>Use the same validation for the offline reader and a real workspace.</summary>
+    public static IAgentTool ReadFile(Func<string, int, int?, CancellationToken, Task<ToolResult>> read)
+    {
+        return new ReadFileTool(read);
+    }
+
+    private static ToolResult ForModel<T>(WorkspaceResult<T> result) where T : class
+    {
+        return new(result.Status, JsonSerializer.Serialize(new
+        {
+            result.CallId,
+            result.Outcome,
+            result.Cleanup,
+            result.Data,
+            result.Error
+        }, JsonSerializerOptions.Web));
+    }
+
+    private static void ValidatePath(string path)
+    {
+        // Validate the same syntax regardless of the host OS. The execution
+        // service still owns filesystem access checks, including private files.
+        if (string.IsNullOrWhiteSpace(path) || path.Length > 1024 || path.StartsWith('/') ||
+            path.AsSpan().ContainsAny('\0', '\\', ':'))
+        {
+            throw new JsonException("Expected a relative path up to 1024 characters with / separators.");
+        }
+        var depth = 0;
+        foreach (var part in path.Split('/'))
+        {
+            if (part is "" or ".")
+                continue;
+            depth += part == ".." ? -1 : 1;
+            if (depth < 0)
+                throw new JsonException("Path escapes the workspace.");
+        }
+    }
+
+    private sealed class ReadFileTool(Func<string, int, int?, CancellationToken, Task<ToolResult>> read) : IAgentTool
+    {
+        public ToolDefinition Definition { get; } = new(
+            "read_file", "Read a relative path. Optional start_line and end_line are 1-based and inclusive.");
+
+        public ToolOperation Prepare(JsonElement arguments)
+        {
+            var input = arguments.Deserialize<ReadArguments>(Arguments)!;
+            ValidatePath(input.Path);
+            return input.StartLine < 1 || input.EndLine < input.StartLine
+                ? throw new JsonException("Expected positive line numbers with end_line >= start_line.")
+                : token => read(input.Path, input.StartLine, input.EndLine, token);
+        }
+    }
+
+    private sealed class BashTool(IWorkspaceSession session) : IAgentTool
+    {
+        public ToolDefinition Definition { get; } = new("bash",
+            "Run command in Bash. Optional relative workdir (default .) and timeout_seconds (1..600, default 30). " +
+            "Check exitCode, timedOut and outputTruncated in data.");
+
+        public ToolOperation Prepare(JsonElement arguments)
+        {
+            var input = arguments.Deserialize<BashArguments>(Arguments)!;
+            if (string.IsNullOrWhiteSpace(input.Command) || input.Command.Contains('\0')
+                || Encoding.UTF8.GetByteCount(input.Command) > 65536)
+            {
+                throw new JsonException("Expected a non-empty command up to 65536 UTF-8 bytes without NUL.");
+            }
+            if (input.TimeoutSeconds is < 1 or > 600)
+                throw new JsonException("timeout_seconds must be between 1 and 600.");
+            ValidatePath(input.Workdir);
+            return async token => ForModel(await session.BashAsync(
+                input.Command, input.Workdir, input.TimeoutSeconds, token));
+        }
+    }
+}

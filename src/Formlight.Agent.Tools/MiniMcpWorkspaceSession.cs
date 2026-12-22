@@ -1,0 +1,99 @@
+using System.Net;
+using System.Text.Json;
+using Formlight.Agent.Core;
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace Formlight.Agent.Tools;
+
+internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceTarget target, Guid sessionId)
+    : IWorkspaceSession
+{
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(10);
+    private readonly Lazy<Task> _close = new(() => CloseAsync(client, sessionId));
+
+    public WorkspaceTarget Target => target;
+
+    public Task<WorkspaceResult<FileRead>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
+        CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync<FileRead>("read_file", new()
+        {
+            ["path"] = path,
+            ["start_line"] = startLine,
+            ["end_line"] = endLine
+        }, false, cancellationToken);
+    }
+
+    public Task<WorkspaceResult<BashOutput>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
+        CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync<BashOutput>("bash", new()
+        {
+            ["command"] = command,
+            ["workdir"] = workdir,
+            ["timeout_seconds"] = timeoutSeconds
+        }, true, cancellationToken);
+    }
+
+    private async Task<WorkspaceResult<T>> ExecuteAsync<T>(string name, Dictionary<string, object?> arguments,
+        bool mayWrite, CancellationToken token) where T : class
+    {
+        ObjectDisposedException.ThrowIf(_close.IsValueCreated, this);
+        token.ThrowIfCancellationRequested();
+        arguments["project_id"] = Target.ProjectId;
+        arguments["workspace_id"] = Target.WorkspaceId;
+        arguments["session_id"] = sessionId;
+
+        // Keep the original response channel alive during cancellation. Closing this session
+        // tells the server to cancel and drain its work, including a command still in the queue.
+        using var deadline = new CancellationTokenSource();
+        try
+        {
+            var pending = client.CallToolAsync(name, arguments, cancellationToken: deadline.Token).AsTask();
+            CallToolResult reply;
+            try
+            {
+                reply = await pending.WaitAsync(token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                deadline.CancelAfter(CloseTimeout);
+                // DisposeAsync reports a failed close separately. The original request
+                // may still return the authoritative outcome and process cleanup.
+                await _close.Value.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                reply = await pending;
+            }
+            return MiniMcpResults.Decode<T>(reply, Target);
+        }
+        catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return new(ToolStatus.Unavailable, null, null, null, null, "MiniMcp rejected authentication.");
+        }
+        catch (Exception error) when (error is HttpRequestException or McpException or IOException
+            or OperationCanceledException or TimeoutException or InvalidDataException or JsonException
+            or KeyNotFoundException or FormatException or InvalidOperationException)
+        {
+            return new(mayWrite ? ToolStatus.Uncertain : ToolStatus.Unavailable, null, null, null, null,
+                mayWrite ? "No verified command result. Check the workspace before retrying."
+                         : "No verified read result from MiniMcp.");
+        }
+    }
+
+    private static async Task CloseAsync(McpClient client, Guid id)
+    {
+        using var timeout = new CancellationTokenSource(CloseTimeout);
+        var reply = await client.CallToolAsync("close_session", new Dictionary<string, object?>
+        {
+            ["session_id"] = id
+        }, cancellationToken: timeout.Token);
+        if (!MiniMcpClient.Output(reply).GetProperty("closed").GetBoolean())
+            throw new InvalidDataException("MiniMcp did not confirm session closure.");
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        return new(_close.Value);
+    }
+}

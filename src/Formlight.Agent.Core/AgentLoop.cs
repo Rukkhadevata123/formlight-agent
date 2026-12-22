@@ -60,16 +60,21 @@ public sealed class AgentLoop
             }
 
             var results = ImmutableArray.CreateBuilder<ToolExchange>(batch.Count);
+            ToolStatus? stop = null;
             foreach (var (call, run) in batch)
             {
-                var result = cancellationToken.IsCancellationRequested
-                    ? new ToolResult(ToolStatus.Skipped, "Cancelled before dispatch.")
+                var result = stop.HasValue || cancellationToken.IsCancellationRequested
+                    ? new ToolResult(ToolStatus.Skipped, "Turn stopped before dispatch.")
                     : await InvokeAsync(run, cancellationToken);
                 results.Add(new ToolExchange(call, result));
+                if (result.Status is ToolStatus.Uncertain or ToolStatus.Unavailable or ToolStatus.Cancelled)
+                    stop = result.Status;
             }
 
             history = history.Add(new AgentStep(response.Text, results.MoveToImmutable()));
-            if (cancellationToken.IsCancellationRequested)
+            if (stop is ToolStatus.Uncertain or ToolStatus.Unavailable)
+                return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");
+            if (stop == ToolStatus.Cancelled || cancellationToken.IsCancellationRequested)
                 return new(TurnStatus.Cancelled, number, history);
             if (batch.Count == 0)
                 return new(TurnStatus.Completed, number, history);

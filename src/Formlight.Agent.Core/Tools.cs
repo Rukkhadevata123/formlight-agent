@@ -15,6 +15,10 @@ public enum ToolStatus
     Completed,
     /// <summary>The operation failed and supplied a diagnostic.</summary>
     Failed,
+    /// <summary>The execution service is unavailable. Stop dispatch until the host resolves the problem.</summary>
+    Unavailable,
+    /// <summary>A side effect may already have happened. Stop and verify before continuing.</summary>
+    Uncertain,
     /// <summary>The operation observed cancellation while running.</summary>
     Cancelled,
     /// <summary>The turn stopped before this operation could start.</summary>

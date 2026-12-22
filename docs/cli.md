@@ -1,0 +1,50 @@
+# CLI 与自动化
+
+先按 [README](../README.md) 完成 Release 构建。以下命令从 Agent 根目录执行。交互使用 [Web](usage.md)，CLI 适合让脚本推进一轮、检查历史或回放测试。
+
+## 本机工作区
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- providers
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --provider sample --root /path/to/project "哪个测试覆盖发布冲突？请给出路径、行号和断言。"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --root /path/to/worktree "修复失败的测试，运行相关用例，说明改动和结果。"
+```
+
+`providers` 只列出[提供方配置](configuration.md)的公开信息。`ask` 和 `edit` 会请求真实模型并消耗额度。问题放在选项之后，作为一个参数传入。省略 `--root` 时使用 CLI 进程的当前工作目录，建议传入绝对路径。问答也能运行 Bash，编辑另有补丁工具。后台任务仅在 Web 提供。
+
+如果 Web 已经启动并持有目标工作区，先停止占用该目录的宿主，或改用独立 worktree。请勿让并行脚本修改同一份文件。
+
+## 检查历史并继续
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- history
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- history CONVERSATION_ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --resume CONVERSATION_ID "上一轮还缺哪项验证？"
+```
+
+用标准错误中显示的实际 ID 替换占位符。`history` 每行输出一条 JSON，无需模型密钥。指定对话后按新到旧列出完整轮次。若使用自定义配置，沿用 `history --settings PATH [ID]`。重新选择同一工作区和本轮模式，程序会核对目录身份、Git 仓库和分支或分离提交。
+
+如果上一轮存在待核实的操作，先检查历史和磁盘。确认结果后才能使用 `--resume CONVERSATION_ID --reviewed TURN_ID`，在新问题里说明核实结果。程序保留旧记录，只执行新指令。
+
+## 已经在运行 MiniMcp
+
+默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp v2.0.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.0.1) 的 `Local` 模式登记 `sample/main` 并启动服务。以下参数必须一起使用，不能再传 `--root`。
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --project sample --workspace main --minimcp-config /path/to/minimcp/settings.json "测试在哪里注册？"
+```
+
+`--minimcp-config` 指定服务端口和同目录的 `local-mcp-token`。`--settings` 仍指向 Agent 的模型配置。当前只连接本机回环地址，不支持 Cloudflare Access。客户端无法从项目 ID 判断实际根目录。续接前在服务端核对目录，沿用原连接参数，另加 `--resume CONVERSATION_ID --confirm-workspace`。
+
+## 脚本判断和发布
+
+`ask` 和 `edit` 的标准输出只写成功轮次的最终回答，诊断、用量和 ID 写入标准错误。退出码 `0` 表示本轮完成，`1` 表示失败、中断或超时，`2` 表示用法错误，`130` 表示用户取消。自动化判断测试是否通过时，还要检查命令本身的退出码和实际产物。
+
+只需本机执行时，可以发布不含 MiniMcp 适配器和 MCP SDK 的 CLI，用离线回放验证。
+
+```sh
+dotnet publish src/Formlight.Agent.Cli -c Release -p:IncludeMiniMcp=false --artifacts-path artifacts/local -o artifacts/local-cli
+dotnet artifacts/local-cli/Formlight.Agent.Cli.dll --replay CompleteCall
+```
+
+完整选项见 [AskOptions](../src/Formlight.Agent.Cli/AskOptions.cs)，实测范围见[测试指南](testing.md)。

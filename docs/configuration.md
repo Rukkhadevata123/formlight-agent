@@ -1,0 +1,56 @@
+# 模型、凭据和用量
+
+Web 与 CLI 默认共用一份 [ProviderCatalog](../src/Formlight.Agent.Models/ProviderCatalog.cs)。它只支持 `responses` 协议。提供方需支持流式 Responses 请求和函数工具调用，只有 Chat Completions 接口的服务无法直接使用。
+
+## 从页面添加
+
+从「模型提供方」填写 ID、HTTPS API 基址、模型 ID 和 API Key。首次添加的配置自动成为默认项。后续可以切换、设为默认、换密钥或删除。保存本身不会向模型发请求，密钥框提交后清空。若手工修改配置文件，请重启 Web。
+
+- 提供方 ID 为 1 到 48 个英文字母、数字、连字符或下划线。模型 ID 由提供方指定，不含空白。
+- 填写 API 基址，SDK 会在基址下请求 `responses`。不要在 URL 中放入账号、密钥、查询参数或片段。
+- CLI 的 `--provider ID` 优先于上轮选择和全局默认项。选中的配置不存在或连接失败时，程序会停止，避免把请求悄悄发给另一个服务。
+
+## 手动配置
+
+Windows 默认文件为 `%LOCALAPPDATA%\Formlight.Agent\settings.json`。Linux 默认使用 `$XDG_DATA_HOME/Formlight.Agent/settings.json`，通常在 `~/.local/share` 下。两个宿主都可以传入 `--settings PATH`，要共享配置和历史请传入同一个绝对路径。这个文件与 MiniMcp 的服务配置各自独立。
+
+以下为示例，在工作区外的私有目录保存。把基址、模型和文件名换成实际值，不要将密钥写进仓库。
+
+```json
+{
+  "defaultProvider": "sample",
+  "providers": {
+    "sample": {
+      "protocol": "responses",
+      "endpoint": "https://provider.example/v1",
+      "model": "<model-id>",
+      "apiKeyFile": "<private-key-file>",
+      "maxRequests": 6,
+      "maxInputTokens": 272000,
+      "maxOutputTokens": 128000
+    }
+  }
+}
+```
+
+`apiKeyFile` 指向只含密钥的文件，可以是绝对路径或相对配置目录的路径。可选的 `reasoningEffort` 依服务端支持的取值设置。每项只能使用一种密钥来源。
+
+| 密钥来源 | 保存方式 |
+| --- | --- |
+| Windows 网页保存 | `protectedKey` 使用当前用户的 DPAPI 保护，并绑定提供方 ID 和端点。切换账号或更换端点时重新录入 |
+| Linux 网页保存 | 显式同意后在 `credentials/` 新建权限为 `0600` 的独立明文文件 |
+| 手工指定文件 | Windows 和 Linux 均可使用 `apiKeyFile`。自行限制已有文件的访问权限。删除提供方或更换密钥不会删除原有独立文件 |
+
+[凭据实现](../src/Formlight.Agent.Models/ProviderCredentials.cs)与[输出过滤](../src/Formlight.Agent.Models/OutputRedactor.cs)只能保护各自处理的内容。**历史、日志、补丁备份和产物可能含有明文源码或秘密。** 它们位于配置旁的 `conversations/`、`conversations/.jobs/`、`recovery/` 等目录。使用 MiniMcp 执行时，补丁由该服务保存。对外分享前逐项检查，避免把凭据放进问题、命令和输出。
+
+## 三种容易混淆的限制
+
+| 范围 | 当前规则 |
+| --- | --- |
+| 单次模型请求 | `maxInputTokens` 默认 272,000，`maxOutputTokens` 默认 128,000。两项均为正整数，输出不超过 128,000，合计不超过 400,000。按实际提供方能力调低 |
+| 一轮对话 | `maxRequests` 默认 6，范围 2 到 8。最后一次请求仅用于总结，模型可以提前回答。轮次时间上限为 3 分钟 |
+| 跨轮续接 | 新请求使用最近至多 8 轮的历史片段，总计最多 12 Ki 个 UTF-16 代码单元。本地历史仍保留完整的轮次记录和当时获得的工具结果 |
+
+[输入估算](../src/Formlight.Agent.Models/InputTokenEstimate.cs)使用 Microsoft.ML.Tokenizers 的 `o200k_base` 词表，在本地估算组装后的指令、工具定义、输入、工具回包和续接项。估算超限时停止发送。`max_output_tokens` 会传给提供方，包含计入输出的推理 token。实际计数以服务端返回为准。
+
+网页末尾的数字是整轮请求的累计用量。重复发送的上下文可能多次计费，不能用这个累计值计算单次窗口占用。服务端未给出完整用量时，页面会提示。修改输入输出预算从下一轮生效，无需重填密钥。

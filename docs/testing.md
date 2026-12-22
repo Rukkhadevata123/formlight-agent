@@ -1,0 +1,116 @@
+# 测试与回放
+
+按 [README](../README.md) 准备同级执行库。以下命令在 Agent 仓库根目录运行。Windows 需要 Git for Windows，Linux 需要 Git、Bash 和 `/usr/bin/setsid`。默认[工作流](../.github/workflows/ci.yml)不需要模型密钥。还原 NuGet 包和下载指定版本的 MiniMcp 需要网络。
+
+```sh
+dotnet restore Formlight.Agent.slnx
+dotnet build Formlight.Agent.slnx -c Release --no-restore --no-incremental -p:AnalysisModeStyle=Recommended -warnaserror
+dotnet format style Formlight.Agent.slnx --no-restore --verify-no-changes --severity warn
+```
+
+## 离线检查
+
+```sh
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
+```
+
+[离线检查](../tests/Formlight.Agent.Checks/ReplayChecks.cs)使用确定性输入，失败时返回非零退出码。CI 在 Windows 和 Linux 上运行相同的检查和两个 CLI 示例。完整清单见[检查入口](../tests/Formlight.Agent.Checks/Program.cs)。
+
+| 检查 | 关键断言 |
+| --- | --- |
+| `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |
+| `ReadDuringCheckpoint` | 读取历史时并发更新快照，检查记录完整性 |
+| `Steering` | 在两次调用间接收指令，保留完成项，跳过余项，按原 ID 交回结果并附上更正 |
+| `BoundedHistory` | 10 轮长回答完整保存，限制发送片段，历史损坏时拒绝续接 |
+| `RestartAfterWrite` | 子进程在写入后退出，重启后仍区分待核实和未执行，原操作没有重放 |
+| `CompleteCall` | 合并分片，仅读一次指定行，按原 ID 返回 |
+| `InterruptedCall` | 参数中间、参数完整后、工具项结束后断流，均执行零次 |
+| `InvalidBatch` | 拒绝重复 ID、未知工具、无效参数和异常事件顺序，合法前缀也不执行 |
+| `CancelledCall` | 用信号触发取消，逐项保留已完成、已取消、已跳过三种结果 |
+| `MixedBatch` | 缺失文件或 I/O 异常不会遮住同批其他结果 |
+| `RequestLimit` | 限制请求次数，允许不同响应复用同一调用 ID |
+| `CliExamples` | 核对示例输出、错误参数和取消退出码 |
+| `ResponsesRoundTrip` | 通过 SDK 模拟连续请求，核对交错参数、模型选择、调用 ID、用量与续接状态隔离 |
+| `FinalRequestIsAnswerOnly` | 最后一次请求只做总结，拒绝额外调用和已知的纯文本调用标记 |
+| `ResponsesBounds` | 大文本、超预算请求和续接项的本地估算、取消信号与 HTTPS 端点 |
+| `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 不重试 |
+| `IncompleteAnswer` | 截断时保留正文、原因和用量，工具不执行，服务不重试 |
+| `Markdown` | 每个前缀均可渲染，原始 HTML、图片和危险链接不能成为活动内容 |
+| `SharedCatalog` | 在两个提供方之间切换，核对加密推理项、调用 ID、凭据轮换与默认项 |
+
+以下两个示例在内存里运行，可用来对照工具失败和整轮完成。
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay CompleteCall
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay MixedBatch
+```
+
+```text
+[MixedBatch] Check the guide, draft and notes for release instructions.
+Checking the release guide.
+  read_file [guide] Completed — Run the offline checks.
+  read_file [draft] Failed — File not found: draft.txt
+  read_file [notes] Completed — Keep the test log.
+guide.txt:2 — Run the offline checks. File not found: draft.txt. notes.txt:1 — Keep the test log.
+Turn Completed (model requests: 2)
+```
+
+## 在两个真实工作区回放
+
+在 Linux x64 的 Bash 或 Windows x64 的 Git Bash 中运行。需要 Git、Bash 和 .NET 11 SDK，Linux 还需要 `setsid`。
+
+```sh
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --local
+bash eng/check-minimcp.sh
+```
+
+[本机检查](../tests/Formlight.Agent.Checks/LocalChecks.cs)直接调用执行库。另可用 `--folio PATH` 对 Folio `29e4651` 的快照做确定性回放，核对测试注册、源码行和断言。这项检查使用预设回答，不评估模型的判断能力。
+
+[脚本](../eng/check-minimcp.sh)将 [MiniMcp v2.0.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.0.1) 的框架依赖版下载到 `artifacts/`，校验 SHA-256 后解压 CLI。已有该版本时，可直接指定发布包里的 DLL，跳过下载。
+
+```sh
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --minimcp /path/to/cli/minimcp.dll
+```
+
+[集成检查](../tests/Formlight.Agent.Checks/MiniMcpChecks.cs)启动独立的本机服务，临时生成凭据、回环端口、恢复目录和两个带中文路径的项目，结束后移除测试目录。它不读取日用配置。Bash 仍以当前系统账号运行，临时目录只用于隔离测试数据。
+
+- [宿主](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)在同一个 MCP 客户端上核对工作区和 Git 状态，为不同对话分别开会话。[工具](../src/Formlight.Agent.Tools/WorkspaceTools.cs)按本轮模式绑定到宿主选择的会话。项目、工作区和会话标识由适配器填写。
+- [工作区回放](../tests/Formlight.Agent.Checks/WorkspaceChecks.cs)交错读取同名文件，核对范围、换行、失败原因和调用 ID。Bash 返回 `Completed` 时仍须检查 `exitCode`，超时则保留已有输出和清理状态。
+- 取消执行中的请求会关闭该工作会话，等待排队或运行中的操作收尾。下一次任务由宿主新开会话。关闭回包丢失时，原命令的结果仍可单独核实。
+- 测试让命令向文件追加一次内容，再模拟回包丢失。Agent 将结果标为 `Uncertain`，跳过后续调用并中断本轮。测试检查文件只写入一次。认证失败或读取目标不符也会停止本轮。
+- [补丁对照](../tests/Formlight.Agent.Checks/PatchChecks.cs)在测试目录中比较预演、写入、冲突、文件字节与测试输出。[编辑检查](../tests/Formlight.Agent.Checks/EditingChecks.cs)让两个临时 .NET 项目分别编译，核对产物、修改记录、取消和重新绑定。
+
+## 后台构建
+
+```sh
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --jobs
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --long-build
+```
+
+[常规构建](../tests/Formlight.Agent.Checks/JobChecks.cs) 使用真实的临时 .NET 项目，核对不同目录独立运行、同一目录排队和取消、同一任务只启动一次、重启后仍能读取原 DLL。[故障检查](../tests/Formlight.Agent.Checks/JobFailureChecks.cs) 验证接收回包丢失、进程退出、日志截断和凭据过滤。`--long-build` 单独让构建等待超过 3 分钟，验证任务能跨过轮次时限。日常 CI 只运行 `--jobs`。
+
+## 专业工具报告
+
+```sh
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --geometry
+```
+
+[几何检查](../tests/Formlight.Agent.Checks/GeometryChecks.cs) 在 CLI 和 Web 中读取同一份 [OCCT 与 Slang 对照数据](../tests/Formlight.Agent.Checks/Fixtures/nurbs-grid.json)，核对单位、误差最大值、采样位置和折痕处的法向数量。默认使用保存的实机数据和脚本化回答，不需要 GPU，也不能据此评价真实模型的数值分析能力。
+
+![Web 回放固定报告的结果](images/geometry.png)
+
+可选的 `--geometry BUILD_DIR` 需要另行准备 Windows 探针 `nurbs_grid_check.exe`、运行所需的 DLL 和 `shaders/nurbs_grid.comp.spv`，并使用支持该探针的 Vulkan 设备。参数指向包含这些文件的构建目录。探针本身不随本仓库提供。
+
+## 浏览器验收
+
+Windows 下安装 Chrome，完成 Release 构建后在仓库根目录运行。脚本使用临时浏览器配置、工作目录与模拟模型，检查登录、凭据遮蔽、CLI 读取、跨页更正、取消、重连、输出预算、未完成回答和删除确认。可加 `-Screenshots artifacts/screens` 保存截图。
+
+```powershell
+pwsh -NoProfile -File ./eng/check-browser.ps1
+```
+
+[浏览器脚本](../eng/check-browser.ps1)还会在两页重连后检查同一份构建日志和产物，并检查桌面与窄屏下的几何报告。截图可能含临时目录、用户名和命令，分享前先逐张核对。
+
+## 何时需要真实模型
+
+只有在判断引用是否准确、模型会不会重复调用工具、某个服务能否处理流式工具或费用是否合理时才需要真实请求。使用允许发送的项目副本，固定模型、问题、请求预算和预期答案，分别记录返回内容、用量和实际工作区改动。测试外部客户端的授权和页面交互时再做人工联调。

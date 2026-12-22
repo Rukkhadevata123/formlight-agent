@@ -78,6 +78,8 @@ if (args.Length != 0)
     (nameof(ReplayChecks.RequestLimit), ReplayChecks.RequestLimit),
     (nameof(ReplayChecks.CliExamples), ReplayChecks.CliExamples),
     (nameof(ResponsesChecks.ResponsesRoundTrip), ResponsesChecks.ResponsesRoundTrip),
+    (nameof(ResponsesChecks.RequestMeasurements), ResponsesChecks.RequestMeasurements),
+    (nameof(ResponsesChecks.ChangedDiffIsEvidence), ResponsesChecks.ChangedDiffIsEvidence),
     (nameof(ResponsesChecks.FinalRequestIsAnswerOnly), ResponsesChecks.FinalRequestIsAnswerOnly),
     (nameof(ResponsesChecks.IncompleteAnswer), ResponsesChecks.IncompleteAnswer),
     (nameof(ResponsesChecks.ResponsesBounds), ResponsesChecks.ResponsesBounds),

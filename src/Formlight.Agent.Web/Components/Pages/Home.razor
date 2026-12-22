@@ -3,6 +3,7 @@
 @implements IAsyncDisposable
 @inject AgentDesk Desk
 @inject ComposerDrafts Drafts
+@inject DeskInterop Browser
 @inject NavigationManager Navigation
 
 <div class="shell @(_drawer ? "expanded" : "") @(_collapsed ? "collapsed" : "") @(_inspect ? "inspecting" : "") @(_hideDetails ? "hidden-details" : "")" data-version="@_version">
@@ -45,11 +46,11 @@
                         }
                         @foreach (var item in _history)
                         {
-                            <TurnView @key="item.Record.TurnId" Details="item" Active="@null" />
+                            <TurnView @key="item.Record.TurnId" Details="item" Active="@null" Inspect="InspectTurn" />
                         }
                         @if (_running is not null)
                         {
-                            <TurnView @key="_running.Record.TurnId" Details="_running" Active="_active" />
+                            <TurnView @key="_running.Record.TurnId" Details="_running" Active="_active" Inspect="InspectTurn" />
                         }
                     </div>
                 </div>
@@ -79,25 +80,25 @@
                 }
                 @if (Latest is { } latest)
                 {
-                    <div class="status-line">
-                        <span><i class="dot @(_active is not null ? "accent" : latest.Record.Result.Status == TurnStatus.Completed ? "success" : "danger")"></i>@(_active?.Cancelling == true ? "正在停止" : latest.Status)</span>
-                        <span><Icon Name="activity" />@latest.Record.Result.RequestNumber 次请求</span>
-                        @if (latest.Usage is { } usage)
-                        {
-                            <span title="本轮累计 token">↑ @usage.Input.ToString("N0")　↓ @usage.Output.ToString("N0")</span>
-                        }
-                        @if (latest.Calls.Any(c => c.Attention))
-                        {
-                            <span class="danger"><Icon Name="warn" />检查工具结果</span>
-                        }
-                    </div>
+                    <StatusBar Details="latest" Active="_active" Fields="_fields" Jobs="ActiveJobs"
+                               Inspect="() => InspectTurn(latest.Record.TurnId)" Configure="() => _settings = true" />
                 }
             </section>
         }
     </main>
     @if (Latest is { } details)
     {
-        <Inspector Details="details" Root="@(Checkout?.Root ?? "目录失效")" Close="CloseDetails" />
+        <Inspector Details="details" Root="@(Checkout?.Root ?? "目录失效")" Close="CloseDetails"
+                   Inspect="() => InspectTurn(details.Record.TurnId)" />
+        @if (_settings)
+        {
+            <StatusSettings Fields="_fields" Details="details" Active="_active" Jobs="ActiveJobs"
+                            Cancel="() => _settings = false" Saved="SaveFieldsAsync" />
+        }
+        @if (_inspected is { } turn && FindTurn(turn) is { } shown)
+        {
+            <RequestPanel Details="shown" Closed="() => _inspected = null" />
+        }
     }
     @if (_choosing)
     {

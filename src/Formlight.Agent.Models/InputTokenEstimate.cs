@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Formlight.Agent.Core;
 using Microsoft.ML.Tokenizers;
 
 namespace Formlight.Agent.Models;
@@ -9,15 +10,41 @@ internal static class InputTokenEstimate
 {
     private static readonly Lazy<Tokenizer> Encoding = new(() => TiktokenTokenizer.CreateForEncoding("o200k_base"));
 
-    internal static void Check(BinaryData request, int limit, CancellationToken token)
+    internal static RequestPrepared Check(BinaryData request, int limit, CancellationToken token)
     {
         using var document = JsonDocument.Parse(request.ToMemory());
         var remaining = limit;
-        foreach (var field in document.RootElement.EnumerateObject())
+        var root = document.RootElement;
+        var instructions = 0;
+        var tools = 0;
+        var outputs = 0;
+        foreach (var field in root.EnumerateObject())
         {
-            if (field.Name is "instructions" or "tools" or "input")
+            var before = remaining;
+            if (field.Name == "input")
+            {
+                Consume(1);
+                foreach (var item in field.Value.EnumerateArray())
+                {
+                    var start = remaining;
+                    Count(item);
+                    if (item.TryGetProperty("type", out var kind) && kind.ValueEquals("function_call_output"))
+                        outputs += start - remaining;
+                }
+            }
+            else if (field.Name is "instructions" or "tools")
+            {
                 Count(field.Value);
+                if (field.Name == "tools")
+                    tools = before - remaining;
+                else
+                    instructions = before - remaining;
+            }
         }
+        var effort = root.TryGetProperty("reasoning", out var options) && options.TryGetProperty("effort", out var value)
+            ? value.GetString() : null;
+        return new(instructions, tools, outputs, limit - remaining - instructions - tools - outputs,
+            limit, root.GetProperty("max_output_tokens").GetInt32(), effort);
 
         void Count(JsonElement value)
         {

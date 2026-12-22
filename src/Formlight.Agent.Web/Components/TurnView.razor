@@ -1,10 +1,14 @@
 <article class="turn" data-turn="@Record.TurnId">
     <div class="user-message">@Record.Prompt</div>
-    <div class="byline"><img src="mark.svg" alt="" /><strong>Formlight</strong><small title="@Record.Model">@Details.Model</small>
-        @if (Record.ReasoningEffort is { } effort)
-        {
-            <small class="turn-effort" title="本轮请求设置，非服务端回报">@effort</small>
-        }
+    <div class="byline"><img src="mark.svg" alt="" /><strong>Formlight</strong>
+        <button class="request-link" title="查看请求诊断 · @Record.Model" @onclick="() => Inspect.InvokeAsync(Record.TurnId)">
+            <span>@Details.Model</span>
+            @if (Record.ReasoningEffort is { } effort)
+            {
+                <small class="turn-effort">@effort</small>
+            }
+            <Icon Name="down"/>
+        </button>
         @if (Record.Editing) { <small>编辑</small> }
         <time>@Record.StartedAt.ToLocalTime().ToString("HH:mm")</time>
     </div>
@@ -14,6 +18,7 @@
         {
             <div class="correction">@note.Text</div>
         }
+        <ReasoningView Report="Record.Result.Diagnostics?.Requests.ElementAtOrDefault(step.Index)?.Report" />
         @if (!string.IsNullOrWhiteSpace(step.Item.Text)) { <MessageText Text="@step.Item.Text"/> }
         @if (!step.Item.Exchanges.IsEmpty)
         {
@@ -33,6 +38,7 @@
     {
         @if (Record.Result.Partial is { } partial)
         {
+            <ReasoningView Report="Details.LastRequest?.Report" />
             @if (partial.Text.Length > 0)
             {
                 <small class="partial">未完成的回答</small>
@@ -65,4 +71,5 @@
     [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
     private TurnRecord Record => Details.Record;
     [Parameter] public ActiveView? Active { get; set; }
+    [Parameter] public EventCallback<Guid> Inspect { get; set; }
 }

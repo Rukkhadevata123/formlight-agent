@@ -15,15 +15,11 @@
     <form @onsubmit="() => Save(false)" @onsubmit:preventDefault>
         <label>模型 ID<input name="model-id" required disabled="@(_editing is not null)" maxlength="160" @bind="_name"/></label>
         <label>可选思考等级<input name="efforts" @bind="_levels" @bind:event="oninput" @bind:after="CheckDefault" placeholder="逗号分隔，留空不提供档位"/></label>
-        <label>默认思考等级
-            <select name="default-effort" @bind="_default">
-                <option value="">省略参数，由服务端决定</option>
-                @foreach (var value in _levels.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct())
-                {
-                    <option value="@value">@value</option>
-                }
-            </select>
-        </label>
+        <div class="default-level">
+            <span>默认思考等级</span>
+            <ChoiceMenu Css="default-effort" Label="默认思考等级" Caption="@(_default.Length == 0 ? "省略参数，由服务端决定" : _default)"
+                        Items="DefaultOptions()" Selected="@_default" Changed="v => _default = v" />
+        </div>
         @if (_error is not null) { <p role="alert">@_error</p> }
         <footer>
             @if (_editing is { Primary: false })
@@ -45,6 +41,12 @@
     protected override void OnInitialized()
     {
         Edit(Models[0]);
+    }
+
+    private ChoiceMenu.Choice[] DefaultOptions()
+    {
+        return [new("", "省略参数，由服务端决定"), .. _levels.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Distinct().Where(s => s != "omit").Select(s => new ChoiceMenu.Choice(s, s))];
     }
 
     private void CheckDefault()

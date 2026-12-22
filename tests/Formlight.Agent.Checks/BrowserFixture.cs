@@ -27,9 +27,9 @@ internal static class BrowserFixture
         string stream;
         if (input.GetRawText().Contains("model-check", StringComparison.Ordinal))
         {
-            var effort = body.TryGetProperty("reasoning", out var reasoning) ? reasoning.GetProperty("effort").GetString() : "omitted";
+            var effort = body.TryGetProperty("reasoning", out var reasoning) ? reasoning.GetProperty("effort").GetString()! : "omitted";
             stream = input.EnumerateArray().Any(i => i.TryGetProperty("call_id", out _))
-                ? Answer($"Received {body.GetProperty("model")} / {effort}")
+                ? DiagnosticAnswer($"Received {body.GetProperty("model")} / {effort}", effort)
                 : ToolStream("inspect", "read_file", """{"path":"guide.txt"}""");
         }
         else if (input.GetRawText().Contains("ui-patch", StringComparison.Ordinal))
@@ -73,6 +73,42 @@ internal static class BrowserFixture
             stream = Start(0, "build", "bash") + Finish(0, shell) + Start(1, "guide") + Finish(1, read) + Completed(shell, read);
         }
         return stream;
+    }
+
+    private static string DiagnosticAnswer(string text, string effort)
+    {
+        var message = new
+        {
+            type = "message",
+            id = "diagnostic",
+            role = "assistant",
+            content = new[] { new { type = "output_text", text, annotations = Array.Empty<object>() } }
+        };
+        var summary = new
+        {
+            type = "reasoning",
+            id = "public-summary",
+            encrypted_content = "not-for-display",
+            summary = new[] { new { type = "summary_text", text = "已核对入口文件与请求参数。" } }
+        };
+        return Event(new { type = "response.output_text.delta", delta = text }) + Event(new
+        {
+            type = "response.completed",
+            response = new
+            {
+                status = "completed",
+                output = new object[] { summary, message },
+                reasoning = new { effort = effort == "omitted" ? "low" : effort },
+                usage = new
+                {
+                    input_tokens = 2500,
+                    input_tokens_details = new { cached_tokens = 1250 },
+                    output_tokens = 162,
+                    output_tokens_details = new { reasoning_tokens = 87 },
+                    total_tokens = 2662
+                }
+            }
+        });
     }
 
     private static string EditGuide(JsonElement input)

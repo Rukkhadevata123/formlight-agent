@@ -24,8 +24,13 @@ internal sealed class BackgroundJobs(string conversations, DeskUpdates updates,
 
     internal bool HasActive(Guid conversation)
     {
+        return ActiveCount(conversation) != 0;
+    }
+
+    internal int ActiveCount(Guid conversation)
+    {
         lock (_gate)
-            return _live.Values.Any(item => item.Record.ConversationId == conversation);
+            return _live.Values.Count(item => item.Record.ConversationId == conversation);
     }
 
     internal void Delete(Guid conversation)

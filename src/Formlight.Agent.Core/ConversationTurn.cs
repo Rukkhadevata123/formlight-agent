@@ -77,6 +77,13 @@ public sealed class ConversationTurn : IDisposable
         }
     }
 
+    // Transient until the next regular checkpoint. Streaming must not cause extra history writes.
+    internal void Observe(TurnDiagnostics metrics)
+    {
+        lock (_gate)
+            _record = _record with { Result = _record.Result with { Diagnostics = metrics } };
+    }
+
     internal bool TrySeal()
     {
         lock (_gate)

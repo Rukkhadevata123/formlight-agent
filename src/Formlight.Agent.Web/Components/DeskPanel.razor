@@ -1,0 +1,38 @@
+@inject DeskInterop Browser
+
+<div class="shade" @onclick="Dismiss"></div>
+<section @ref="_element" class="panel @Css" role="@Role" aria-modal="true" aria-label="@Title" tabindex="-1">
+    <header><h2>@Title</h2><button type="button" class="icon-button" aria-label="关闭" @onclick="Dismiss"><Icon Name="close"/></button></header>
+    @ChildContent
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Css { get; set; }
+    [Parameter] public string Role { get; set; } = "dialog";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter, EditorRequired] public EventCallback Closed { get; set; }
+    private ElementReference _element;
+    private bool _closing;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await Browser.FocusPanelAsync(_element);
+    }
+
+    private async Task Dismiss()
+    {
+        if (await ExitAsync())
+            await Closed.InvokeAsync();
+    }
+
+    internal async Task<bool> ExitAsync()
+    {
+        if (_closing)
+            return false;
+        _closing = true;
+        await Browser.ExitPanelAsync(_element);
+        return true;
+    }
+}

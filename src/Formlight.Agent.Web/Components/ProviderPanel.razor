@@ -1,8 +1,6 @@
 @inject AgentDesk Desk
 
-<div class="shade" @onclick="Close"></div>
-<section class="panel" role="dialog" aria-modal="true" aria-label="模型提供方" @onkeydown="Escape">
-    <header><h2>模型提供方</h2><button class="icon-button" aria-label="关闭" @onclick="Close"><Icon Name="close"/></button></header>
+<DeskPanel @ref="_panel" Title="模型提供方" Closed="Close">
     <p>使用 Responses API。切换提供方后，下一轮会把当前对话的历史片段发送给所选服务。</p>
     @foreach (var item in Providers.Where(p => p.Primary))
     {
@@ -56,9 +54,9 @@
             <label><input type="checkbox" @bind="_allowFile" required /> 同意以 0600 权限保存独立明文密钥文件。删除配置后文件仍会保留。</label>
         }
         @if (_error is not null) { <p role="alert">@_error</p> }
-        <footer><button type="button" @onclick="Close">取消</button><button type="submit" class="primary">保存并使用</button></footer>
+        <footer><button type="button" @onclick="Cancel">取消</button><button type="submit" class="primary">保存并使用</button></footer>
     </form>
-</section>
+</DeskPanel>
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
@@ -104,15 +102,18 @@
         }
     }
 
-    private Task Escape(KeyboardEventArgs e)
-    {
-        return e.Key == "Escape" ? Close() : Task.CompletedTask;
-    }
+    private DeskPanel _panel = default!;
 
     private Task Close()
     {
         _key = "";
         return Closed.InvokeAsync(null);
+    }
+
+    private async Task Cancel()
+    {
+        if (await _panel.ExitAsync())
+            await Close();
     }
 
     private void Rotate(ProviderChoice provider)
@@ -158,7 +159,10 @@
         try
         {
             Desk.Providers.Save(_id, _address, _model, _key, _replace, _allowFile);
-            await Closed.InvokeAsync(_id);
+            _key = "";
+            _field++;
+            if (await _panel.ExitAsync())
+                await Closed.InvokeAsync(_id);
         }
         catch (InvalidDataException error) { _error = error.Message; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)

@@ -11,6 +11,7 @@
             <strong>@Tool.Name</strong><span class="argument">@Tool.Summary</span>
         }
         <small class="@(Tool.Pending ? "accent" : Tool.Attention ? "danger" : "success")">@Tool.Status</small>
+        @if (Tool.Exchange.DurationMs is { } ms) { <small class="tool-time">@TurnDetails.Time(ms)</small> }
         <Icon Name="down" />
     </summary>
     <div class="output">

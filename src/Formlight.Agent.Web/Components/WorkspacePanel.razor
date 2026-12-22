@@ -2,9 +2,7 @@
 @inject AgentDesk Desk
 @implements IDisposable
 
-<div class="shade" @onclick="Closed"></div>
-<section class="panel workspaces" role="dialog" aria-modal="true" aria-label="选择工作区" @onkeydown="Escape">
-    <header><h2>选择工作区</h2><button class="icon-button" aria-label="关闭" @onclick="Closed"><Icon Name="close" /></button></header>
+<DeskPanel @ref="_panel" Title="选择工作区" Css="workspaces" Closed="Closed">
     @if (Bound && Desk.Options.Workspaces.Find(Current) is { } bound)
     {
         <p>原对话与后台任务仍绑定 <strong>@bound.Root</strong>。选择目录后将新建对话。</p>
@@ -64,7 +62,7 @@
         }
         @if (!Matches().Any()) { <p>没有匹配的工作区。</p> }
     </div>
-</section>
+</DeskPanel>
 
 @code {
     [Parameter] public string Current { get; set; } = "";
@@ -92,10 +90,7 @@
         _folders = null;
     }
 
-    private Task Escape(KeyboardEventArgs e)
-    {
-        return e.Key == "Escape" ? Closed.InvokeAsync() : Task.CompletedTask;
-    }
+    private DeskPanel _panel = default!;
 
     private void Browse()
     {
@@ -139,7 +134,7 @@
         return Run(async token =>
         {
             var selected = await Desk.RegisterAsync(preview, token);
-            if (!token.IsCancellationRequested)
+            if (!token.IsCancellationRequested && await _panel.ExitAsync())
                 await Chosen.InvokeAsync(selected.Id);
         });
     }

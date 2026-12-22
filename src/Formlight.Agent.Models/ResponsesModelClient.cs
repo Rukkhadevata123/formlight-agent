@@ -18,6 +18,7 @@ public sealed class ResponsesModelClient : IModelClient
     private readonly string _model;
     private readonly int _maxInputTokens;
     private readonly int _maxOutputTokens;
+    private readonly string _apiKey;
 
     /// <summary>Configured effort for this turn. A null value omits the request parameter.</summary>
     public string? ReasoningEffort { get; }
@@ -35,6 +36,7 @@ public sealed class ResponsesModelClient : IModelClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
+        _apiKey = apiKey;
         TokenLimits.Validate(maxInputTokens, maxOutputTokens);
         if (!endpoint.IsAbsoluteUri || endpoint.Scheme != Uri.UriSchemeHttps ||
             endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
@@ -92,11 +94,13 @@ public sealed class ResponsesModelClient : IModelClient
     {
         token.ThrowIfCancellationRequested();
         var options = CreateOptions(request);
-        InputTokenEstimate.Check(ModelReaderWriter.Write(options), _maxInputTokens, token);
+        yield return InputTokenEstimate.Check(ModelReaderWriter.Write(options), _maxInputTokens, token);
         await using var stream = await _client.CreateResponseStreamingAsync(options, token);
         var state = new ResponsesStream();
+        var published = new PublishedReasoning(_apiKey);
         await foreach (var update in stream.WithCancellation(token))
         {
+            published.Observe(update);
             if (update is StreamingResponseIncompleteUpdate incomplete)
             {
                 var result = incomplete.Response;
@@ -110,9 +114,8 @@ public sealed class ResponsesModelClient : IModelClient
                 };
                 if (!state.HasText && reason != "content_filter" && result.GetOutputText() is { Length: > 0 } draft)
                     yield return new TextDelta(draft);
-                var usage = result.Usage;
-                yield return new ResponseIncomplete(reason,
-                    usage is null ? null : new TokenUsage(usage.InputTokenCount, usage.OutputTokenCount), _maxOutputTokens);
+                yield return new ResponseIncomplete(reason, Usage(result.Usage), _maxOutputTokens,
+                    published.Report(result, reason == "content_filter"));
                 yield break;
             }
             if (update is StreamingResponseCompletedUpdate completed)
@@ -121,10 +124,8 @@ public sealed class ResponsesModelClient : IModelClient
                 state.Verify(result);
                 if (!state.HasText && result.GetOutputText() is { Length: > 0 } text)
                     yield return new TextDelta(text);
-                var usage = result.Usage;
-                yield return new ResponseCompleted(
-                    usage is null ? null : new TokenUsage(usage.InputTokenCount, usage.OutputTokenCount),
-                    new Continuation(this, [.. options.InputItems, .. result.OutputItems]));
+                yield return new ResponseCompleted(Usage(result.Usage),
+                    new Continuation(this, [.. options.InputItems, .. result.OutputItems]), published.Report(result));
                 continue;
             }
             foreach (var item in state.Append(update))
@@ -134,6 +135,15 @@ public sealed class ResponsesModelClient : IModelClient
                     : item;
             }
         }
+    }
+
+    private static TokenUsage? Usage(ResponseTokenUsage? usage)
+    {
+        // The SDK initializes missing detail counters to zero. Do not report those as measured hits.
+        return usage is null ? null : new TokenUsage(usage.InputTokenCount, usage.OutputTokenCount,
+            usage.InputTokenDetails?.CachedTokenCount is > 0 and var read ? read : null,
+            usage.InputTokenDetails?.CacheWriteTokenCount is > 0 and var written ? written : null,
+            usage.OutputTokenDetails?.ReasoningTokenCount is > 0 and var reasoning ? reasoning : null);
     }
 
     private CreateResponseOptions CreateOptions(ModelRequest request)
@@ -208,7 +218,10 @@ public sealed class ResponsesModelClient : IModelClient
             foreach (var item in previous.Items)
                 options.InputItems.Add(item);
             foreach (var exchange in request.History[^1].Exchanges)
-                options.InputItems.Add(ResponseItem.CreateFunctionCallOutputItem(exchange.Call.Id, ModelOutput(exchange.Result)));
+            {
+                options.InputItems.Add(ResponseItem.CreateFunctionCallOutputItem(exchange.Call.Id,
+                    ModelOutput(exchange, request, request.History.Length - 1)));
+            }
         }
         foreach (var instruction in request.Instructions.Where(i => i.RequestNumber == request.Number))
             options.InputItems.Add(ResponseItem.CreateUserMessageItem(instruction.Text));
@@ -222,14 +235,25 @@ public sealed class ResponsesModelClient : IModelClient
     }
 
     // Bound long logs without losing the execution envelope, receipt or process exit status.
-    private static string ModelOutput(ToolResult result)
+    private static string ModelOutput(ToolExchange exchange, ModelRequest request, int stepIndex)
     {
+        var result = exchange.Result;
         var text = result.Content;
-        if (text.Length <= 8192 || !text.StartsWith('{'))
+        var patch = exchange.Call.Name == "apply_patch" && result.Status == ToolStatus.Completed;
+        if (!text.StartsWith('{') || !patch && text.Length <= 8192)
             return text;
         var root = System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject();
         if (root["data"] is System.Text.Json.Nodes.JsonObject data)
         {
+            if (patch && data["commit"]?["state"]?.GetValue<string>() == "Committed" &&
+                data["commit"]?["cleanupIncomplete"]?.GetValue<bool>() == false &&
+                data["diff"]?.GetValue<string>() is { Length: > 0 } diff && MatchesPreview(exchange, request, stepIndex, diff))
+            {
+                data.Remove("diff");
+                data["diffMatchesPreview"] = true;
+            }
+            if (text.Length <= 8192)
+                return data.ContainsKey("diffMatchesPreview") ? root.ToJsonString() : text;
             foreach (var name in new[] { "stdout", "stderr", "content", "diff" })
             {
                 if (data[name]?.GetValue<string>() is { Length: > 4096 } value)
@@ -244,18 +268,34 @@ public sealed class ResponsesModelClient : IModelClient
         return root.ToJsonString();
     }
 
+    // An intervening edit can change the actual diff even when the submitted patch text is identical.
+    private static bool MatchesPreview(ToolExchange commit, ModelRequest request, int stepIndex, string diff)
+    {
+        var preview = request.History.Take(stepIndex).SelectMany(s => s.Exchanges)
+            .LastOrDefault(e => e.Call.Name == "apply_patch");
+        if (preview?.Result.Status != ToolStatus.Completed || !preview.Result.Content.StartsWith('{'))
+            return false;
+        var previous = JsonElement.Parse(preview.Call.Arguments);
+        var current = JsonElement.Parse(commit.Call.Arguments);
+        var root = JsonElement.Parse(preview.Result.Content);
+        return previous.GetProperty("dry_run").GetBoolean() && !current.GetProperty("dry_run").GetBoolean()
+            && previous.GetProperty("patch").GetString() == current.GetProperty("patch").GetString()
+            && root.GetProperty("data").GetProperty("diff").ValueEquals(diff);
+    }
+
     private static string SummaryInput(ModelRequest request)
     {
         var input = new StringBuilder(request.Prompt).AppendLine();
         foreach (var instruction in request.Instructions)
             input.Append("User correction: ").AppendLine(instruction.Text);
         input.AppendLine("Repository evidence:");
-        foreach (var step in request.History)
+        foreach (var (index, step) in request.History.Index())
         {
-            foreach (var (call, result) in step.Exchanges)
+            foreach (var exchange in step.Exchanges)
             {
+                var (call, result) = exchange;
                 input.Append(call.Name).Append(' ').AppendLine(call.Arguments);
-                input.Append(result.Status).Append(' ').AppendLine(ModelOutput(result));
+                input.Append(result.Status).Append(' ').AppendLine(ModelOutput(exchange, request, index));
             }
         }
         return input.ToString();

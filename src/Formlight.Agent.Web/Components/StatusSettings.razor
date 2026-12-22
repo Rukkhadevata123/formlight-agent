@@ -1,0 +1,69 @@
+<DeskPanel @ref="_panel" Title="自定义状态栏" Css="settings" Closed="Cancel">
+    <p>选择常用信息并调整顺序。偏好保存在当前浏览器，窄屏优先显示状态和输入预算。</p>
+    <div class="presets">
+        @foreach (var (name, preset) in StatusLayout.Presets)
+        {
+            <button aria-pressed="@(_fields.SequenceEqual(preset) ? "true" : "false")" @onclick="() => _fields = [.. preset]">@name</button>
+        }
+    </div>
+    <StatusBar Fields="_fields" Details="Details" Preview="true" Active="Active" Jobs="Jobs"/>
+    <div class="field-heading"><strong>显示字段</strong><button class="accent" @onclick="() => _fields = [.. StatusLayout.Daily]">恢复默认</button></div>
+    @foreach (var field in _fields.Concat(StatusLayout.Labels.Keys.Except(_fields)).ToArray())
+    {
+        var index = _fields.IndexOf(field);
+        var name = StatusLayout.Labels[field];
+        <div class="field-row" @key="field" data-field="@field">
+            <label>
+                <input type="checkbox" checked="@(index >= 0)" disabled="@(index >= 0 && _fields.Count == 1)" @onchange="() => Toggle(field)" />
+                @name
+            </label>
+            @if (index >= 0)
+            {
+                <button class="icon-button move-up" aria-label="上移 @name" disabled="@(index == 0)" @onclick="() => Move(field, -1)"><Icon Name="up"/></button>
+                <button class="icon-button move-down" aria-label="下移 @name" disabled="@(index == _fields.Count - 1)" @onclick="() => Move(field, 1)"><Icon Name="down"/></button>
+            }
+        </div>
+    }
+    <footer><button @onclick="Dismiss">取消</button><button class="primary" @onclick="Save">保存布局</button></footer>
+</DeskPanel>
+
+@code {
+    [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<string> Fields { get; set; } = [];
+    [Parameter] public ActiveView? Active { get; set; }
+    [Parameter] public int Jobs { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+    [Parameter] public EventCallback<string[]> Saved { get; set; }
+    private List<string> _fields = [];
+    private DeskPanel _panel = default!;
+
+    protected override void OnInitialized() => _fields = [.. Fields];
+
+    private void Toggle(string field)
+    {
+        if (!_fields.Contains(field))
+            _fields.Add(field);
+        else if (_fields.Count > 1)
+            _fields.Remove(field);
+    }
+
+    private void Move(string field, int offset)
+    {
+        var from = _fields.IndexOf(field);
+        var to = from + offset;
+        if (from >= 0 && to >= 0 && to < _fields.Count)
+            (_fields[from], _fields[to]) = (_fields[to], _fields[from]);
+    }
+
+    private async Task Dismiss()
+    {
+        if (await _panel.ExitAsync())
+            await Cancel.InvokeAsync();
+    }
+
+    private async Task Save()
+    {
+        if (await _panel.ExitAsync())
+            await Saved.InvokeAsync([.. _fields]);
+    }
+}

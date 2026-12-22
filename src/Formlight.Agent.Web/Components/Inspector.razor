@@ -11,9 +11,9 @@
                 <div class="activity-list">
                     @foreach (var call in Details.Calls)
                     {
-                        <button @key="call.Anchor" class="activity" data-reveal="@call.Anchor" title="@call.Summary">
+                        <button @key="call.Anchor" class="activity" data-reveal="@call.Anchor" title="@(call.Name == "read_file" ? call.Argument : call.Summary)">
                             <Icon Name="@call.Icon"/>
-                            <span>@(call.Name == "read_file" ? call.Summary : call.Name)</span>
+                            <span>@(call.Name == "read_file" ? Path.GetFileName(call.Argument) : call.Name)</span>
                             <small class="@(call.Attention ? "danger" : call.Pending ? "accent" : "")">@call.Status</small>
                         </button>
                     }
@@ -30,10 +30,17 @@
                     {
                         var path = file.Summary.MoveTo ?? file.Summary.Path;
                         <button class="file-row" data-reveal="@call.Anchor" title="@path">
-                            <Icon Name="file" /><span>@path</span><PatchCount Stats="file.Statistics" />
+                            <Icon Name="file" /><span>@Path.GetFileName(path)</span><PatchCount Stats="file.Statistics" />
                         </button>
                     }
                 }
+            </section>
+        }
+        @if (Details.LastRequest?.Input is { } estimate)
+        {
+            <section class="context-info">
+                <h2><Icon Name="dash"/>上下文 <button class="inspect-request" @onclick="Inspect">查看明细</button></h2>
+                <InputBudget Input="estimate"/>
             </section>
         }
         <section>
@@ -46,9 +53,14 @@
             {
                 <small>尚无完整用量</small>
             }
-            @if ((Details.Record.Result.Partial?.Usage ?? Details.Record.Result.Steps.LastOrDefault()?.Usage) is { } last)
+            @if (Details.LastReport is { } report)
             {
-                <div class="kv"><span>最近一次回报</span><span>↑ @last.Input.ToString("N0")　↓ @last.Output.ToString("N0")</span></div>
+                var last = report.Usage;
+                <div class="kv"><span>最近回报 · 第 @report.Number 次</span><span>↑ @last.Input.ToString("N0")　↓ @last.Output.ToString("N0")</span></div>
+                @if (last.CachedInput is { } cached)
+                {
+                    <div class="kv"><span>其中缓存命中</span><span>@cached.ToString("N0")</span></div>
+                }
             }
         </section>
         <section>
@@ -62,8 +74,13 @@
             <div class="kv"><span>模型</span><span>@Details.Record.Model</span></div>
             <div class="kv"><span>思考设置</span><span>@(Details.Record.ReasoningEffort ?? "未指定")</span></div>
             <div class="kv"><span>模式</span><span>@(Details.Record.Editing ? "编辑" : "问答")</span></div>
-            <div class="kv"><span>模型请求</span><span>@Details.Record.Result.RequestNumber 次</span></div>
+            <div class="kv"><span>模型请求</span><span>@Details.RequestCount 次</span></div>
+            @if (Details.Record.Result.Diagnostics?.DurationMs is { } ms)
+            {
+                <div class="kv"><span>本轮耗时</span><span>@TurnDetails.Time(ms)</span></div>
+            }
             <div class="kv"><span>开始时间</span><span>@Details.Record.StartedAt.ToLocalTime().ToString("MM-dd HH:mm:ss")</span></div>
+            <button class="inspect-request" @onclick="Inspect">核对请求与回报 <Icon Name="info"/></button>
         </section>
     </div>
 </aside>
@@ -72,4 +89,5 @@
     [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
     [Parameter, EditorRequired] public string Root { get; set; } = "";
     [Parameter] public EventCallback Close { get; set; }
+    [Parameter] public EventCallback Inspect { get; set; }
 }

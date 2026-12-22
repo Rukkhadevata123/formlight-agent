@@ -1,5 +1,6 @@
 # Requires Chrome. Use a private browser profile and a simulated Responses transport.
-param([string]$Screenshots, [string]$Chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe")
+param([string]$Screenshots, [string]$Chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+    [ValidateSet('Release','Debug')][string]$Configuration = 'Release')
 $ErrorActionPreference = 'Stop'
 $fixture = [IO.Directory]::CreateTempSubdirectory('formlight-browser-')
 $clients = [Collections.Generic.List[object]]::new()
@@ -104,7 +105,7 @@ try {
     $port = $listener.LocalEndpoint.Port
     $listener.Stop()
     $url = "http://127.0.0.1:$port/"
-    $dll = (Resolve-Path "$PSScriptRoot/../tests/Formlight.Agent.Checks/bin/Release/net11.0/Formlight.Agent.Checks.dll").Path
+    $dll = (Resolve-Path "$PSScriptRoot/../tests/Formlight.Agent.Checks/bin/$Configuration/net11.0/Formlight.Agent.Checks.dll").Path
     $web = Start-TestProcess dotnet @($dll,'--browser-fixture',"$port")
     $errors = $web.StandardError.ReadToEndAsync()
     do {
@@ -160,6 +161,10 @@ try {
     Wait-PageState $a "!!document.querySelector('.manage')"
     Wait-PageState $a "!!document.querySelector('.choose-first') && !document.querySelector('textarea')"
     Save-View $a 'empty'
+    $null = Invoke-Page $a "document.querySelector('.workspace-picker').click()"
+    Wait-PageState $a "!!document.querySelector('.workspaces')"
+    $null = Invoke-Page $a "window.workspacesClosed=false;document.querySelector('.workspaces').addEventListener('animationend',e=>{if(e.animationName==='panel-out')window.workspacesClosed=true});document.querySelector('.shade').click()"
+    Wait-PageState $a "window.workspacesClosed && !document.querySelector('.workspaces')"
     $root = Join-Path $fixture.FullName 'demo-project'
     $second = Join-Path $fixture.FullName 'other/demo-project'
     Select-Workspace $a $root
@@ -173,9 +178,9 @@ for (const [id,value] of Object.entries({'provider-id':'example',endpoint:'https
 document.querySelector('.panel input[type=checkbox]')?.click();
 document.querySelector('.panel form').requestSubmit()
 '@
-    Wait-PageState $a "!document.querySelector('.panel') && !!document.querySelector('.picker option[value*=example]')"
+    Wait-PageState $a "!document.querySelector('.panel') && document.querySelector('.model-picker.picker')?.dataset.choice.includes('example')"
     $config = Join-Path $fixture.FullName settings.json
-    $cli = "$PSScriptRoot/../src/Formlight.Agent.Cli/bin/Release/net11.0/Formlight.Agent.Cli.dll"
+    $cli = "$PSScriptRoot/../src/Formlight.Agent.Cli/bin/$Configuration/net11.0/Formlight.Agent.Cli.dll"
     $providers = dotnet $cli providers --settings $config | ConvertFrom-Json
     if ($providers.id -ne 'example' -or (Get-Content $config -Raw).Contains('browser-fixture')) { throw 'Secret or registry mismatch' }
     Save-View $a 'welcome'
@@ -184,8 +189,10 @@ document.querySelector('.panel form').requestSubmit()
     $null = Invoke-Page $a "document.querySelector('.manage').click()"
     Wait-PageState $a "document.querySelectorAll('.provider-row').length === 1 && document.querySelector('#key').value === ''"
     Save-View $a 'providers'
+    $null = Invoke-Page $a "window.panelClosed=false;document.querySelector('.panel').addEventListener('animationend',e=>{if(e.animationName==='panel-out')window.panelClosed=true});true"
     $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
     Wait-PageState $a "!document.querySelector('.panel')"
+    if (!(Invoke-Page $a 'window.panelClosed')) { throw 'Provider dialog was removed without an exit animation' }
     'PASS login, foreign origin rejection and provider shared with CLI'
     Send-Prompt $a
     Wait-PageState $a "location.pathname.length>30 && !!document.querySelector('.cancel') && !!document.querySelector('.tool')"
@@ -450,32 +457,85 @@ function changeField(name,value,event='change') {
 changeField('model-id','alternate');
 changeField('efforts','none,low,high','input');
 '@
-    Wait-PageState $a "!!document.querySelector('[name=default-effort] option[value=low]')"
-    $null = Invoke-Page $a "changeField('default-effort','low');document.querySelector('.model-editor form').requestSubmit()"
+    Wait-PageState $a "!!document.querySelector('.choice-menu.default-effort [data-value=low]')"
+    $null = Invoke-Page $a "document.querySelector('button.default-effort').click()"
+    Wait-PageState $a "!!document.querySelector('.default-effort:popover-open')"
+    $null = Invoke-Page $a "document.querySelector('.default-effort [data-value=low]').click()"
+    Wait-PageState $a "document.querySelector('button.default-effort').dataset.choice==='low'"
+    $null = Invoke-Page $a "document.querySelector('.model-editor form').requestSubmit()"
     Wait-PageState $a "document.querySelectorAll('.model-list button').length===3 && !document.querySelector('[name=model-id]:enabled')"
     Save-View $a 'models'
     $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
-    Wait-PageState $a "!!document.querySelector('.model-picker option[value*=alternate]') && !document.querySelector('.panel')"
-    $null = Invoke-Page $a "var sel=document.querySelector('.model-picker select');sel.selectedIndex=1;sel.dispatchEvent(new Event('change',{bubbles:true}));true"
-    Wait-PageState $a "!!document.querySelector('.effort option[value=high]')"
-    $null = Invoke-Page $a "var effort=document.querySelector('.effort select');effort.value='high';effort.dispatchEvent(new Event('change',{bubbles:true}));true"
+    Wait-PageState $a "!!document.querySelector('.choice-menu.model-picker button[data-value*=alternate]') && !document.querySelector('.panel')"
+    $null = Invoke-Page $a "document.querySelector('button.model-picker').click()"
+    Wait-PageState $a "!!document.querySelector('.model-picker:popover-open')"
+    Save-View $a 'model-menu'
+    $null = Invoke-Page $a "document.querySelector('.model-picker button[data-value*=alternate]').click()"
+    Wait-PageState $a "!!document.querySelector('.choice-menu.effort button[data-value=high]')"
+    $null = Invoke-Page $a "document.querySelector('button.effort').click()"
+    Wait-PageState $a "!!document.querySelector('.effort:popover-open')"
+    Save-View $a 'effort-menu'
+    $null = Invoke-Page $a "document.querySelector('.effort button[data-value=high]').click()"
+    Wait-PageState $a "document.querySelector('button.effort').dataset.choice==='high'"
+    Wait-PageState $a "Array.from(document.querySelectorAll('.toolbar .picker')).every(p=>p.querySelector('.icon:last-child').getBoundingClientRect().left - p.querySelector('.choice-title').getBoundingClientRect().right <= 8)"
     Send-Prompt $a 'model-check 核实当前项目的入口'
     Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('Received alternate / high') && document.querySelector('.turn-effort')?.innerText==='high'"
     if (!(Invoke-Page $a "document.querySelector('.output').textContent.includes('A different entry point.')")) { throw 'Same-name workspace cross-read' }
     $null = Invoke-BrowserCommand $a Page.reload
-    Wait-PageState $a "document.querySelector('.turn-effort')?.innerText==='high' && document.querySelector('.effort select')?.value===''"
+    Wait-PageState $a "document.querySelector('.turn-effort')?.innerText==='high' && document.querySelector('button.effort')?.dataset.choice===''"
     Send-Prompt $a 'model-check 使用默认设置'
     Wait-PageState $a "document.querySelector('article:last-child .prose')?.innerText.includes('Received alternate / low') && document.querySelector('.turn-effort')?.innerText==='high'"
     Save-View $a 'effort'
+    Wait-PageState $a "document.querySelectorAll('article .reasoning:not([open])').length===2 && !document.body.textContent.includes('not-for-display')"
+    $null = Invoke-Page $a "document.querySelector('article:last-child .reasoning summary').click()"
+    Wait-PageState $a "document.querySelector('article:last-child .reasoning[open]')?.innerText.includes('已核对入口文件')"
+    $null = Invoke-Page $a "document.querySelector('article:first-child .request-link').click()"
+    Wait-PageState $a "document.querySelectorAll('.effort-report strong').length===3 && [...document.querySelectorAll('.effort-report strong')].every(el=>el.textContent==='high')"
+    Wait-PageState $a "document.querySelector('.request-panel').innerText.includes('1,250') && document.querySelector('.request-panel').innerText.includes('87') && document.querySelector('.request-panel progress').max===272000"
+    Save-View $a 'diagnostics'
+    $null = Invoke-Page $a "document.querySelector('.request-tabs button').click()"
+    Wait-PageState $a "document.querySelector('.effort-report strong:last-child') && document.querySelector('.effort-report').innerText.includes('未回报') && !!document.querySelector('.tool-time')"
+    $null = Invoke-Page $a "document.querySelector('.request-panel header button').click()"
+    Wait-PageState $a "!document.querySelector('.panel')"
+    'PASS historical request diagnostics, missing echo, public summary, cache and timing'
+    $null = Invoke-Page $a "document.querySelector('.configure-status').click()"
+    Wait-PageState $a "!!document.querySelector('.settings .sample')"
+    $null = Invoke-Page $a "document.querySelector('.presets button:last-child').click()"
+    Wait-PageState $a "document.querySelectorAll('.sample .status-field').length===11"
+    $null = Invoke-Page $a "document.querySelector('.field-row[data-field=requests] .move-up').click()"
+    Wait-PageState $a "document.querySelector('.sample .status-field').dataset.field==='requests'"
+    $null = Invoke-Page $a "document.querySelector('.field-row[data-field=jobs] input').click()"
+    Wait-PageState $a "!document.querySelector('.sample [data-field=jobs]')"
+    Save-View $a 'status-settings'
+    $null = Invoke-Page $a "document.querySelector('.settings .primary').click()"
+    Wait-PageState $a "!document.querySelector('.settings') && localStorage.getItem('formlight.status.fields')?.includes('requests')"
+    $null = Invoke-BrowserCommand $a Page.reload
+    Wait-PageState $a "document.querySelector('.status-line .status-field')?.dataset.field==='requests' && document.querySelector('[data-field=cache]')?.innerText.includes('50%') && !document.querySelector('.status-line [data-field=jobs]')"
+    Save-View $a 'diagnostic-layout'
+    'PASS status presets, reordering, field visibility and persistence after reload'
     $null = Invoke-BrowserCommand $b Page.navigate @{url=(Invoke-Page $a 'location.href')}
     Wait-PageState $b "!!document.querySelector('.effort') && document.querySelector('.send').getBoundingClientRect().right<=innerWidth"
     Save-View $b 'effort-mobile'
+    Wait-PageState $b "document.querySelector('[data-field=cache]').offsetWidth===0 && !!document.querySelector('[data-field=input]').offsetWidth"
+    $null = Invoke-Page $b "document.querySelector('button.effort').click()"
+    Wait-PageState $b "!!document.querySelector('.effort:popover-open') && document.querySelector('.effort:popover-open').getBoundingClientRect().right<=innerWidth"
+    Save-View $b 'effort-mobile-menu'
+    $null = Invoke-BrowserCommand $b Input.dispatchKeyEvent @{type='keyDown';key='Escape';code='Escape';windowsVirtualKeyCode=27}
+    $null = Invoke-BrowserCommand $b Input.dispatchKeyEvent @{type='keyUp';key='Escape';code='Escape';windowsVirtualKeyCode=27}
+    Wait-PageState $b "!document.querySelector('.choice-menu:popover-open')"
+    $null = Invoke-Page $b "document.querySelector('[data-field=input]').click()"
+    Wait-PageState $b "!!document.querySelector('.request-panel') && document.documentElement.scrollWidth<=innerWidth"
+    Save-View $b 'diagnostics-mobile'
+    $null = Invoke-Page $b "document.querySelector('.shade').click()"
+    Wait-PageState $b "!document.querySelector('.panel')"
     'PASS same-name checkout, alternate model, per-turn effort, provider default and immutable history'
     $null = Invoke-BrowserCommand $a Page.bringToFront
-    $null = Invoke-Page $a "var override=document.querySelector('.effort select');override.value='high';override.dispatchEvent(new Event('change',{bubbles:true}));true"
+    $null = Invoke-Page $a "document.querySelector('button.effort').click()"
+    Wait-PageState $a "!!document.querySelector('.effort:popover-open')"
+    $null = Invoke-Page $a "document.querySelector('.effort button[data-value=high]').click()"
     Wait-PageState $a "document.querySelector('.compact-effort')?.textContent==='high'"
     $null = Invoke-Page $a "document.querySelector('.new').click()"
-    Wait-PageState $a "!!document.querySelector('.welcome') && document.querySelector('.model-picker select')?.value.includes('demo-model') && !document.querySelector('.effort')"
+    Wait-PageState $a "!!document.querySelector('.welcome') && document.querySelector('button.model-picker')?.dataset.choice.includes('demo-model') && !document.querySelector('.effort')"
     Send-Prompt $a 'model-check 新对话使用提供方默认值'
     Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('Received demo-model / omitted')"
     Wait-PageState $b "document.querySelectorAll('.turn-effort').length===2 && document.querySelector('.turn-effort').textContent==='high'"

@@ -25,7 +25,7 @@ public sealed record ModelRequest(
 public abstract class ModelContinuation;
 
 /// <summary>Token counts reported by the provider for one response.</summary>
-public sealed record TokenUsage(int Input, int Output);
+public sealed record TokenUsage(int Input, int Output, int? CachedInput = null, int? CacheWrite = null, int? ReasoningOutput = null);
 
 /// <summary>A provider-independent part of a single streamed response.</summary>
 public abstract record ModelEvent;
@@ -43,10 +43,12 @@ public sealed record ArgumentsDelta(string Id, string Fragment) : ModelEvent;
 public sealed record CallCompleted(string Id) : ModelEvent;
 
 /// <summary>Signals that the whole response completed successfully.</summary>
-public sealed record ResponseCompleted(TokenUsage? Usage = null, ModelContinuation? Continuation = null) : ModelEvent;
+public sealed record ResponseCompleted(TokenUsage? Usage = null, ModelContinuation? Continuation = null,
+    ProviderReport? Report = null) : ModelEvent;
 
 /// <summary>The provider stopped generation before completing the response. No pending calls are authorized.</summary>
-public sealed record ResponseIncomplete(string? Reason, TokenUsage? Usage, int MaxOutputTokens) : ModelEvent;
+public sealed record ResponseIncomplete(string? Reason, TokenUsage? Usage, int MaxOutputTokens,
+    ProviderReport? Report = null) : ModelEvent;
 
 /// <summary>Visible text from an interrupted stream. This is never an accepted step or provider continuation.</summary>
 public sealed record PartialAnswer(string Text, string? Reason = null, TokenUsage? Usage = null, int? MaxOutputTokens = null);
@@ -70,6 +72,9 @@ public enum TurnStatus
 public sealed record TurnResult(
     TurnStatus Status, int RequestNumber, ImmutableArray<AgentStep> Steps, string? Error = null, PartialAnswer? Partial = null)
 {
+    /// <summary>Unavailable for historical turns without measurements.</summary>
+    public TurnDiagnostics? Diagnostics { get; init; }
+
     /// <summary>Count known usage without presenting an incomplete sum as the total.</summary>
     public (long Input, long Output)? TotalUsage()
     {
@@ -83,4 +88,8 @@ public sealed record TurnResult(
 public sealed record AgentStep(string Text, ImmutableArray<ToolExchange> Exchanges, TokenUsage? Usage = null);
 
 /// <summary>Pairs a tool's result with the exact request that produced it.</summary>
-public sealed record ToolExchange(ToolCall Call, ToolResult Result);
+public sealed record ToolExchange(ToolCall Call, ToolResult Result)
+{
+    /// <summary>Dispatch to completion, including any queue wait. Absent when not executed.</summary>
+    public long? DurationMs { get; init; }
+}

@@ -12,6 +12,33 @@ public sealed class TurnDetails
     internal ToolDisplay[] Calls { get; }
     internal (long Input, long Output)? Usage { get; }
     internal string Status { get; }
+    internal RequestDiagnostics? LastRequest => Record.Result.Diagnostics?.Requests.LastOrDefault();
+    internal (int Number, TokenUsage Usage)? LastReport { get; }
+    internal TokenUsage? LastUsage => LastReport?.Usage;
+    internal string RequestCount => Record.Result.Diagnostics is { } metrics
+        ? $"{Record.Result.RequestNumber}/{metrics.Limit}" : Record.Result.RequestNumber.ToString();
+
+    internal TokenUsage? UsageAt(int number)
+    {
+        return number switch
+        {
+            <= 0 => null,
+            _ when number <= Record.Result.Steps.Length => Record.Result.Steps[number - 1].Usage,
+            _ when number == Record.Result.RequestNumber => Record.Result.Partial?.Usage,
+            _ => null
+        };
+    }
+
+    internal static string Time(long? ms)
+    {
+        return ms switch { null => "—", < 1000 => $"{Math.Max(0, ms.Value)} ms", _ => $"{ms / 1000d:0.0} s" };
+    }
+
+    internal static string Percent(RequestPrepared input)
+    {
+        var percent = 100d * input.EstimatedTokens / input.InputLimit;
+        return percent is > 0 and < 1 ? "<1%" : $"{percent:0.#}%";
+    }
     internal string? Reference => Record.Target.Branch ?? Record.Target.Commit;
     internal string Model { get; }
 
@@ -24,6 +51,14 @@ public sealed class TurnDetails
                 running && index + 1 == record.Result.RequestNumber)).ToArray())];
         Calls = [.. Steps.SelectMany(s => s)];
         Usage = record.Result.TotalUsage();
+        for (var n = record.Result.RequestNumber; n > 0; n--)
+        {
+            if (UsageAt(n) is { } usage)
+            {
+                LastReport = (n, usage);
+                break;
+            }
+        }
         Status = running ? "进行中" : record.NeedsReview ? "待核实" : record.Result.Status switch
         {
             TurnStatus.Completed => "已完成",

@@ -1,0 +1,19 @@
+@if (Report is { Summary: not null } or { PublicText: not null })
+{
+    <details class="reasoning">
+        <summary><Icon Name="brain"/>@(Report.Summary is null ? "思考文本" : "推理摘要")<Icon Name="down"/></summary>
+        <div>
+            @if (Report.Summary is { } summary) { <p>@summary</p> }
+            @if (Report.PublicText is { } text)
+            {
+                @if (Report.Summary is not null) { <small>思考文本</small> }
+                <p>@text</p>
+            }
+            @if (Report.Truncated) { <small>显示内容已截断</small> }
+        </div>
+    </details>
+}
+
+@code {
+    [Parameter] public ProviderReport? Report { get; set; }
+}

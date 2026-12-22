@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace Formlight.Agent.Core;
@@ -50,6 +51,13 @@ public sealed class AgentLoop
 
     private async Task<TurnResult> RunLoopAsync(string prompt, ConversationTurn? turn, CancellationToken cancellationToken)
     {
+        var measurements = new TurnMeasurements(_maxRequests, turn);
+        return measurements.Finish(await RunRequestsAsync(prompt, turn, measurements, cancellationToken));
+    }
+
+    private async Task<TurnResult> RunRequestsAsync(string prompt, ConversationTurn? turn, TurnMeasurements measurements,
+        CancellationToken cancellationToken)
+    {
         var history = ImmutableArray<AgentStep>.Empty;
         ModelContinuation? continuation = null;
         for (var number = 1; number <= _maxRequests; number++)
@@ -59,6 +67,7 @@ public sealed class AgentLoop
                 PriorContext = turn?.Context ?? "",
                 Instructions = turn?.Request(number, history, number == _maxRequests) ?? []
             };
+            measurements.StartRequest();
             Progress?.Invoke(number, null);
             var response = new ModelResponse();
             List<(ToolCall Call, ToolOperation Run)> batch;
@@ -68,6 +77,12 @@ public sealed class AgentLoop
                 await foreach (var update in _model.StreamAsync(request, cancellationToken))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    measurements.Observe(update);
+                    if (update is RequestPrepared)
+                    {
+                        Progress?.Invoke(number, null);
+                        continue;
+                    }
                     if (update is ResponseIncomplete incomplete && response.Completion is null)
                     {
                         var message = incomplete.Reason switch
@@ -122,8 +137,10 @@ public sealed class AgentLoop
                         break;
                     Progress?.Invoke(number, null);
                 }
+                var started = Stopwatch.GetTimestamp();
                 var result = await InvokeAsync(run, call, _tools[call.Name].Definition.MayWrite, cancellationToken);
-                step = step with { Exchanges = step.Exchanges.SetItem(i, new ToolExchange(call, result)) };
+                var completed = new ToolExchange(call, result) { DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds };
+                step = step with { Exchanges = step.Exchanges.SetItem(i, completed) };
                 turn?.Checkpoint(history.Add(step));
                 Progress?.Invoke(number, null);
                 if (result.Status is ToolStatus.Uncertain or ToolStatus.Unavailable or ToolStatus.Cancelled)

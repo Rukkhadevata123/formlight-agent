@@ -1,0 +1,68 @@
+<div class="status-line @(Preview ? "sample" : "")" aria-label="状态栏">
+    @foreach (var field in Fields)
+    {
+        var value = Value(field);
+        if (value is null && !Preview)
+            continue;
+        <button type="button" @key="field" class="status-field" data-field="@field" title="@StatusLayout.Labels[field]"
+                @onclick="Inspect" disabled="@Preview">
+            @switch (field)
+            {
+                case "state":
+                    <i class="dot @(Active is not null ? "accent" : Details.Record.Result.Status == TurnStatus.Completed ? "success" : "danger")"></i>
+                    break;
+                case "time": <Icon Name="clock"/> break;
+                case "requests": <Icon Name="activity"/> break;
+                case "branch": <Icon Name="branch"/> break;
+                case "input": <Icon Name="dash"/> break;
+                case "jobs": <Icon Name="terminal"/> break;
+            }
+            @if (!Preview && field == "time" && Active is not null)
+            {
+                <time data-start="@Details.Record.StartedAt.ToUnixTimeMilliseconds()">@value</time>
+            }
+            else
+            {
+                <span>@(value ?? StatusLayout.Labels[field] + " —")</span>
+            }
+        </button>
+    }
+    @if (!Preview)
+    {
+        @if (Details.Calls.FirstOrDefault(c => c.Attention) is { } attention)
+        {
+            <button class="diagnostic-warning" title="定位到需要检查的工具结果" data-reveal="@attention.Anchor"><Icon Name="warn"/><span>检查工具结果</span></button>
+        }
+        <button class="icon-button configure-status" title="自定义状态栏" aria-label="自定义状态栏" @onclick="Configure"><Icon Name="tune"/></button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<string> Fields { get; set; } = [];
+    [Parameter] public ActiveView? Active { get; set; }
+    [Parameter] public int Jobs { get; set; }
+    [Parameter] public bool Preview { get; set; }
+    [Parameter] public EventCallback Inspect { get; set; }
+    [Parameter] public EventCallback Configure { get; set; }
+
+    private string? Value(string field) => field switch
+    {
+        "state" => Active is null ? Details.Status : Active.Cancelling ? "正在停止" :
+            Details.Calls.Any(c => c.Pending) ? "执行工具" : Active.Draft.Length > 0 ? "正在回答" : "等待模型",
+        "time" => Active is not null ? TurnDetails.Time((long)(DateTimeOffset.UtcNow - Details.Record.StartedAt).TotalMilliseconds)
+            : Details.Record.Result.Diagnostics?.DurationMs is { } ms ? TurnDetails.Time(ms) : null,
+        "requests" => Details.RequestCount + " 次请求",
+        "tokens" => Details.Usage is { } u ? $"↑ {Short(u.Input)}　↓ {Short(u.Output)}" : null,
+        "input" => Details.LastRequest?.Input is { } input ? $"输入 {TurnDetails.Percent(input)}" : null,
+        "cache" => Details.LastUsage is { CachedInput: { } cached, Input: > 0 } last ? $"命中 {100d * cached / last.Input:0.#}%" : null,
+        "tools" => $"{Details.Calls.Length} 次调用",
+        "jobs" => $"后台 {Jobs}",
+        "branch" => Details.Reference,
+        "model" => Details.Model,
+        "effort" => Details.Record.ReasoningEffort is { } effort ? "思考 · " + effort : null,
+        _ => null
+    };
+
+    private static string Short(long count) => count >= 1000 ? $"{count / 1000d:0.#}k" : count.ToString();
+}

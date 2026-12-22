@@ -131,6 +131,82 @@ internal static class ResponsesChecks
             "A new turn inherited provider state.");
     }
 
+    internal static async Task RequestMeasurements()
+    {
+        var message = new
+        {
+            type = "message",
+            id = "m",
+            role = "assistant",
+            content = new[] { new { type = "output_text", text = "Answer.", annotations = Array.Empty<object>() } }
+        };
+        var summary = new
+        {
+            type = "reasoning",
+            id = "rs",
+            encrypted_content = "secret-continuation",
+            summary = new[] { new { type = "summary_text", text = "Summary." } }
+        };
+        var stream = Event(new { type = "response.reasoning_text.delta", item_id = "rs", output_index = 0, content_index = 0, delta = "Public " }) +
+            Event(new { type = "response.reasoning_text.delta", item_id = "rs", output_index = 0, content_index = 0, delta = "dummy-fixture" }) +
+            Event(new { type = "response.output_text.delta", delta = "Answer." }) + Event(new
+            {
+                type = "response.completed",
+                response = new
+                {
+                    status = "completed",
+                    reasoning = new { effort = "low" },
+                    output = new object[] { summary, message },
+                    usage = new
+                    {
+                        input_tokens = 245,
+                        input_tokens_details = new { cached_tokens = 170 },
+                        output_tokens = 71,
+                        output_tokens_details = new { reasoning_tokens = 48 },
+                        total_tokens = 316
+                    }
+                }
+            });
+        var fixture = new ResponseFixture(ToolStream("first", "read_file", ReadFirst), stream);
+        using var http = new HttpClient(fixture);
+        var result = await Loop(http, new RecordingReader(), "chosen-model").RunAsync("Inspect");
+        Expect(result.Status == TurnStatus.Completed && result.Diagnostics is { DurationMs: >= 0, Requests.Length: 2 },
+            $"Missing diagnostics: {result.Error}");
+        var requests = result.Diagnostics!.Requests;
+        Expect(requests[0] is { Report.Effort: null, Input.ToolOutputs: 0, Input.Tools: > 0, Input.Instructions: > 0 } &&
+            result.Steps[0].Exchanges is [{ DurationMs: >= 0 }], "Missing tool timing or a false provider echo.");
+        Expect(requests[1] is
+        {
+            FirstTextMs: >= 0, DurationMs: >= 0, Input.ToolOutputs: > 0, Input.OutputLimit: 512,
+            Input.Effort: "none", Report: { Effort: "low", Summary: "Summary.", PublicText: "Public [redacted]" }
+        } &&
+            result.Steps[1].Usage is { CachedInput: 170, ReasoningOutput: 48, CacheWrite: null } &&
+            result.TotalUsage() == (268, 78), "Lost reasoning, usage, counts or independent effort fields.");
+        Expect(!JsonSerializer.Serialize(result).Contains("secret-continuation", StringComparison.Ordinal),
+            "Exposed opaque reasoning details.");
+        foreach (var (index, body) in fixture.Requests.Index())
+        {
+            Expect(requests[index].Input!.Effort == body.GetProperty("reasoning").GetProperty("effort").GetString(),
+                "Displayed effort differs from the outgoing HTTP body.");
+        }
+    }
+
+    internal static async Task ChangedDiffIsEvidence()
+    {
+        var preview = new ToolExchange(new("preview", "apply_patch", """{"patch":"same","dry_run":true}"""),
+            new(ToolStatus.Completed, """{"data":{"diff":"before","commit":null}}"""));
+        var commit = new ToolExchange(new("commit", "apply_patch", """{"patch":"same","dry_run":false}"""),
+            new(ToolStatus.Completed, """{"data":{"diff":"after","commit":{"state":"Committed","cleanupIncomplete":false}}}"""));
+        var request = new ModelRequest(3, "Inspect", [], [new("", [preview]), new("", [commit])], 0);
+        var fixture = new ResponseFixture(Answer("Done"));
+        using var http = new HttpClient(fixture);
+        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
+        await foreach (var _ in client.StreamAsync(request, CancellationToken.None)) { }
+        var evidence = fixture.Requests.Single().GetProperty("input").GetRawText();
+        Expect(evidence.Contains("after", StringComparison.Ordinal) && !evidence.Contains("diffMatchesPreview", StringComparison.Ordinal),
+            "A changed commit diff cannot be deduplicated just because the patch text matched.");
+    }
+
     internal static async Task ResponsesStopBeforeDispatch()
     {
         var call = Function("a", "read_file", ReadFirst);
@@ -192,6 +268,8 @@ internal static class ResponsesChecks
                 result.TotalUsage() == (55L, 512L),
                 $"Lost partial answer or stop reason: {result.Status} {result.Error}");
             Expect(fixture.Requests.Count == 1 && reader.Started.Count == 0, "Incomplete response authorized a tool or retry.");
+            Expect(result.Diagnostics?.Requests is [{ Input.OutputLimit: 512, DurationMs: >= 0, Report.Effort: null }],
+                "Incomplete response lost its request measurements.");
         }
     }
 

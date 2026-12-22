@@ -1,0 +1,9 @@
+<div class="input-budget">
+    <div><strong>@TurnDetails.Percent(Input)</strong><span>@Input.EstimatedTokens.ToString("N0") / @Input.InputLimit.ToString("N0")</span></div>
+    <progress value="@Input.EstimatedTokens" max="@Input.InputLimit" aria-label="估算输入占用"></progress>
+    <small>本地估算 · 单次输入预算</small>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public RequestPrepared Input { get; set; } = default!;
+}

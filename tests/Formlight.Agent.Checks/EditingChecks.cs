@@ -167,6 +167,16 @@ internal static class EditingChecks
             $"Edit receipts, bounded evidence or secret filtering missing: {trace}");
 
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
+        var recorded = store.Latest().Single();
+        var changes = recorded.Result.Steps.Take(2).Select(step =>
+            JsonElement.Parse(step.Exchanges.Single().Result.Content).GetProperty("data")).ToArray();
+        var sent = JsonElement.Parse(fixture.Requests[2].GetProperty("input").EnumerateArray().Last().GetProperty("output").GetString()!);
+        Expect(changes[0].GetProperty("diff").GetString() == changes[1].GetProperty("diff").GetString() &&
+            !sent.GetProperty("data").TryGetProperty("diff", out _) &&
+            sent.GetProperty("data").GetProperty("commit").GetProperty("state").GetString() == "Committed" &&
+            sent.GetProperty("data").GetProperty("statistics").GetProperty("addedLines").GetInt32() == 1 &&
+            summary.Contains("diffMatchesPreview", StringComparison.Ordinal),
+            "A verified duplicate diff was sent twice or local history lost the original.");
         var id = store.Latest().Single().ConversationId.ToString("N");
         output.GetStringBuilder().Clear();
         File.Delete(key);

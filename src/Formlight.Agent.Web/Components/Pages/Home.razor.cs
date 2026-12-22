@@ -26,7 +26,10 @@ public partial class Home
     private Checkout? Checkout => Desk.Options.Workspaces.Find(_project);
     private Checkout? _selection;
     private string? _nextProject;
-    private bool _choosing;
+    private bool _choosing, _settings;
+    private Guid? _inspected;
+    private string[] _fields = StatusLayout.Daily;
+    private int ActiveJobs => ConversationId is { } id ? Desk.Jobs.ActiveCount(id) : 0;
     private bool _drawer, _collapsed, _managing, _hideDetails, _inspect;
 
     /// <inheritdoc/>
@@ -35,6 +38,33 @@ public partial class Home
         Refresh(reset: true);
         CloseDrawer();
         _watch ??= ObserveAsync(_leaving.Token);
+    }
+
+    /// <inheritdoc/>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && await Browser.ReadFieldsAsync() is { } fields)
+        {
+            _fields = StatusLayout.Validate(fields);
+            StateHasChanged();
+        }
+    }
+
+    private void InspectTurn(Guid id)
+    {
+        _inspected = id;
+    }
+
+    private TurnDetails? FindTurn(Guid id)
+    {
+        return _running?.Record.TurnId == id ? _running : _history.FirstOrDefault(t => t.Record.TurnId == id);
+    }
+
+    private async Task SaveFieldsAsync(string[] fields)
+    {
+        _fields = StatusLayout.Validate(fields);
+        _settings = false;
+        await Browser.WriteFieldsAsync(_fields);
     }
 
     private async Task ObserveAsync(CancellationToken token)
@@ -71,7 +101,8 @@ public partial class Home
             _project = _thread?.Project ?? _nextProject ?? Desk.Options.InitialProject ?? _project;
             _nextProject = null;
             _selection = Checkout;
-            _choosing = false;
+            _choosing = _settings = false;
+            _inspected = null;
             _selected = _thread?.Model
                 ?? _providers.FirstOrDefault(p => p.IsDefault)?.Label;
         }

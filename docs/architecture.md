@@ -40,6 +40,10 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 执行层负责单次调用。Agent 负责决定要给模型哪些结果、是否继续和如何汇报。模型可以提前回答。达到最后一次 Responses 请求时，只给问题、相关上下文和已收集证据，关闭工具，避免把最后的请求也用于查找。
 
+在构造模型输入时，若提交已核实、清理正常，且同轮已有相同补丁的预演，适配器还会比较两次完整 Diff。逐字相同才在提交结果里用 `diffMatchesPreview` 标记省去重复差异。文件统计、变更回执、本地历史和页面上的完整差异都保留。提交时文件状态发生变化导致的差异仍按普通输出处理。
+
+[请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)在循环内使用单调时钟测量耗时，并随已有检查点保存。模型层只提取序列化请求的计数与思考参数、服务端回报和[明确公开的内容](../src/Formlight.Agent.Models/PublishedReasoning.cs)。续接状态由适配器保管，跨轮历史提取不包含这些诊断字段。
+
 ## 4. 在中断后核实结果
 
 [ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在分派前记录意图并暂记 `Uncertain`，取得结果后更新[对话快照](../src/Formlight.Agent.Core/ConversationStore.cs)。若执行结束后进程退出，记录可能停留在待核实状态。先看文件和恢复记录，再决定如何续接。不能据此推断操作没有发生。

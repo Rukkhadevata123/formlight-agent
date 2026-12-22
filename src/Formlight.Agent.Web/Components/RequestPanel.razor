@@ -1,0 +1,88 @@
+<DeskPanel Title="请求诊断" Css="request-panel" Closed="Closed">
+    <p>@Details.Record.Model · @Details.Record.StartedAt.ToLocalTime().ToString("MM-dd HH:mm")</p>
+    <div class="request-tabs" aria-label="本轮模型请求">
+        @for (var i = 1; i <= Result.RequestNumber; i++)
+        {
+            var number = i;
+            <button @key="number" aria-pressed="@(Number == number ? "true" : "false")"
+                    @onclick="() => _selected = number">第 @number 次</button>
+        }
+    </div>
+    @if (Request is null)
+    {
+        <p>这次请求没有诊断记录。仅展示当时保存的用量和设置。</p>
+    }
+    <section>
+        <h3>思考强度</h3>
+        <div class="effort-report">
+            <div>本轮设置<strong>@(Details.Record.ReasoningEffort ?? "未指定")</strong></div>
+            <div>请求体<strong>@(Request?.Input is { } prepared ? prepared.Effort ?? "已省略" : "未记录")</strong></div>
+            <div>服务端回报<strong>@(Request?.Report?.Effort ?? "未回报")</strong></div>
+        </div>
+        @if (Request is { Input: { } input, Report.Effort: { } reported } && input.Effort != reported)
+        {
+            <p class="accent">服务端回报与请求参数不同。</p>
+        }
+        <small>请求体取自 SDK 序列化参数。服务端回报可能只是回显，不能据此推断实际计算量。</small>
+        <ReasoningView Report="Request?.Report"/>
+    </section>
+    @if (Request?.Input is { } budget)
+    {
+        <section>
+            <h3>第 @Number 次输入</h3>
+            <InputBudget Input="budget"/>
+            <div class="breakdown" aria-hidden="true">
+                @foreach (var slice in Breakdown(budget))
+                {
+                    <i style="@($"flex-grow:{slice.Count}")"></i>
+                }
+            </div>
+            <div class="budget-grid">
+                @foreach (var slice in Breakdown(budget))
+                {
+                    <div><i></i>@slice.Name <span>@slice.Count.ToString("N0")</span></div>
+                }
+            </div>
+            <small>包含消息边界及字段开销。独立总结请求中打包的证据计入消息。预留输出 @budget.OutputLimit.ToString("N0") token。</small>
+        </section>
+    }
+    <section>
+        <h3>服务端用量 <small>token</small></h3>
+        <div class="kv"><span>本次输入 / 输出</span><span>@Pair(Usage?.Input, Usage?.Output)</span></div>
+        <div class="kv"><span>缓存读取 / 写入</span><span>@Pair(Usage?.CachedInput, Usage?.CacheWrite)</span></div>
+        <div class="kv"><span>输出中的推理用量</span><span>@(Usage?.ReasoningOutput?.ToString("N0") ?? "—")</span></div>
+        <div class="kv"><span>整轮累计输入 / 输出</span><span>@Pair(Details.Usage?.Input, Details.Usage?.Output)</span></div>
+        <small>缺少数据时显示 —。缓存和推理细分仅列出正值。</small>
+    </section>
+    <section>
+        <h3>本次耗时</h3>
+        <div class="kv"><span>请求准备到首段正文</span><span>@TurnDetails.Time(Request?.FirstTextMs)</span></div>
+        <div class="kv"><span>模型请求</span><span>@TurnDetails.Time(Request?.DurationMs)</span></div>
+        @if (Usage?.Output is { } output && Request?.DurationMs is > 0 and var ms)
+        {
+            <div class="kv"><span>平均输出速度（含等待）</span><span>@((output * 1000d / ms).ToString("N1")) token/s</span></div>
+        }
+        @if (Number > 0 && Details.Steps.Length >= Number)
+        {
+            @foreach (var call in Details.Steps[Number - 1])
+            {
+                <div class="kv"><span>@call.Name · @call.Status</span><span>@TurnDetails.Time(call.Exchange.DurationMs)</span></div>
+            }
+        }
+    </section>
+</DeskPanel>
+
+@code {
+    [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+    private int? _selected;
+    private TurnResult Result => Details.Record.Result;
+    private int Number => _selected ?? Result.RequestNumber;
+    private RequestDiagnostics? Request => Number > 0 ? Result.Diagnostics?.Requests.ElementAtOrDefault(Number - 1) : null;
+    private TokenUsage? Usage => Details.UsageAt(Number);
+
+    private static string Pair(long? a, long? b) => $"{a?.ToString("N0") ?? "—"} / {b?.ToString("N0") ?? "—"}";
+
+    private static (string Name, int Count)[] Breakdown(RequestPrepared b) =>
+        [("工具结果", b.ToolOutputs), ("消息与续接", b.Messages), ("指令", b.Instructions), ("工具定义", b.Tools)];
+}

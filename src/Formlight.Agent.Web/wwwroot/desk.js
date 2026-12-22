@@ -48,11 +48,59 @@ document.addEventListener('click', event => {
     }
 });
 
+function placeMenu(menu) {
+    const anchor = menu.previousElementSibling.getBoundingClientRect();
+    const width = Math.min(innerWidth - 24, menu.classList.contains('model-picker') ? 314 : 246);
+    const above = anchor.top > innerHeight - anchor.bottom;
+    menu.style.width = width + 'px';
+    menu.style.left = Math.max(12, Math.min(innerWidth - width - 12, anchor.left)) + 'px';
+    menu.style.maxHeight = Math.max(96, (above ? anchor.top : innerHeight - anchor.bottom) - 20) + 'px';
+    menu.style.top = above ? 'auto' : anchor.bottom + 7 + 'px';
+    menu.style.bottom = above ? innerHeight - anchor.top + 7 + 'px' : 'auto';
+}
+
+document.addEventListener('beforetoggle', event => {
+    const menu = event.target;
+    if (!menu.matches('.choice-menu') || event.newState !== 'open') return;
+    placeMenu(menu);
+    queueMicrotask(() => {
+        if (menu.matches(':popover-open'))
+            (menu.querySelector('[aria-checked=true]') || menu.querySelector('button'))?.focus({preventScroll: true});
+    });
+}, true);
+
+window.addEventListener('resize', () => {
+    const menu = document.querySelector('.choice-menu:popover-open');
+    if (menu) placeMenu(menu);
+});
+
 document.addEventListener('keydown', event => {
     if (event.isComposing || !document.querySelector('.shell')) return;
+    const menu = document.querySelector('.choice-menu:popover-open');
+    if (menu) {
+        const options = Array.from(menu.querySelectorAll('button'));
+        const i = options.indexOf(document.activeElement);
+        const next = {ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: options.length - 1}[event.key];
+        if (next !== undefined) {
+            event.preventDefault();
+            options[(next + options.length) % options.length].focus();
+        }
+        if (event.key === 'Tab') menu.hidePopover();
+        return;
+    }
     if (event.key === 'Escape') {
-        const overlay = document.querySelector('.shade, .expanded .curtain, .inspecting .curtain');
-        if (overlay && !event.target.closest('.panel:not(.confirm)')) overlay.click();
+        const overlay = document.querySelector('.shade') || document.querySelector('.expanded .curtain, .inspecting .curtain');
+        overlay?.click();
+        return;
+    }
+    const panel = document.querySelector('.panel');
+    if (panel && event.key === 'Tab') {
+        const controls = Array.from(panel.querySelectorAll('button:enabled,input:enabled,a[href]')).filter(el => el.offsetWidth);
+        if (event.shiftKey && (event.target === controls[0] || event.target === panel) ||
+            !event.shiftKey && event.target === controls.at(-1)) {
+            event.preventDefault();
+            (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+        }
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !document.querySelector('.panel')) {
         event.preventDefault();
@@ -78,6 +126,20 @@ document.addEventListener('keydown', event => {
     }
 });
 
+// Tick only the active footer. Streaming updates do not need a second server-side timer.
+let clockTimer;
+function refreshClock() {
+    const clock = document.querySelector('.status-line time[data-start]');
+    if (!clock) {
+        clearInterval(clockTimer);
+        clockTimer = undefined;
+        return;
+    }
+    const elapsed = Math.max(0, Date.now() - Number(clock.dataset.start));
+    if (clock.firstChild) clock.firstChild.nodeValue = (elapsed / 1000).toFixed(1) + ' s';
+    clockTimer ??= setInterval(refreshClock, 1000);
+}
+
 // A missing position means the reader was following the stream. Never persist conversation data.
 const positions = new Map();
 let viewport, thread;
@@ -95,6 +157,7 @@ function followStream() {
 
 const sizeObserver = new ResizeObserver(followStream);
 new MutationObserver(records => {
+    if (!clockTimer && document.querySelector('.status-line time[data-start]')) refreshClock();
     const next = document.querySelector('.scroll');
     const changed = next !== viewport || next?.dataset.thread !== thread;
     if (next !== viewport) {

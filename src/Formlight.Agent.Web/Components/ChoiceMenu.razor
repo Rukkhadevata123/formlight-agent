@@ -1,0 +1,32 @@
+<button type="button" class="picker @Css" popovertarget="@_id" aria-haspopup="menu" aria-label="@Label" title="@Hint"
+        data-choice="@Selected">
+    @if (IconName is not null) { <Icon Name="@IconName"/> }
+    <span class="choice-title">@Caption</span>
+    @if (Compact is not null) { <span class="compact-effort" aria-hidden="true">@Compact</span> }
+    <Icon Name="down"/>
+</button>
+<div popover="auto" id="@_id" class="choice-menu @Css" role="menu" aria-label="@Label">
+    <div class="menu-label">@Label</div>
+    @foreach (var item in Items)
+    {
+        <button type="button" role="menuitemradio" @key="item.Value" aria-checked="@(item.Value == Selected ? "true" : "false")"
+                data-value="@item.Value" popovertarget="@_id" popovertargetaction="hide" @onclick="() => Changed.InvokeAsync(item.Value)">
+            <span><strong>@item.Text</strong>@if (item.Info is not null) { <small>@item.Info</small> }</span>
+            @if (item.Value == Selected) { <Icon Name="check"/> }
+        </button>
+    }
+</div>
+
+@code {
+    public sealed record Choice(string Value, string Text, string? Info = null);
+    [Parameter, EditorRequired] public string Css { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public string? IconName { get; set; }
+    [Parameter] public string? Selected { get; set; }
+    [Parameter, EditorRequired] public string Caption { get; set; } = "";
+    [Parameter] public string? Compact { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<Choice> Items { get; set; } = [];
+    [Parameter] public EventCallback<string> Changed { get; set; }
+    private readonly string _id = $"choices-{Guid.NewGuid():N}";
+}

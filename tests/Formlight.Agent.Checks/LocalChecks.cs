@@ -12,6 +12,8 @@ internal static class LocalChecks
 {
     internal static async Task RunAsync(CancellationToken token)
     {
+        await EditingChecks.InterleaveAsync(token);
+        await EditingChecks.CliAsync(token);
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(token);
         var catalog = await files.CatalogAsync(token);

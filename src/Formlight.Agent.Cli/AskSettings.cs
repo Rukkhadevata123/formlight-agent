@@ -29,11 +29,13 @@ internal sealed record AskSettings(string Protocol, Uri Endpoint, string Model, 
             : throw new InvalidDataException("Expected responses settings with model, apiKeyFile, 2..8 requests and 1..8192 output tokens.");
     }
 
-    internal async Task<ResponsesModelClient> CreateModelAsync(HttpClient http, CancellationToken token)
+    internal async Task<(ResponsesModelClient Model, Func<string, string> Redact)> CreateModelAsync(HttpClient http, CancellationToken token)
     {
         var key = (await File.ReadAllTextAsync(ApiKeyFile, token)).Trim();
-        return string.IsNullOrWhiteSpace(key) || key.Any(char.IsWhiteSpace)
-            ? throw new InvalidDataException("Expected a single API key in the configured file.")
-            : new ResponsesModelClient(http, Endpoint, key, Model, MaxOutputTokens, ReasoningEffort);
+        if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsWhiteSpace))
+            throw new InvalidDataException("Expected a single API key in the configured file.");
+        var model = new ResponsesModelClient(http, Endpoint, key, Model, MaxOutputTokens, ReasoningEffort);
+        var encoded = JsonEncodedText.Encode(key).ToString();
+        return (model, json => json.Replace(encoded, "[redacted]", StringComparison.Ordinal));
     }
 }

@@ -1,0 +1,179 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Formlight.Agent.Core;
+
+/// <summary>Durable observations about a workspace. Never include a session handle or credentials.</summary>
+public sealed record WorkspaceBinding(string ProjectId, string WorkspaceId, string? Branch, string? Commit,
+    string Host, string? DirectoryId = null, string? RepositoryId = null)
+{
+    /// <summary>Verify the Git reference selected by the host during discovery.</summary>
+    public void Verify(string? expectedBranch, string? expectedCommit)
+    {
+        if (expectedBranch is not null && Branch != expectedBranch || expectedCommit is not null && Commit != expectedCommit)
+            throw new InvalidDataException("The workspace Git state does not match the host's selection.");
+    }
+}
+
+/// <summary>An instruction accepted for the next request. Cancellation can prevent its delivery.</summary>
+public sealed record TurnInstruction(int RequestNumber, string Text);
+
+/// <summary>One replayable record of facts, never a queue of work to execute.</summary>
+public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, DateTimeOffset StartedAt,
+    WorkspaceBinding Target, string Prompt, bool Editing, Guid? ReviewedTurn,
+    ImmutableArray<TurnInstruction> Instructions, TurnResult Result)
+{
+    /// <summary>Whether a dispatch lacks a confirmed outcome.</summary>
+    [JsonIgnore]
+    public bool NeedsReview => Result.Steps.Any(s => s.Exchanges.Any(e => e.Result.Status == ToolStatus.Uncertain));
+}
+
+/// <summary>One directory per conversation and one replaceable snapshot per turn in a trusted, private directory.</summary>
+public sealed class ConversationStore(string directory)
+{
+    private readonly string _root = Path.GetFullPath(directory);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        Converters =
+        {
+            new JsonStringEnumConverter<TurnStatus>(allowIntegerValues: false),
+            new JsonStringEnumConverter<ToolStatus>(allowIntegerValues: false)
+        }
+    };
+
+    /// <summary>Read the most recent record of each conversation, without opening a workspace.</summary>
+    public IEnumerable<TurnRecord> Latest()
+    {
+        RejectLink(_root);
+        if (!Directory.Exists(_root))
+            yield break;
+        foreach (var path in Directory.EnumerateDirectories(_root))
+        {
+            if (Guid.TryParseExact(Path.GetFileName(path), "N", out var id) && Recent(id).FirstOrDefault() is { } record)
+                yield return record;
+        }
+    }
+
+    /// <summary>Read snapshots newest first. No execution state is restored.</summary>
+    public IEnumerable<TurnRecord> Recent(Guid id)
+    {
+        var path = PathFor(id);
+        RejectLink(_root);
+        RejectLink(path);
+        if (!Directory.Exists(path))
+            throw new InvalidDataException("Unknown conversation.");
+        var count = Directory.EnumerateFiles(path, "*.json").Count();
+        for (var number = count; number > 0; --number)
+        {
+            var file = FileFor(path, number);
+            RejectLink(file);
+            using var input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var entry = JsonSerializer.Deserialize<TurnRecord>(input, Json);
+            yield return entry is null || entry.ConversationId != id || entry.Sequence != number || entry.TurnId == Guid.Empty
+                ? throw new InvalidDataException("Invalid conversation history.") : entry;
+        }
+    }
+
+    /// <summary>Start a fresh turn, optionally continuing a conversation on a newly opened work session.</summary>
+    public ConversationTurn Begin(WorkspaceBinding target, string prompt, bool editing = false, Guid? resume = null,
+        Guid? reviewedTurn = null, bool confirmWorkspace = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
+        var id = resume ?? Guid.NewGuid();
+        var path = PathFor(id);
+        if (resume.HasValue && !Directory.Exists(path))
+            throw new InvalidDataException("Unknown conversation.");
+        RejectLink(_root);
+        RejectLink(path);
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(path);
+        else
+            Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var leasePath = Path.Combine(path, "writer.lock");
+        RejectLink(leasePath);
+        FileStream lease;
+        try
+        {
+            lease = File.Open(leasePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException error)
+        {
+            throw new InvalidDataException("Cannot reserve conversation. Check for another active turn.", error);
+        }
+
+        try
+        {
+            using var recent = Recent(id).Take(8).GetEnumerator();
+            var last = recent.MoveNext() ? recent.Current : null;
+            if (resume.HasValue != (last is not null))
+                throw new InvalidDataException("Missing or unexpected conversation history.");
+            if (last is not null)
+                VerifyBinding(last.Target, target, confirmWorkspace);
+            if (last?.NeedsReview == true && reviewedTurn != last.TurnId)
+                throw new InvalidDataException($"Unverified tool result. Check history and the workspace before using --reviewed {last.TurnId:N}.");
+            if (last?.NeedsReview != true && reviewedTurn.HasValue)
+                throw new InvalidDataException("Unexpected or stale reviewed turn ID.");
+
+            var context = last is null ? "" : ConversationContext.Build(recent);
+            var entry = new TurnRecord(id, Guid.NewGuid(), (last?.Sequence ?? 0) + 1, DateTimeOffset.UtcNow,
+                target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."));
+            var file = FileFor(path, entry.Sequence);
+            Save(file, entry, replace: false);
+            return new ConversationTurn(lease, entry, context, next => Save(file, next, replace: true));
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    private static void VerifyBinding(WorkspaceBinding saved, WorkspaceBinding current, bool confirmed)
+    {
+        if (saved != current)
+        {
+            var reason = saved.Host != current.Host ? "host" :
+                saved.DirectoryId != current.DirectoryId ? "directory" :
+                saved.RepositoryId != current.RepositoryId ? "repository" :
+                saved.ProjectId != current.ProjectId || saved.WorkspaceId != current.WorkspaceId
+                    ? "project or workspace" : "Git branch or detached commit";
+            throw new InvalidDataException($"Conversation {reason} changed. Reopen the original workspace or start a new conversation.");
+        }
+        if (current.DirectoryId is null && !confirmed)
+            throw new InvalidDataException("Cannot verify the remote directory. Check the selected workspace and use --confirm-workspace.");
+    }
+
+    private static void Save(string file, TurnRecord entry, bool replace)
+    {
+        // Flush a complete sibling before publishing it. A crash cannot splice two snapshots together.
+        var temp = $"{file}.{Guid.NewGuid():N}.tmp";
+        using (var output = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(output, entry, Json);
+            output.Flush(flushToDisk: true);
+        }
+        File.Move(temp, file, overwrite: replace);
+    }
+
+    private static void RejectLink(string path)
+    {
+        if (new FileInfo(path).LinkTarget is not null || new DirectoryInfo(path).LinkTarget is not null)
+            throw new InvalidDataException("Unexpected link in conversation storage.");
+    }
+
+    private string PathFor(Guid id)
+    {
+        return Path.Combine(_root, id.ToString("N"));
+    }
+
+    private static string FileFor(string path, int sequence)
+    {
+        return Path.Combine(path, $"{sequence:D8}.json");
+    }
+}

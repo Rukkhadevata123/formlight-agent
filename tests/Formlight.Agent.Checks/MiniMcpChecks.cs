@@ -25,6 +25,7 @@ internal static class MiniMcpChecks
             ["--project", "alpha", "--workspace", "main", "--minimcp-config", server.Settings], token);
         Console.WriteLine("PASS ask with configured model, private key file and live MiniMcp tools");
         await WorkspaceChecks.RunAsync(client, files, token);
+        var conversations = new ConversationStore(Path.Combine(files.Home, "transport"));
         await using (var first = await client.OpenAsync("alpha", "main", cancellationToken: token))
         {
             using var reference = new WorkspaceFixture();
@@ -37,10 +38,10 @@ internal static class MiniMcpChecks
             Console.WriteLine("PASS identical local and MiniMcp previews, edits, conflicts and test results");
             await LostCloseAsync(client, files.First, probe, token);
             Console.WriteLine("PASS command cleanup survives a lost close_session reply");
-            await CheckTransportAsync(first, probe, files.First, token);
+            await CheckTransportAsync(first, probe, files.First, conversations, token);
             Console.WriteLine("PASS wrong target, invalid credential and lost replies without retry");
         }
-        await CheckRestartAsync(server, client, files.First, token);
+        await CheckRestartAsync(server, client, files.First, conversations, token);
         Console.WriteLine("PASS rejected stale session after listener restart and explicit rebind");
     }
 
@@ -66,7 +67,7 @@ internal static class MiniMcpChecks
     }
 
     private static async Task CheckTransportAsync(IWorkspaceSession session, ResponseProbe probe, string root,
-        CancellationToken token)
+        ConversationStore conversations, CancellationToken token)
     {
         probe.SwapTarget = true;
         var wrong = await session.ReadFileAsync("guide.txt", cancellationToken: token);
@@ -88,7 +89,8 @@ internal static class MiniMcpChecks
             .. Call("later", """{"command":": > later"}""", "bash"), new ResponseCompleted()
         ]);
         probe.DropNextReply = true;
-        var turn = await new AgentLoop(model, WorkspaceTools.Create(session)).RunAsync("Test reply loss.", token);
+        using var current = conversations.Begin(session.Target, "Test reply loss.");
+        var turn = await new AgentLoop(model, WorkspaceTools.Create(session)).RunAsync(current, token);
         Expect(turn.Status == TurnStatus.Interrupted && model.Requests.Count == 1 &&
             turn.Steps.Single().Exchanges is [
             { Call.Id: "write", Result.Status: ToolStatus.Uncertain },
@@ -98,7 +100,8 @@ internal static class MiniMcpChecks
             "A command was retried or dispatched after reply loss.");
     }
 
-    private static async Task CheckRestartAsync(MiniMcpFixture server, MiniMcpClient client, string root, CancellationToken token)
+    private static async Task CheckRestartAsync(MiniMcpFixture server, MiniMcpClient client, string root,
+        ConversationStore conversations, CancellationToken token)
     {
         var stale = await client.OpenAsync("alpha", "main", cancellationToken: token);
         await server.StartAsync(token);
@@ -117,6 +120,20 @@ internal static class MiniMcpChecks
         await using var fresh = await client.OpenAsync("alpha", "main", cancellationToken: token);
         Expect((await fresh.ReadFileAsync("notes.txt", cancellationToken: token)).Data?.Content == "notes 甲",
             "Explicit rebind failed.");
+
+        var previous = conversations.Latest().Single();
+        var id = previous.ConversationId;
+        Expect(previous.NeedsReview, "Lost an unverified command across server restart.");
+        ConversationChecks.Reject(() => conversations.Begin(fresh.Target, "next", resume: id, reviewedTurn: previous.TurnId));
+        ConversationChecks.Reject(() => conversations.Begin(fresh.Target, "next", resume: id, confirmWorkspace: true));
+        using var next = conversations.Begin(fresh.Target, "Check once.", resume: id,
+            reviewedTurn: previous.TurnId, confirmWorkspace: true);
+        var model = new RecordingModel([.. Call("read", """{"path":"once"}"""), new ResponseCompleted()],
+            [new TextDelta("Verified."), new ResponseCompleted()]);
+        var result = await new AgentLoop(model, WorkspaceTools.Create(fresh)).RunAsync(next, token);
+        Expect(result.Status == TurnStatus.Completed && File.ReadAllText(Path.Combine(root, "once")) == "x" &&
+            model.Requests[0].PriorContext.Contains("Uncertain", StringComparison.Ordinal) &&
+            !File.Exists(Path.Combine(root, "later")), "Changed or replayed uncertain work after rebinding.");
     }
 
     // Inject failures around a real HTTP exchange, after the server has acted for lost replies.

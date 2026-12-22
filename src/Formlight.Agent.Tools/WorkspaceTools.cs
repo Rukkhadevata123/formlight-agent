@@ -41,7 +41,7 @@ public static class WorkspaceTools
     }
 
     /// <summary>Patch dispatch is opt-in. Ordinary repository questions expose only read_file and bash.</summary>
-    public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false)
+    public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false, Func<string, string>? redact = null)
     {
         IAgentTool[] tools =
         [
@@ -49,7 +49,24 @@ public static class WorkspaceTools
                 ForModel(await session.ReadFileAsync(path, start, end, token))),
             new BashTool(session)
         ];
-        return includePatch ? [.. tools, new PatchTool(session)] : tools;
+        if (includePatch)
+            tools = [.. tools, new PatchTool(session)];
+        return redact is null ? tools : [.. tools.Select(tool => new FilteredTool(tool, redact))];
+    }
+
+    private sealed class FilteredTool(IAgentTool tool, Func<string, string> redact) : IAgentTool
+    {
+        public ToolDefinition Definition => tool.Definition;
+
+        public ToolOperation Prepare(JsonElement arguments)
+        {
+            var run = tool.Prepare(arguments);
+            return async token =>
+            {
+                var result = await run(token);
+                return result with { Content = redact(result.Content) };
+            };
+        }
     }
 
     /// <summary>Use the same validation for the offline reader and a real workspace.</summary>
@@ -108,16 +125,38 @@ public static class WorkspaceTools
 
     private sealed class PatchTool(IWorkspaceSession session) : IAgentTool
     {
+        private string? _preview;
+
         public ToolDefinition Definition { get; } = new("apply_patch",
-            "Preview (dry_run=true) or commit (dry_run=false) one patch batch. Always inspect the diff before committing.",
-            Schema<PatchArguments>());
+            """
+            Preview with dry_run=true. Check the diff, then send the identical patch with dry_run=false
+            in a later request. Use relative paths and LF. Example:
+            *** Begin Patch
+            *** Update File: path.txt
+            @@
+            -old line
+            +new line
+            *** End Patch
+            For new files use *** Add File: path.txt with +lines. For removal use *** Delete File: path.txt.
+            """, Schema<PatchArguments>(), MayWrite: true);
 
         public ToolOperation Prepare(JsonElement arguments)
         {
             var input = arguments.Deserialize<PatchArguments>(Arguments)!;
-            return string.IsNullOrWhiteSpace(input.Patch) || Encoding.UTF8.GetByteCount(input.Patch) > 1024 * 1024
-                ? throw new JsonException("Expected a non-empty patch up to 1 MiB.")
-                : async token => ForModel(await session.ApplyPatchAsync(input.Patch, input.DryRun, token));
+            if (string.IsNullOrWhiteSpace(input.Patch) || Encoding.UTF8.GetByteCount(input.Patch) > 1024 * 1024)
+                throw new JsonException("Expected a non-empty patch up to 1 MiB.");
+            // Preparation sees only earlier responses. A preview in this batch cannot authorize its own commit.
+            var reviewed = _preview;
+            return async token =>
+            {
+                if (!input.DryRun && (reviewed != input.Patch || _preview != reviewed))
+                    return new ToolResult(ToolStatus.Failed, "Preview this exact patch in an earlier response before committing.");
+                _preview = null;
+                var result = await session.ApplyPatchAsync(input.Patch, input.DryRun, token);
+                if (input.DryRun && result.Status == ToolStatus.Completed)
+                    _preview = input.Patch;
+                return ForModel(result);
+            };
         }
     }
 
@@ -125,7 +164,7 @@ public static class WorkspaceTools
     {
         public ToolDefinition Definition { get; } = new("bash",
             "Run command in Bash. Optional relative workdir (default .) and timeout_seconds (1..600, default 30). " +
-            "Check exitCode, timedOut and outputTruncated in data.", BashSchema);
+            "Check exitCode, timedOut and outputTruncated in data.", BashSchema, MayWrite: true);
 
         public ToolOperation Prepare(JsonElement arguments)
         {

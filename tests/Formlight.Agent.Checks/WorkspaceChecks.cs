@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
-using Formlight.Execution.Processes;
 using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
@@ -75,7 +74,7 @@ internal static class WorkspaceChecks
         }
     }
 
-    internal static async Task WaitForStartAsync(string root, string marker, Task<WorkspaceResult<BashResult>> running,
+    internal static async Task WaitForStartAsync<T>(string root, string marker, Task<T> running,
         CancellationToken token)
     {
         while (!File.Exists(Path.Combine(root, marker)))

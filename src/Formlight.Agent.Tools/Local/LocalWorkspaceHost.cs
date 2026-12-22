@@ -1,5 +1,7 @@
+using Formlight.Agent.Core;
 using Formlight.Execution;
 using Formlight.Execution.Processes;
+using Formlight.Execution.Recovery;
 
 namespace Formlight.Agent.Tools.Local;
 
@@ -18,14 +20,22 @@ public sealed class LocalWorkspaceHost(WorkspaceCatalog catalog, string? bashPat
         var entry = entries.SingleOrDefault(item => item.Key == key && item.Available)
             ?? throw new InvalidDataException("The requested workspace is unavailable.");
         const string prefix = "refs/heads/";
-        var target = entry.Head?.StartsWith(prefix, StringComparison.Ordinal) == true
-            ? new WorkspaceTarget(project, workspace, entry.Head[prefix.Length..], null)
-            : new WorkspaceTarget(project, workspace, null, entry.Head);
+        var directory = catalog.GetWorkspace(key);
+        var branch = entry.Head?.StartsWith(prefix, StringComparison.Ordinal) == true;
+        var repository = entry.Head is not null ? await GitWorktree.CommonDirectoryAsync(directory.Root, cancellationToken) : null;
+        var target = new WorkspaceBinding(project, workspace, branch ? entry.Head![prefix.Length..] : null,
+            branch ? null : entry.Head, $"local:{Environment.MachineName}", Identity(directory.Identity),
+            repository is null ? null : Identity(WorkspaceStorage.DirectoryIdentity(repository)));
         target.Verify(expectedBranch, expectedCommit);
 
         var session = await _runtime.OpenAsync(new(project), new(workspace),
             new SessionCaller("local", Guid.NewGuid().ToString("N")), SessionAccess.Bash | SessionAccess.Patch, cancellationToken);
         return new LocalWorkspaceSession(session, target);
+    }
+
+    private static string Identity(RecoveryFileIdentity identity)
+    {
+        return $"{identity.Device:X16}-{identity.File:X16}";
     }
 
     /// <inheritdoc/>

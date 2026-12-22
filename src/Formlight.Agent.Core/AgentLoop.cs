@@ -22,13 +22,40 @@ public sealed class AgentLoop
     }
 
     /// <summary>Starts with an empty history and returns the turn's accepted steps and terminal status.</summary>
-    public async Task<TurnResult> RunAsync(string prompt, CancellationToken cancellationToken = default)
+    public Task<TurnResult> RunAsync(string prompt, CancellationToken cancellationToken = default)
+    {
+        return RunLoopAsync(prompt, null, cancellationToken);
+    }
+
+    /// <summary>Run a reserved turn with durable dispatch checkpoints and turn-scoped steering.</summary>
+    public async Task<TurnResult> RunAsync(ConversationTurn turn, CancellationToken cancellationToken = default)
+    {
+        var token = turn.Start();
+        TurnResult? result = null;
+        try
+        {
+            var snapshot = turn.Snapshot;
+            using var registration = cancellationToken.Register(() => turn.Cancel(snapshot.TurnId));
+            result = await RunLoopAsync(snapshot.Prompt, turn, token);
+            return result;
+        }
+        finally
+        {
+            turn.Finish(result);
+        }
+    }
+
+    private async Task<TurnResult> RunLoopAsync(string prompt, ConversationTurn? turn, CancellationToken cancellationToken)
     {
         var history = ImmutableArray<AgentStep>.Empty;
         ModelContinuation? continuation = null;
         for (var number = 1; number <= _maxRequests; number++)
         {
-            var request = new ModelRequest(number, prompt, _definitions, history, _maxRequests - number, continuation);
+            var request = new ModelRequest(number, prompt, _definitions, history, _maxRequests - number, continuation)
+            {
+                PriorContext = turn?.Context ?? "",
+                Instructions = turn?.Request(number, history, number == _maxRequests) ?? []
+            };
             var response = new ModelResponse();
             List<(ToolCall Call, ToolOperation Run)> batch;
             try
@@ -60,25 +87,36 @@ public sealed class AgentLoop
                 return new(TurnStatus.Interrupted, number, history, error.Message);
             }
 
-            var results = ImmutableArray.CreateBuilder<ToolExchange>(batch.Count);
+            var exchanges = batch.Select(item => new ToolExchange(item.Call,
+                new(ToolStatus.Skipped, "Not dispatched. Turn stopped or instructions changed."))).ToImmutableArray();
+            var step = new AgentStep(response.Text, exchanges, response.Completion.Usage);
             ToolStatus? stop = null;
-            foreach (var (call, run) in batch)
+            for (var i = 0; i < batch.Count && !cancellationToken.IsCancellationRequested; i++)
             {
-                var result = stop.HasValue || cancellationToken.IsCancellationRequested
-                    ? new ToolResult(ToolStatus.Skipped, "Turn stopped before dispatch.")
-                    : await InvokeAsync(run, cancellationToken);
-                results.Add(new ToolExchange(call, result));
+                var (call, run) = batch[i];
+                if (turn is not null)
+                {
+                    var pending = new ToolExchange(call, new(ToolStatus.Uncertain, "Dispatch recorded without a confirmed result."));
+                    if (!turn.TryDispatch(history.Add(step with { Exchanges = step.Exchanges.SetItem(i, pending) })))
+                        break;
+                }
+                var result = await InvokeAsync(run, _tools[call.Name].Definition.MayWrite, cancellationToken);
+                step = step with { Exchanges = step.Exchanges.SetItem(i, new ToolExchange(call, result)) };
+                turn?.Checkpoint(history.Add(step));
                 if (result.Status is ToolStatus.Uncertain or ToolStatus.Unavailable or ToolStatus.Cancelled)
+                {
                     stop = result.Status;
+                    break;
+                }
             }
 
             continuation = response.Completion.Continuation;
-            history = history.Add(new AgentStep(response.Text, results.MoveToImmutable(), response.Completion.Usage));
+            history = history.Add(step);
             if (stop is ToolStatus.Uncertain or ToolStatus.Unavailable)
                 return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");
             if (stop == ToolStatus.Cancelled || cancellationToken.IsCancellationRequested)
                 return new(TurnStatus.Cancelled, number, history);
-            if (batch.Count == 0)
+            if (batch.Count == 0 && (turn is null || turn.TrySeal()))
                 return new(TurnStatus.Completed, number, history);
         }
 
@@ -108,7 +146,7 @@ public sealed class AgentLoop
         return batch;
     }
 
-    private static async Task<ToolResult> InvokeAsync(ToolOperation run, CancellationToken token)
+    private static async Task<ToolResult> InvokeAsync(ToolOperation run, bool mayWrite, CancellationToken token)
     {
         try
         {
@@ -120,7 +158,7 @@ public sealed class AgentLoop
         }
         catch (IOException error)
         {
-            return new(ToolStatus.Failed, error.Message);
+            return mayWrite ? new(ToolStatus.Uncertain, "No confirmed execution result.") : new(ToolStatus.Failed, error.Message);
         }
     }
 }

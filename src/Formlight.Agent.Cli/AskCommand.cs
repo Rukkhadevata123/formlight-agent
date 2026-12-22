@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
 using Formlight.Agent.Tools.Local;
@@ -7,21 +8,26 @@ using Formlight.Execution;
 
 namespace Formlight.Agent.Cli;
 
-/// <summary>Run one model-driven repository question. The host owns authentication and work sessions.</summary>
+/// <summary>Run or inspect a model-driven repository turn. The host owns authentication and work sessions.</summary>
 public sealed class AskCommand(HttpClient modelHttp)
 {
-    private const string LocalUsage = "Usage: Formlight.Agent.Cli ask [--root PATH] [--settings PATH] QUESTION";
+    internal const string Usage = "Usage: Formlight.Agent.Cli ask|edit [--root PATH] [options] QUESTION" +
 #if INCLUDE_MINIMCP
-    internal const string Usage = LocalUsage +
-        "\n       Formlight.Agent.Cli ask --project ID --workspace ID --minimcp-config PATH [--settings PATH] QUESTION";
-#else
-    internal const string Usage = LocalUsage;
+        "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
+        "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
+        "\n       Options: [--settings PATH] [--resume ID [--reviewed TURN]]" +
+        "\n       Formlight.Agent.Cli history [--settings PATH] [ID]";
+
+    private static readonly JsonSerializerOptions Export = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter<TurnStatus>(), new JsonStringEnumConverter<ToolStatus>() }
+    };
 
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        if (Parse(args) is not { } input)
+        if (AskOptions.Parse(args) is not { } input)
         {
             error.WriteLine(Usage);
             return 2;
@@ -33,15 +39,27 @@ public sealed class AskCommand(HttpClient modelHttp)
         try
         {
             var settingsPath = Path.GetFullPath(input.Settings);
+            var conversations = Path.Combine(Path.GetDirectoryName(settingsPath)!, "conversations");
+            var store = new ConversationStore(conversations);
+            if (input.Question is null)
+            {
+                WriteHistory(store, input.Conversation, output);
+                return 0;
+            }
             var settings = await AskSettings.LoadAsync(settingsPath, token);
-            await using var host = await OpenHostAsync(input, settingsPath, settings.ApiKeyFile, token);
+            await using var host = await OpenHostAsync(input, settingsPath, settings.ApiKeyFile, conversations, token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
-            var model = await settings.CreateModelAsync(modelHttp, token);
-            var agent = new AgentLoop(model, WorkspaceTools.Create(session), settings.MaxRequests);
+            var (model, redact) = await settings.CreateModelAsync(modelHttp, token);
+            using var current = store.Begin(session.Target, input.Question, input.Editing,
+                input.Conversation, input.Reviewed, input.ConfirmWorkspace);
+            var agent = new AgentLoop(model, WorkspaceTools.Create(session, input.Editing, redact), settings.MaxRequests);
+            error.WriteLine($"Conversation {current.Snapshot.ConversationId:N} | Turn {current.Snapshot.TurnId:N}");
             error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {settings.MaxRequests}");
             var since = Stopwatch.GetTimestamp();
-            var turn = await agent.RunAsync(input.Question, token);
+            var turn = await agent.RunAsync(current, token);
             Report(turn, Stopwatch.GetElapsedTime(since), error);
+            if (current.Snapshot.NeedsReview)
+                error.WriteLine("Unverified effects. Inspect history and files before resuming. Do not replay the command.");
             if (turn.Status == TurnStatus.Completed)
                 output.WriteLine(turn.Steps[^1].Text);
             return turn.Status switch
@@ -81,38 +99,30 @@ public sealed class AskCommand(HttpClient modelHttp)
         }
     }
 
-    private sealed record Options(string Project, string Workspace, string? Root, string? Service, string Settings, string Question);
-
-    private static Options? Parse(string[] args)
+    private static void WriteHistory(ConversationStore store, Guid? id, TextWriter output)
     {
-        if (args is not ["ask", .., var question] || string.IsNullOrWhiteSpace(question)
-            || question.StartsWith("--", StringComparison.Ordinal))
+        if (id.HasValue)
         {
-            return null;
+            foreach (var turn in store.Recent(id.Value))
+                output.WriteLine(JsonSerializer.Serialize(turn, Export));
+            return;
         }
-        var settings = AskSettings.DefaultPath;
-        var options = args[1..^1];
-        if (options is [.., "--settings", var file])
+        foreach (var turn in store.Latest())
         {
-            settings = file;
-            options = options[..^2];
+            output.WriteLine(JsonSerializer.Serialize(new
+            {
+                turn.ConversationId,
+                turn.TurnId,
+                turn.StartedAt,
+                turn.Target,
+                turn.Result.Status,
+                turn.NeedsReview
+            }, Export));
         }
-        return string.IsNullOrWhiteSpace(settings) ? null : options switch
-        {
-            [] => new("local", "main", Environment.CurrentDirectory, null, settings, question),
-            ["--root", var path] when !string.IsNullOrWhiteSpace(path) =>
-                new("local", "main", path, null, settings, question),
-#if INCLUDE_MINIMCP
-            ["--project", var project, "--workspace", var workspace, "--minimcp-config", var config]
-                when !string.IsNullOrWhiteSpace(config) && !string.IsNullOrWhiteSpace(project)
-                    && !string.IsNullOrWhiteSpace(workspace) => new(project, workspace, null, config, settings, question),
-#endif
-            _ => null
-        };
     }
 
-    private static async Task<IWorkspaceHost> OpenHostAsync(Options input, string settingsPath, string keyPath,
-        CancellationToken token)
+    private static async Task<IWorkspaceHost> OpenHostAsync(AskOptions input, string settingsPath, string keyPath,
+        string conversations, CancellationToken token)
     {
 #if INCLUDE_MINIMCP
         if (input.Service is { } config)
@@ -120,9 +130,11 @@ public sealed class AskCommand(HttpClient modelHttp)
 #endif
 
         var workspace = new WorkspaceDefinition(new(input.Workspace), Path.GetFullPath(input.Root!));
+        if (ProjectWorkspace.ContainsPath(conversations, workspace.Root))
+            throw new WorkspaceException("Conversation storage overlaps the workspace.");
         var history = Path.Combine(Path.GetDirectoryName(settingsPath)!, "recovery");
         var catalog = await WorkspaceCatalog.CreateAsync([new(new(input.Project), [workspace])], history,
-            token, [settingsPath, keyPath]);
+            token, [settingsPath, keyPath, conversations]);
         return new LocalWorkspaceHost(catalog);
     }
 
@@ -149,9 +161,19 @@ public sealed class AskCommand(HttpClient modelHttp)
             return "";
         var data = JsonElement.Parse(result.Content);
         var info = data.GetProperty("outcome").GetString();
+        if (data.TryGetProperty("callId", out var id))
+            info += $" call={id}";
+        if (data.TryGetProperty("patch", out var receipt) && receipt.ValueKind == JsonValueKind.Object)
+            info += $" change={receipt.GetProperty("changeId")}";
         var body = data.GetProperty("data");
         if (body.ValueKind == JsonValueKind.Object)
         {
+            if (body.TryGetProperty("dryRun", out var preview))
+            {
+                info += preview.GetBoolean() ? " preview" : " commit";
+                if (body.GetProperty("commit") is { ValueKind: JsonValueKind.Object } commit)
+                    info += $" {commit.GetProperty("state")} run={commit.GetProperty("runId")} change={commit.GetProperty("changeId")}";
+            }
             if (body.TryGetProperty("path", out var path))
                 info += $" {path.GetRawText()} lines {body.GetProperty("startLine")}-{body.GetProperty("endLine")}";
             if (body.TryGetProperty("exitCode", out var exit))

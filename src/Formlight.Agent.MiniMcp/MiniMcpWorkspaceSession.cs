@@ -11,13 +11,13 @@ using ModelContextProtocol.Protocol;
 
 namespace Formlight.Agent.MiniMcp;
 
-internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceTarget target, Guid sessionId)
+internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding target, Guid sessionId)
     : IWorkspaceSession
 {
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(10);
     private readonly Lazy<Task> _close = new(() => CloseAsync(client, sessionId));
 
-    public WorkspaceTarget Target => target;
+    public WorkspaceBinding Target => target;
 
     public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default)

@@ -19,7 +19,7 @@ public interface IWorkspaceHost : IAsyncDisposable
 public interface IWorkspaceSession : IAsyncDisposable
 {
     /// <summary>The target observed during discovery.</summary>
-    WorkspaceTarget Target { get; }
+    WorkspaceBinding Target { get; }
 
     /// <summary>Read UTF-8 text with one-based inclusive line bounds.</summary>
     Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
@@ -32,17 +32,6 @@ public interface IWorkspaceSession : IAsyncDisposable
     /// <summary>Explicitly choose between previewing and committing a patch.</summary>
     Task<WorkspaceResult<PatchApplyResult>> ApplyPatchAsync(string patch, bool dryRun,
         CancellationToken cancellationToken = default);
-}
-
-/// <summary>Public workspace identity, without an endpoint, local root or session capability.</summary>
-public sealed record WorkspaceTarget(string ProjectId, string WorkspaceId, string? Branch, string? Commit)
-{
-    /// <summary>Reject a different branch or detached commit before granting a work session.</summary>
-    public void Verify(string? expectedBranch, string? expectedCommit)
-    {
-        if (expectedBranch is not null && Branch != expectedBranch || expectedCommit is not null && Commit != expectedCommit)
-            throw new InvalidDataException("The workspace Git state does not match the host's selection.");
-    }
 }
 
 /// <summary>Dispatch status and the execution facts actually received. Missing facts stay unknown.</summary>

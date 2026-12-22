@@ -1,3 +1,4 @@
+using Formlight.Agent.Core;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Formlight.Agent.Tools;
@@ -13,10 +14,13 @@ public sealed class MiniMcpClient : IWorkspaceHost
     private readonly McpClient _client;
     private readonly HttpClient? _ownedHttp;
 
-    private MiniMcpClient(McpClient client, HttpClient? ownedHttp)
+    private readonly string _host;
+
+    private MiniMcpClient(McpClient client, HttpClient? ownedHttp, Uri endpoint)
     {
         _client = client;
         _ownedHttp = ownedHttp;
+        _host = $"mcp:{Environment.MachineName}:{endpoint.Scheme}://{endpoint.Authority}";
     }
 
     /// <summary>Open the explicitly selected loopback service. This client owns its HTTP transport.</summary>
@@ -68,7 +72,7 @@ public sealed class MiniMcpClient : IWorkspaceHost
         try
         {
             var client = await McpClient.CreateAsync(transport, options, cancellationToken: cancellationToken);
-            return new MiniMcpClient(client, ownsHttp ? http : null);
+            return new MiniMcpClient(client, ownsHttp ? http : null, endpoint);
         }
         catch (McpException error)
         {
@@ -86,7 +90,7 @@ public sealed class MiniMcpClient : IWorkspaceHost
                       where entry.GetProperty("id").GetString() == project
                       from item in entry.GetProperty("workspaces").EnumerateArray()
                       where item.GetProperty("id").GetString() == workspace && item.GetProperty("available").GetBoolean()
-                      select new WorkspaceTarget(project, workspace, Optional(item, "branch"), Optional(item, "commit")))
+                      select new WorkspaceBinding(project, workspace, Optional(item, "branch"), Optional(item, "commit"), _host))
             .SingleOrDefault() ?? throw new InvalidDataException("The requested workspace is unavailable.");
         target.Verify(expectedBranch, expectedCommit);
 
@@ -128,7 +132,7 @@ public sealed class MiniMcpClient : IWorkspaceHost
             : throw new InvalidDataException("MiniMcp did not confirm the request.");
     }
 
-    internal static void VerifyTarget(JsonElement output, WorkspaceTarget target)
+    internal static void VerifyTarget(JsonElement output, WorkspaceBinding target)
     {
         if (output.GetProperty("project_id").GetString() != target.ProjectId ||
             output.GetProperty("workspace_id").GetString() != target.WorkspaceId)

@@ -12,7 +12,14 @@ public interface IModelClient
 /// <summary>One model request. RemainingRequests counts further requests available after this one.</summary>
 public sealed record ModelRequest(
     int Number, string Prompt, ImmutableArray<ToolDefinition> Tools, ImmutableArray<AgentStep> History,
-    int RemainingRequests, ModelContinuation? Continuation = null);
+    int RemainingRequests, ModelContinuation? Continuation = null)
+{
+    /// <summary>Bounded, untrusted evidence from earlier turns in the selected conversation.</summary>
+    public string PriorContext { get; init; } = "";
+
+    /// <summary>Host instructions received during this turn, ordered by delivery request.</summary>
+    public ImmutableArray<TurnInstruction> Instructions { get; init; } = [];
+}
 
 /// <summary>Opaque state returned only to the same model on its next request in this turn.</summary>
 public abstract class ModelContinuation;

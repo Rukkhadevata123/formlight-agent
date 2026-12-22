@@ -1,3 +1,4 @@
+using Formlight.Agent.Core;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CallOutcome = Formlight.Execution.CallOutcome;
@@ -20,7 +21,7 @@ internal static class MiniMcpResults
         Converters = { new JsonStringEnumConverter<PatchCommitState>(allowIntegerValues: false) }
     };
 
-    internal static WorkspaceResult<T> Decode<T>(CallToolResult reply, WorkspaceTarget target, bool? dryRun) where T : class
+    internal static WorkspaceResult<T> Decode<T>(CallToolResult reply, WorkspaceBinding target, bool? dryRun) where T : class
     {
         if (reply.IsError == true)
         {

@@ -4,7 +4,7 @@
 
 Formlight Agent 是一个用 C# 编写的编程助手，通过 Responses API 请求模型。默认由 [Formlight.Execution](https://github.com/Rukkhadevata123/formlight-execution) 在本机直接执行 `read_file` 和 `bash`。已由 [MiniMcp](https://github.com/Rukkhadevata123/formlight-minimcp) 管理的工作区可以显式选择 MCP 连接。离线示例和工作区回放都无需模型密钥。
 
-日常交互界面规划为 Web。CLI 用于单次问答、自动化检查和脚本回放。完成返回 `0`，执行失败返回 `1`，用法错误返回 `2`，用户取消返回 `130`。
+日常交互界面规划为 Web。CLI 每次推进一轮问答或编辑，也可以查看历史、执行自动化检查和回放。完成返回 `0`，执行失败返回 `1`，用法错误返回 `2`，用户取消返回 `130`。
 
 ## 试试一批调用中有一项失败的情况
 
@@ -78,12 +78,31 @@ dotnet publish src/Formlight.Agent.Cli -c Release -p:IncludeMiniMcp=false --arti
 
 [Responses 适配器](src/Formlight.Agent.Models/ResponsesModelClient.cs)使用 OpenAI .NET SDK，不自动重试。每轮限时 3 分钟，允许 2–8 次模型请求，每次输出上限 1–8192 token。每次请求前检查问题、历史回答、工具参数和结果的总长度，上限为 96 Ki 个 UTF-16 代码单元。最后一次请求只发送问题和收集到的证据，不提供工具。模型可以提前回答。
 
+## 编辑与续接
+
+`ask` 提供 `read_file` 和 `bash`。显式使用 `edit` 才会加入 `apply_patch`，允许模型修改文件、运行构建和测试。两种模式下 Bash 都能以当前账号权限写入文件。以下两个模型命令都会消耗额度，建议先用临时 worktree。
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -- edit --root /path/to/worktree "修复失败的测试，运行相关用例，说明改动和结果。"
+dotnet run --project src/Formlight.Agent.Cli -- history
+dotnet run --project src/Formlight.Agent.Cli -- history CONVERSATION_ID
+dotnet run --project src/Formlight.Agent.Cli -- ask --root /path/to/worktree --resume CONVERSATION_ID "上一轮有哪些失败？"
+```
+
+- 标准错误会给出对话和轮次 ID。用真实 ID 替换占位符。每次续接都需要重新选择工作区和模式。一次对话同时只能推进一轮。不同工作区可以并发运行。
+- 记录保存在配置旁的 `conversations/`，补丁恢复数据单独保存在本机 `recovery/` 或所属服务上。`history` 无需模型密钥，按行输出 JSON。带对话 ID 时按新到旧列出完整轮次。自定义配置请沿用 `history --settings PATH [ID]`。
+- **历史包含提示词、命令、源码、差异和工具输出，按明文保存。** 使用私有配置目录，检查后再分享。已知模型密钥的原文会从工作区工具回包中过滤，无法防止同账号脚本读取或转发敏感数据。避免在提示词中写入秘密。
+- 续接会将最近至多 8 轮的片段发送给当前配置的模型，共计最多 12 Ki 个 UTF-16 代码单元。长输出会缩短并标记截断。保留执行端实际返回的原始长度上限，已在执行端截掉的内容无法恢复。
+- 提交补丁前必须在更早的一次模型响应中成功预演同一段补丁。提交时执行层会重新检查文件，预演不锁定版本。核对历史中的 `data.commit`、命令的 `exitCode` 和清理状态。结束一轮并不保证测试通过。
+- 如果进程退出或连接中断，先查看历史和磁盘。工具分派前保存意图，未确认的执行显示 `Uncertain`。核实后在新请求中加 `--resume CONVERSATION_ID --reviewed TURN_ID`，说明已确认的事实。原记录不变，程序只处理新指令。
+- 本机校验设备、目录、Git 仓库及分支或分离提交。远端续接须沿用原项目、工作区与连接参数，并添加 `--confirm-workspace`，由使用者核对服务实际指向的目录。工作会话和模型的私有续接数据只在本轮有效。
+
 ## 一轮请求怎样执行
 
 1. [模型接口](src/Formlight.Agent.Core/Model.cs)逐项交付文本和工具参数分片。[响应缓冲](src/Formlight.Agent.Core/ModelResponse.cs)按调用 ID 拼接，同一批次允许不同调用的分片交错到达。
 2. [AgentLoop](src/Formlight.Agent.Core/AgentLoop.cs) 等待整次响应成功结束，才校验整批调用。参数已经是合法 JSON 时断流，仍然不会启动工具。
 3. [工具接口](src/Formlight.Agent.Core/Tools.cs)把参数校验和执行分开。某项参数无效时，整批都不执行。已通过校验的批次按调用开始顺序执行，单项读取失败保留诊断。取消时保留已完成结果，运行中的操作收到取消信号，未开始的操作标为跳过。
-4. 带着本轮历史再次请求模型。模型不再请求工具时完成本轮。默认最多请求模型 8 次，每次响应最多 32 个调用，文本、调用 ID、工具名和参数共用 256 Ki 个 UTF-16 代码单元的上限。
+4. 带着本轮历史再次请求模型。模型不再请求工具时完成本轮。CLI 默认最多请求模型 6 次，每次响应最多 32 个调用，文本、调用 ID、工具名和参数共用 256 Ki 个 UTF-16 代码单元的上限。
 
 ## 离线检查
 
@@ -95,6 +114,9 @@ dotnet run --project tests/Formlight.Agent.Checks --no-build
 
 | 检查 | 关键断言 |
 | --- | --- |
+| `Steering` | 在两次调用间接收指令，保留完成项，跳过余项，按原 ID 交回结果并附上更正 |
+| `BoundedHistory` | 10 轮长回答完整保存，限制发送片段，历史损坏时拒绝续接 |
+| `RestartAfterWrite` | 子进程在写入后退出，重启后仍区分待核实和未执行，原操作没有重放 |
 | `CompleteCall` | 合并分片，仅读一次指定行，按原 ID 返回 |
 | `InterruptedCall` | 参数中间、参数完整后、工具项结束后断流，均执行零次 |
 | `InvalidBatch` | 拒绝重复 ID、未知工具、无效参数和异常事件顺序，合法前缀也不执行 |
@@ -127,14 +149,14 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --min
 
 [集成检查](tests/Formlight.Agent.Checks/MiniMcpChecks.cs)启动独立的本机服务，临时生成凭据、回环端口、恢复目录和两个带中文路径的项目，结束后移除测试目录。它不读取日用配置。Bash 仍以当前系统账号运行，临时目录只用于隔离测试数据。
 
-- [宿主](src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)在同一个 MCP 客户端上核对工作区和 Git 状态，为不同对话分别开会话。[工具](src/Formlight.Agent.Tools/WorkspaceTools.cs)只向模型提供 `read_file` 和 `bash`。项目、工作区和会话标识由适配器填写。
+- [宿主](src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)在同一个 MCP 客户端上核对工作区和 Git 状态，为不同对话分别开会话。[工具](src/Formlight.Agent.Tools/WorkspaceTools.cs)按本轮模式绑定到宿主选择的会话。项目、工作区和会话标识由适配器填写。
 - [工作区回放](tests/Formlight.Agent.Checks/WorkspaceChecks.cs)交错读取同名文件，核对范围、换行、失败原因和调用 ID。Bash 返回 `Completed` 时仍须检查 `exitCode`，超时则保留已有输出和清理状态。
 - 取消执行中的请求会关闭该工作会话，等待排队或运行中的操作收尾。下一次任务由宿主新开会话。关闭回包丢失时，原命令的结果仍可单独核实。
 - 测试让命令向文件追加一次内容，再模拟回包丢失。Agent 将结果标为 `Uncertain`，跳过后续调用并中断本轮。测试检查文件只写入一次。认证失败或读取目标不符也会停止本轮。
-- [补丁对照](tests/Formlight.Agent.Checks/PatchChecks.cs)只在测试目录中启用 `apply_patch`，比较预演、写入、冲突、文件字节与测试输出。日常 `ask` 仍只提供读取和 Bash。
+- [补丁对照](tests/Formlight.Agent.Checks/PatchChecks.cs)在测试目录中比较预演、写入、冲突、文件字节与测试输出。[编辑检查](tests/Formlight.Agent.Checks/EditingChecks.cs)让两个临时 .NET 项目分别编译，核对产物、修改记录、取消和重新绑定。
 
 ## 开发方向
 
-下一步接入日常编辑、对话历史和中断续接。CI 只使用模拟模型和临时凭据，不访问付费模型服务。
+下一步接入第二个模型提供方与 Web 界面。CI 只使用模拟模型和临时凭据，不访问付费模型服务。
 
 [MIT License](LICENSE)

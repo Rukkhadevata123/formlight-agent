@@ -1,5 +1,10 @@
 using Formlight.Agent.Checks;
 
+if (args is ["--crash-probe"])
+{
+    await ConversationChecks.CrashProbe();
+    return 1;
+}
 if (args is ["--minimcp", var cli])
 {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
@@ -8,7 +13,7 @@ if (args is ["--minimcp", var cli])
 }
 if (args is ["--local"] or ["--folio", _])
 {
-    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(150));
     if (args.Length == 1)
         await LocalChecks.RunAsync(deadline.Token);
     else
@@ -23,6 +28,9 @@ if (args.Length != 0)
 
 (string Name, Func<Task> Run)[] checks =
 [
+    (nameof(ConversationChecks.Steering), ConversationChecks.Steering),
+    (nameof(ConversationChecks.BoundedHistory), ConversationChecks.BoundedHistory),
+    (nameof(ConversationChecks.RestartAfterWrite), ConversationChecks.RestartAfterWrite),
     (nameof(ReplayChecks.CompleteCall), ReplayChecks.CompleteCall),
     (nameof(ReplayChecks.InterruptedCall), ReplayChecks.InterruptedCall),
     (nameof(ReplayChecks.InvalidBatch), ReplayChecks.InvalidBatch),

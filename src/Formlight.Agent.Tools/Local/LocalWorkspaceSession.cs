@@ -1,15 +1,16 @@
+using Formlight.Agent.Core;
 using Formlight.Execution;
 using Formlight.Execution.Patching;
 using Formlight.Execution.Processes;
 
 namespace Formlight.Agent.Tools.Local;
 
-internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession session, WorkspaceTarget target)
+internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession session, WorkspaceBinding target)
     : IWorkspaceSession
 {
     private readonly Lazy<Task> _close = new(session.CloseAsync);
 
-    public WorkspaceTarget Target => target;
+    public WorkspaceBinding Target => target;
 
     public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default)

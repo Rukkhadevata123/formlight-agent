@@ -106,6 +106,7 @@ internal static class ProviderChecks
         var root = Path.Combine(Environment.CurrentDirectory, "demo-project");
         Directory.CreateDirectory(root);
         File.WriteAllText(Path.Combine(root, "guide.txt"), "The entry point is Program.cs.");
+        JobChecks.Project(root);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         await AgentServer.RunAsync(["--root", root, "--settings", "settings.json", "--port", port],
             new BrowserTransport(), deadline.Token);
@@ -121,7 +122,13 @@ internal static class ProviderChecks
             var body = JsonElement.Parse(await request.Content!.ReadAsStringAsync(token));
             var input = body.GetProperty("input");
             string stream;
-            if (input.GetRawText().Contains("partial-report", StringComparison.Ordinal))
+            if (input.GetRawText().Contains("background-build", StringComparison.Ordinal))
+            {
+                stream = input.EnumerateArray().Any(i => i.TryGetProperty("call_id", out _))
+                    ? Answer("已提交后台构建，可在任务卡片查看进度。")
+                    : JobChecks.StartJob();
+            }
+            else if (input.GetRawText().Contains("partial-report", StringComparison.Ordinal))
             {
                 const string text = "## 项目结构\n\n- **命令行** \u0060src/cli\u0060\n\n| 模块 | 用途 |\n| --- | --- |\n| site | 发布 |\n\n" +
                     "<script>window.injected=true</script>\n\n\u0060\u0060\u0060sh\nctest --preset release-win";

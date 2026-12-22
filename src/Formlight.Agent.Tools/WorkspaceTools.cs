@@ -41,7 +41,8 @@ public static class WorkspaceTools
     }
 
     /// <summary>Patch dispatch is opt-in. Ordinary repository questions expose only read_file and bash.</summary>
-    public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false, Func<string, string>? redact = null)
+    public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false, Func<string, string>? redact = null,
+        JobTools? jobs = null)
     {
         IAgentTool[] tools =
         [
@@ -51,6 +52,12 @@ public static class WorkspaceTools
         ];
         if (includePatch)
             tools = [.. tools, new PatchTool(session)];
+        if (jobs is not null)
+        {
+            if (includePatch)
+                tools = [.. tools, new StartJobTool(jobs)];
+            tools = [.. tools, new JobStatusTool(jobs)];
+        }
         return redact is null ? tools : [.. tools.Select(tool => new FilteredTool(tool, redact))];
     }
 
@@ -61,9 +68,9 @@ public static class WorkspaceTools
         public ToolOperation Prepare(JsonElement arguments)
         {
             var run = tool.Prepare(arguments);
-            return async token =>
+            return async (call, token) =>
             {
-                var result = await run(token);
+                var result = await run(call, token);
                 return result with { Content = redact(result.Content) };
             };
         }
@@ -119,7 +126,7 @@ public static class WorkspaceTools
             ValidatePath(input.Path);
             return input.StartLine < 1 || input.EndLine < input.StartLine
                 ? throw new JsonException("Expected positive line numbers with end_line >= start_line.")
-                : token => read(input.Path, input.StartLine, input.EndLine, token);
+                : (_, token) => read(input.Path, input.StartLine, input.EndLine, token);
         }
     }
 
@@ -147,7 +154,7 @@ public static class WorkspaceTools
                 throw new JsonException("Expected a non-empty patch up to 1 MiB.");
             // Preparation sees only earlier responses. A preview in this batch cannot authorize its own commit.
             var reviewed = _preview;
-            return async token =>
+            return async (_, token) =>
             {
                 if (!input.DryRun && (reviewed != input.Patch || _preview != reviewed))
                     return new ToolResult(ToolStatus.Failed, "Preview this exact patch in an earlier response before committing.");
@@ -169,16 +176,69 @@ public static class WorkspaceTools
         public ToolOperation Prepare(JsonElement arguments)
         {
             var input = arguments.Deserialize<BashArguments>(Arguments)!;
-            if (string.IsNullOrWhiteSpace(input.Command) || input.Command.Contains('\0')
-                || Encoding.UTF8.GetByteCount(input.Command) > 65536)
-            {
-                throw new JsonException("Expected a non-empty command up to 65536 UTF-8 bytes without NUL.");
-            }
-            if (input.TimeoutSeconds is < 1 or > 600)
-                throw new JsonException("timeout_seconds must be between 1 and 600.");
-            ValidatePath(input.Workdir);
-            return async token => ForModel(await session.BashAsync(
+            ValidateCommand(input.Command, input.Workdir, input.TimeoutSeconds);
+            return async (_, token) => ForModel(await session.BashAsync(
                 input.Command, input.Workdir, input.TimeoutSeconds, token));
         }
     }
+
+    private static void ValidateCommand(string command, string workdir, int timeoutSeconds)
+    {
+        if (string.IsNullOrWhiteSpace(command) || command.Contains('\0') || Encoding.UTF8.GetByteCount(command) > 65536)
+            throw new JsonException("Expected a non-empty command up to 65536 UTF-8 bytes without NUL.");
+        if (timeoutSeconds is < 1 or > 600)
+            throw new JsonException("timeout_seconds must be between 1 and 600.");
+        ValidatePath(workdir);
+    }
+
+    private sealed class StartJobTool(JobTools jobs) : IAgentTool
+    {
+        public ToolDefinition Definition { get; } = new("start_job",
+            "For requested long builds/tests only. Run Bash beyond this turn (timeout_seconds 1..600, default 600). " +
+            "Optional workdir and one expected artifact path are workspace-relative. Report the jobId, then end the turn. " +
+            "Submission is not success. Do not resubmit, poll or queue dependent writes.", Schema<JobRequest>(), MayWrite: true);
+
+        public ToolOperation Prepare(JsonElement arguments)
+        {
+            var input = arguments.Deserialize<JobRequest>(Arguments)!;
+            ValidateCommand(input.Command, input.Workdir, input.TimeoutSeconds);
+            if (input.Artifact is not null)
+                ValidatePath(input.Artifact);
+            return async (call, token) =>
+            {
+                try { return await jobs.Start(call, input, token); }
+                catch (IOException)
+                {
+                    // Look up the original admission. Never repeat a submission with a missing acknowledgement.
+                    return jobs.Find(call, input) ?? new ToolResult(ToolStatus.Uncertain, "Unconfirmed submission. Do not retry.");
+                }
+            };
+        }
+    }
+
+    private sealed class JobStatusTool(JobTools jobs) : IAgentTool
+    {
+        public ToolDefinition Definition { get; } = new("job_status",
+            "Inspect this conversation's last background build or a specific job_id, without waiting. " +
+            "Pass previous stdout_cursor and stderr_cursor for increments. Check gap, outcome, cleanup and exitCode.",
+            Schema<JobQuery>());
+
+        public ToolOperation Prepare(JsonElement arguments)
+        {
+            var query = arguments.Deserialize<JobQuery>(Arguments)!;
+            return query.StdoutCursor < 0 || query.StderrCursor < 0 || query.JobId == Guid.Empty
+                ? throw new JsonException("Expected a valid job and non-negative cursors.")
+                : (_, _) => Task.FromResult(jobs.Query(query));
+        }
+    }
 }
+
+/// <summary>A request for the conversation owner to run a command independently of a model turn.</summary>
+public sealed record JobRequest(string Command, string Workdir = ".", int TimeoutSeconds = 600, string? Artifact = null);
+
+/// <summary>Resume a job's output after the last observed UTF-16 offsets.</summary>
+public sealed record JobQuery(Guid? JobId = null, long StdoutCursor = 0, long StderrCursor = 0);
+
+/// <summary>Optional callbacks bound to one conversation on a long-lived host.</summary>
+public sealed record JobTools(Func<ToolCall, JobRequest, CancellationToken, Task<ToolResult>> Start,
+    Func<ToolCall, JobRequest, ToolResult?> Find, Func<JobQuery, ToolResult> Query);

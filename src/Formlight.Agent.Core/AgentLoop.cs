@@ -122,7 +122,7 @@ public sealed class AgentLoop
                         break;
                     Progress?.Invoke(number, null);
                 }
-                var result = await InvokeAsync(run, _tools[call.Name].Definition.MayWrite, cancellationToken);
+                var result = await InvokeAsync(run, call, _tools[call.Name].Definition.MayWrite, cancellationToken);
                 step = step with { Exchanges = step.Exchanges.SetItem(i, new ToolExchange(call, result)) };
                 turn?.Checkpoint(history.Add(step));
                 Progress?.Invoke(number, null);
@@ -159,7 +159,8 @@ public sealed class AgentLoop
                 var args = JsonElement.Parse(call.Arguments);
                 if (args.ValueKind != JsonValueKind.Object)
                     throw new JsonException("Expected a JSON object.");
-                batch.Add((call, tool.Prepare(args)));
+                var operation = tool.Definition.MayWrite ? call with { OperationId = Guid.CreateVersion7() } : call;
+                batch.Add((operation, tool.Prepare(args)));
             }
             catch (JsonException error)
             {
@@ -169,11 +170,11 @@ public sealed class AgentLoop
         return batch;
     }
 
-    private static async Task<ToolResult> InvokeAsync(ToolOperation run, bool mayWrite, CancellationToken token)
+    private static async Task<ToolResult> InvokeAsync(ToolOperation run, ToolCall call, bool mayWrite, CancellationToken token)
     {
         try
         {
-            return await run(token);
+            return await run(call, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

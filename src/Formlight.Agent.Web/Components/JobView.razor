@@ -1,0 +1,89 @@
+@using Formlight.Agent.Web.Hosting.Jobs
+@using System.Text.Json
+@inject AgentDesk Desk
+
+@if (_job is { } job)
+{
+    var (stdout, outGap) = job.Stdout.Since(0);
+    var (stderr, errGap) = job.Stderr.Since(0);
+    var incomplete = job.Stdout.Incomplete || job.Stderr.Incomplete;
+    var url = $"/jobs/{job.ConversationId}/{job.OperationId}/";
+    <section class="job" data-job="@job.JobId" data-phase="@job.Phase">
+        <header>
+            @if (job.Active) { <i class="busy"></i> } else { <Icon Name="terminal"/> }
+            <strong>后台任务</strong>
+            <span class="@(job.Active ? "accent" : job.ExitCode == 0 ? "success" : "danger")">@Status(job)</span>
+            @if (job.Active)
+            {
+                <button disabled="@(job.Phase == "Cancelling")" @onclick="() => Stop(job)">停止任务</button>
+            }
+        </header>
+        <code>@_command</code>
+        @if (stdout.Length > 0) { <pre>@stdout</pre> }
+        @if (stderr.Length > 0) { <pre class="danger">@stderr</pre> }
+        @if (incomplete) { <small class="danger">存档不完整，已达到日志上限或保存失败。</small> }
+        else if (outGap || errGap) { <small>仅显示首尾片段，摘要已截断。</small> }
+        @if (job.Error is not null) { <p role="alert">@job.Error</p> }
+        @if (_warning is not null) { <p role="alert">@_warning</p> }
+        @if (!job.Active)
+        {
+            <footer>
+                <a href="@(url + "stdout.log")" download data-enhance-nav="false">stdout.log</a>
+                <a href="@(url + "stderr.log")" download data-enhance-nav="false">stderr.log</a>
+                @if (job.ArtifactBytes is { } size)
+                {
+                    <a href="@(url + "artifact.bin")" download data-enhance-nav="false">@job.Artifact · @size B</a>
+                }
+            </footer>
+        }
+        <details>
+            <summary>任务记录 · @job.JobId.ToString("N")[..12]</summary>
+            <small>Job @job.JobId<br/>Operation @job.OperationId<br/>Run @job.RunId · 会话 #@job.SessionNumber<br/>
+                Call @job.CallId<br/>模型调用 @job.ToolCallId<br/>
+                @job.Outcome · @job.Cleanup · stdout @job.Stdout.Cursor · stderr @job.Stderr.Cursor</small>
+        </details>
+    </section>
+}
+else
+{
+    <ToolCallView Exchange="Exchange" Pending="Pending"/>
+    @if (!Pending) { <small class="danger">缺少可核实的任务记录，请检查工作区。</small> }
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid Conversation { get; set; }
+    [Parameter, EditorRequired] public ToolExchange Exchange { get; set; } = default!;
+    [Parameter] public bool Pending { get; set; }
+    private JobRecord? _job;
+    private string? _command, _warning;
+
+    protected override void OnParametersSet()
+    {
+        _command ??= JsonElement.Parse(Exchange.Call.Arguments).GetProperty("command").GetString();
+        if (_job is not { Active: false } && Exchange.Call.OperationId is { } operation)
+            _job = Desk.Jobs.Read(Conversation, operation);
+    }
+
+    private void Stop(JobRecord job)
+    {
+        if (!Desk.Jobs.Cancel(Conversation, job.OperationId, job.JobId))
+            _warning = "任务状态已更新，停止请求未生效。";
+    }
+
+    private static string Status(JobRecord job) => job.Phase switch
+    {
+        "Queued" => "等待工作区",
+        "Submitting" or "Starting" or "Checking" => "准备启动",
+        "Running" => "运行中",
+        "CleaningUp" => "清理中",
+        "Cancelling" => "正在停止",
+        "Interrupted" => "中断 · 待核实",
+        _ => job.ExitCode is { } code ? $"exit {code}" : job.Outcome switch
+        {
+            "Cancelled" => "已取消",
+            "TimedOut" => "已超时",
+            "Uncertain" => "待核实",
+            _ => job.Outcome ?? "正在保存"
+        }
+    };
+}

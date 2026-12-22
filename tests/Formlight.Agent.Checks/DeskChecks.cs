@@ -65,7 +65,7 @@ internal static class DeskChecks
         Console.WriteLine("PASS stale tab rejection, bounded updates and complete snapshots after reconnect");
     }
 
-    private static void RejectDelete(Action delete)
+    internal static void RejectDelete(Action delete)
     {
         try
         {
@@ -103,7 +103,7 @@ internal static class DeskChecks
         }
     }
 
-    private sealed class Lifetime : IHostApplicationLifetime
+    internal sealed class Lifetime : IHostApplicationLifetime
     {
         public CancellationToken ApplicationStarted => default;
         public CancellationToken ApplicationStopping => default;

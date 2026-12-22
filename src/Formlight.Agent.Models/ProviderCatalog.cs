@@ -89,7 +89,7 @@ public sealed class ProviderCatalog
     }
 
     /// <summary>Read a fresh credential at admission. Never switch providers on failure.</summary>
-    public async Task<(ResponsesModelClient Model, Func<string, string> Redact, int MaxRequests)> ConnectAsync(
+    public async Task<(ResponsesModelClient Model, OutputRedactor Redact, int MaxRequests)> ConnectAsync(
         ProviderChoice selected, HttpClient http, CancellationToken token)
     {
         var id = selected.Id;
@@ -118,8 +118,7 @@ public sealed class ProviderCatalog
         CheckKey(key);
         var client = new ResponsesModelClient(http, profile.Endpoint, key, profile.Model,
             profile.MaxOutputTokens, profile.ReasoningEffort, profile.MaxInputTokens);
-        var encoded = JsonEncodedText.Encode(key).ToString();
-        return (client, json => json.Replace(encoded, "[redacted]", StringComparison.Ordinal), profile.MaxRequests);
+        return (client, new OutputRedactor(key), profile.MaxRequests);
     }
 
     /// <summary>Add a provider or rotate its key without changing its endpoint or budgets.</summary>

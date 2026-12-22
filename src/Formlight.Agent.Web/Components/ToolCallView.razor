@@ -29,7 +29,7 @@
         var args = JsonElement.Parse(call.Arguments);
         _argument = call.Name switch
         {
-            "bash" => args.GetProperty("command").GetString(),
+            "bash" or "start_job" => args.GetProperty("command").GetString(),
             "read_file" => args.GetProperty("path").GetString(),
             "apply_patch" => (args.GetProperty("dry_run").GetBoolean() ? "预演 " : "写入 ") + args.GetProperty("patch").GetString(),
             _ => call.Arguments
@@ -49,6 +49,12 @@
                 if (_status != "exit 0")
                     _class = "danger";
                 _body = $"{output.GetProperty("stdout").GetString()}\n{output.GetProperty("stderr").GetString()}";
+                if (output.TryGetProperty("jobId", out var id))
+                {
+                    _body = $"{id} · {output.GetProperty("phase")}\n{_body}";
+                    if (_status == "Accepted")
+                        _class = "accent";
+                }
             }
             if (output.TryGetProperty("content", out var content))
                 _body = content.GetString();

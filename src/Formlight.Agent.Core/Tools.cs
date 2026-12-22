@@ -6,7 +6,11 @@ namespace Formlight.Agent.Core;
 public sealed record ToolDefinition(string Name, string Description, JsonElement Parameters, bool MayWrite = false);
 
 /// <summary>One complete call with its original ID and assembled JSON arguments.</summary>
-public sealed record ToolCall(string Id, string Name, string Arguments);
+public sealed record ToolCall(string Id, string Name, string Arguments)
+{
+    /// <summary>Host-generated identity checkpointed before dispatch, independent of provider call IDs.</summary>
+    public Guid? OperationId { get; init; }
+}
 
 /// <summary>Terminal state of one accepted call.</summary>
 public enum ToolStatus
@@ -29,7 +33,7 @@ public enum ToolStatus
 public sealed record ToolResult(ToolStatus Status, string Content);
 
 /// <summary>An operation with validated arguments, ready for dispatch.</summary>
-public delegate Task<ToolResult> ToolOperation(CancellationToken cancellationToken);
+public delegate Task<ToolResult> ToolOperation(ToolCall call, CancellationToken cancellationToken);
 
 /// <summary>Separates argument validation from execution so a whole batch can be validated first.</summary>
 public interface IAgentTool

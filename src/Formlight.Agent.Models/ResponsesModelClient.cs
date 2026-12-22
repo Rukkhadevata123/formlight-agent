@@ -184,6 +184,11 @@ public sealed class ResponsesModelClient : IModelClient
             Up to {request.RemainingRequests} more tool batches including this one. Group independent
             lookups. Answer early once you have sufficient evidence.
             """;
+        if (request.Tools.Any(t => t.Name == "start_job"))
+        {
+            options.Instructions += "\nUse start_job for requested background builds or tests. Report acceptance and jobId, " +
+                "then return. Only job_status can confirm the final outcome. Never resubmit on disconnect.";
+        }
         foreach (var tool in request.Tools)
         {
             options.Tools.Add(ResponseTool.CreateFunctionTool(tool.Name,

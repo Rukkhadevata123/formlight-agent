@@ -220,6 +220,43 @@ document.querySelector('.panel form').requestSubmit()
     Wait-PageState $b "!document.querySelector('.thread') && !document.querySelector('article')"
     if (!(Test-Path -LiteralPath (Join-Path $root 'guide.txt'))) {throw 'Project modified by delete'}
     'PASS cancellation of delete and confirmed removal in both tabs'
+    $null = Invoke-Page $a "document.querySelector('.modes button:last-child').click()"
+    Wait-PageState $a "document.querySelector('.modes button:last-child')?.getAttribute('aria-pressed')==='true'"
+    Send-Prompt $a 'background-build'
+    Wait-PageState $a "document.querySelector('.job')?.innerText.includes('BUILD_GATE') && !!document.querySelector('.facts')"
+    $thread = Invoke-Page $a 'location.href'
+    $job = Invoke-Page $a "document.querySelector('.job').dataset.job"
+    $null = Invoke-BrowserCommand $b Page.navigate @{url=$thread}
+    Wait-PageState $b "document.querySelector('.job')?.dataset.job==='$job' && !!document.querySelector('.job button')"
+    Save-View $a 'running'
+    foreach ($tab in $a,$b) {
+        $null = Invoke-BrowserCommand $tab Page.navigate @{url='about:blank'}
+        Wait-PageState $tab "location.href==='about:blank'"
+    }
+    [IO.File]::WriteAllText((Join-Path $root 'continue'),'release')
+    foreach ($tab in $a,$b) {
+        $null = Invoke-BrowserCommand $tab Page.navigate @{url=$thread}
+        Wait-PageState $tab "document.querySelector('.job')?.dataset.job==='$job' && document.querySelector('.job')?.innerText.includes('BUILD_RELEASED') && !!document.querySelector('.job .success') && !document.querySelector('.job button') && document.documentElement.scrollWidth<=innerWidth"
+    }
+    $asset = Invoke-Page $a "document.querySelector('.job a:last-child').href"
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $anonymous = [Net.Http.HttpClient]::new($handler)
+    try {
+        $rejected = $anonymous.GetAsync($asset).GetAwaiter().GetResult()
+        if ([int]$rejected.StatusCode -notin 302,401) { throw 'Anonymous artifact access' }
+    } finally { $anonymous.Dispose() }
+    $null = Invoke-Page $a @'
+Promise.all(Array.from(document.querySelectorAll('.job a'), a=>fetch(a.href).then(r=>r.arrayBuffer())))
+    .then(([out,err,dll]) => window.gotBuild = new TextDecoder().decode(out).includes('BUILD_RELEASED')
+        && new Uint8Array(dll)[0]===77 && new Uint8Array(dll)[1]===90);
+true
+'@
+    Wait-PageState $a "window.gotBuild===true"
+    if ([IO.File]::ReadAllText((Join-Path $root 'starts')) -ne 'x') { throw 'Repeated background build' }
+    Save-View $a 'completed'
+    Save-View $b 'completed-mobile'
+    'PASS both tabs rejoin one background build after turn completion, authenticated logs and DLL'
 }
 finally {
     foreach ($client in $clients) { $client.Dispose() }

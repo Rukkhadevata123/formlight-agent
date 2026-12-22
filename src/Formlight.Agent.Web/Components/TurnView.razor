@@ -12,8 +12,15 @@
         @if (!string.IsNullOrWhiteSpace(step.Item.Text)) { <MessageText Text="@step.Item.Text"/> }
         @foreach (var exchange in step.Item.Exchanges)
         {
-            <ToolCallView @key="(step.Index, exchange.Call.Id)" Exchange="exchange"
-                          Pending="@(Active is not null && exchange.Result.Status == ToolStatus.Uncertain)" />
+            var pending = Active is not null && exchange.Result.Status == ToolStatus.Uncertain;
+            @if (exchange.Call.Name == "start_job" && exchange.Result.Status != ToolStatus.Skipped)
+            {
+                <JobView @key="exchange.Call.OperationId" Conversation="Record.ConversationId" Exchange="exchange" Pending="pending"/>
+            }
+            else
+            {
+                <ToolCallView @key="(step.Index, exchange.Call.Id)" Exchange="exchange" Pending="pending" />
+            }
         }
     }
     @foreach (var note in Record.Instructions.Where(i => i.RequestNumber > Record.Result.Steps.Length))

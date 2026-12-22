@@ -1,5 +1,27 @@
 using Formlight.Agent.Checks;
 
+if (args is ["--crash-job"])
+{
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    await JobFailureChecks.CrashAsync(deadline.Token);
+    return 1;
+}
+if (args is ["--build-gate"])
+{
+    await JobChecks.GateAsync();
+    return 0;
+}
+if (args is ["--jobs"] or ["--long-build"])
+{
+    using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+    await JobChecks.BuildAsync(args[0] == "--long-build", deadline.Token);
+    if (args[0] == "--jobs")
+    {
+        await JobFailureChecks.RunAsync(deadline.Token);
+        await JobFailureChecks.RestartAsync(deadline.Token);
+    }
+    return 0;
+}
 if (args is ["--browser-fixture", var port])
 {
     await ProviderChecks.ServeAsync(port);
@@ -27,7 +49,7 @@ if (args is ["--local"] or ["--folio", _])
 }
 if (args.Length != 0)
 {
-    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--local | --folio PATH | --minimcp <path to minimcp.dll>]");
+    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--local | --jobs | --long-build | --folio PATH | --minimcp <path to minimcp.dll>]");
     return 2;
 }
 

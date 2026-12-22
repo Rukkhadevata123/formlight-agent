@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Rukkhadevata123/formlight-execution
-          ref: cb6f6b449629c441b079ec4b5a8b1c73a7f73c6b
+          ref: eb3bbdbf3901e18e5288e1f984a926ea0c547018
           path: formlight-execution
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
@@ -44,6 +44,8 @@ jobs:
         run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
       - name: Check the in-process execution host
         run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --local
+      - name: Reconnect to background builds
+        run: dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --jobs
       - name: Check the Blazor host in two isolated Chrome tabs
         if: runner.os == 'Windows'
         shell: pwsh

@@ -3,6 +3,7 @@ using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
 using Formlight.Agent.Tools.Local;
+using Formlight.Agent.Web.Hosting.Jobs;
 
 namespace Formlight.Agent.Web.Hosting;
 
@@ -35,6 +36,7 @@ internal sealed class AgentDesk : IAsyncDisposable
     internal WebOptions Options { get; }
     internal ProviderCatalog Providers { get; }
     internal DeskUpdates Updates { get; } = new();
+    internal BackgroundJobs Jobs { get; }
 
     internal AgentDesk(WebOptions options, HttpMessageHandler handler, IHostApplicationLifetime lifetime, ILogger<AgentDesk> log)
     {
@@ -51,6 +53,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         _host = new LocalWorkspaceHost(options.Catalog);
         _http = new HttpClient(handler);
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
+        Jobs = new(_host, options.Conversations, Updates, _shutdown.Token, _log);
     }
 
     private static ConversationSummary Describe(TurnRecord record, bool active)
@@ -87,8 +90,11 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             if (!_threads.TryGetValue(expected.Id, out var current) || current.Active || current.LastTurn != expected.LastTurn)
                 throw new InvalidDataException("对话正在运行或已更新，请重新确认。");
+            if (Jobs.HasActive(current.Id))
+                throw new InvalidDataException("后台任务仍在运行，请先停止任务或等待完成。");
             _store.Delete(current.Id, current.LastTurn);
             _threads.Remove(current.Id);
+            Jobs.Delete(current.Id);
         }
         Updates.Signal();
     }
@@ -138,11 +144,13 @@ internal sealed class AgentDesk : IAsyncDisposable
                 ?? throw new InvalidDataException("请重新选择提供方。");
             var (model, redact, maxRequests) = await Providers.ConnectAsync(selected, _http, token);
             var session = await _host.OpenAsync(input.Project, "main", cancellationToken: token);
+            ConversationTurn? turn = null;
             try
             {
-                var agent = new AgentLoop(model, WorkspaceTools.Create(session, input.Editing, redact), maxRequests);
-                var turn = _store.Begin(session.Target, input.Prompt, input.Editing, input.ConversationId,
+                turn = _store.Begin(session.Target, input.Prompt, input.Editing, input.ConversationId,
                     input.Reviewed ? input.ExpectedTurn : null, model: input.Provider, expectedLastTurn: input.ExpectedTurn);
+                var tools = WorkspaceTools.Create(session, input.Editing, redact.Json, Jobs.Bind(turn.Snapshot, redact));
+                var agent = new AgentLoop(model, tools, maxRequests);
                 var entry = Describe(turn.Snapshot, true);
                 var run = new Running(turn);
                 lock (_gate)
@@ -156,6 +164,7 @@ internal sealed class AgentDesk : IAsyncDisposable
             }
             catch
             {
+                turn?.Dispose();
                 await session.DisposeAsync();
                 throw;
             }
@@ -219,6 +228,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         lock (_gate)
             running = [.. _active.Values.Select(run => run.Completion)];
         await Task.WhenAll(running);
+        await Jobs.DrainAsync();
         await _host.DisposeAsync();
         _http.Dispose();
         _admission.Dispose();

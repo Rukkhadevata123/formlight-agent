@@ -63,7 +63,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             var (model, redact, maxRequests) = await providers.ConnectAsync(settings, modelHttp, token);
             using var current = store.Begin(session.Target, input.Question, input.Editing,
                 input.Conversation, input.Reviewed, input.ConfirmWorkspace, settings.Label, previous?.TurnId);
-            var agent = new AgentLoop(model, WorkspaceTools.Create(session, input.Editing, redact), maxRequests);
+            var agent = new AgentLoop(model, WorkspaceTools.Create(session, input.Editing, redact.Json), maxRequests);
             error.WriteLine($"Conversation {current.Snapshot.ConversationId:N} | Turn {current.Snapshot.TurnId:N}");
             error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {maxRequests}");
             var since = Stopwatch.GetTimestamp();

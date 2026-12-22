@@ -62,7 +62,7 @@ internal sealed class RecordingReader : IAgentTool
     {
         var read = _reader.Prepare(arguments);
         var path = arguments.GetProperty("path").GetString()!;
-        return async token =>
+        return async (call, token) =>
         {
             Started.Add(path);
             if (path == "blocked")
@@ -78,7 +78,7 @@ internal sealed class RecordingReader : IAgentTool
                     throw;
                 }
             }
-            return path == "io-error" ? throw new IOException("Read error.") : await read(token);
+            return path == "io-error" ? throw new IOException("Read error.") : await read(call, token);
         };
     }
 }

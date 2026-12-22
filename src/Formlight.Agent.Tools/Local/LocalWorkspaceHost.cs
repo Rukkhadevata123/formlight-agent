@@ -15,6 +15,24 @@ public sealed class LocalWorkspaceHost(WorkspaceCatalog catalog, string? bashPat
     public async Task<IWorkspaceSession> OpenAsync(string project, string workspace, string? expectedBranch = null,
         string? expectedCommit = null, CancellationToken cancellationToken = default)
     {
+        var (session, target) = await OpenBoundAsync(project, workspace, expectedBranch, expectedCommit, cancellationToken);
+        return new LocalWorkspaceSession(session, target);
+    }
+
+    /// <summary>Open a separate session for a host-owned command. Its owner must await completion and close it.</summary>
+    public async Task<ExecutionRuntime.ExecutionSession> OpenJobAsync(WorkspaceBinding expected, CancellationToken token)
+    {
+        var (session, target) = await OpenBoundAsync(expected.ProjectId, expected.WorkspaceId, expected.Branch,
+            expected.Commit, token);
+        if (target == expected)
+            return session;
+        await session.CloseAsync();
+        throw new InvalidDataException("The background workspace changed.");
+    }
+
+    private async Task<(ExecutionRuntime.ExecutionSession, WorkspaceBinding)> OpenBoundAsync(string project, string workspace,
+        string? expectedBranch, string? expectedCommit, CancellationToken cancellationToken)
+    {
         var key = new WorkspaceKey(project, workspace);
         var entries = await _runtime.ListAsync(cancellationToken);
         var entry = entries.SingleOrDefault(item => item.Key == key && item.Available)
@@ -30,7 +48,7 @@ public sealed class LocalWorkspaceHost(WorkspaceCatalog catalog, string? bashPat
 
         var session = await _runtime.OpenAsync(new(project), new(workspace),
             new SessionCaller("local", Guid.NewGuid().ToString("N")), SessionAccess.Bash | SessionAccess.Patch, cancellationToken);
-        return new LocalWorkspaceSession(session, target);
+        return (session, target);
     }
 
     private static string Identity(RecoveryFileIdentity identity)

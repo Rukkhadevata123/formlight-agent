@@ -116,7 +116,7 @@ internal static class ConversationChecks
 
         public ToolOperation Prepare(JsonElement arguments)
         {
-            return _ =>
+            return (_, _) =>
             {
                 File.AppendAllText("once.txt", "x");
                 Environment.Exit(45);

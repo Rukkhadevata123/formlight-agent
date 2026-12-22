@@ -70,6 +70,14 @@ public static class AgentServer
         app.UseAuthorization();
         app.UseAntiforgery();
         app.MapStaticAssets().AllowAnonymous();
+        app.MapGet("/jobs/{conversation:guid}/{operation:guid}/{file}", (AgentDesk desk, Guid conversation,
+            Guid operation, string file) =>
+        {
+            if (!desk.Threads().Any(item => item.Id == conversation))
+                return Results.NotFound();
+            var stream = desk.Jobs.Download(conversation, operation, file, out var name);
+            return stream is null ? Results.NotFound() : Results.File(stream, "application/octet-stream", name);
+        });
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
         app.MapPost("/login", async (HttpContext context, [FromForm] string? accessCode, [FromForm] string? returnUrl) =>
         {

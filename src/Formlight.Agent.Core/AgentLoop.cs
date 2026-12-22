@@ -106,13 +106,20 @@ public sealed class AgentLoop
             var response = new ModelResponse();
             List<(ToolCall Call, ToolOperation Run)> batch;
             var deadline = new ModelDeadline(_limits, _clock, cancellationToken);
+            void CheckCancellation()
+            {
+                // CancelAsync marks the turn immediately but propagates to the model token asynchronously.
+                cancellationToken.ThrowIfCancellationRequested();
+                deadline.Token.ThrowIfCancellationRequested();
+            }
+
             try
             {
-                deadline.Token.ThrowIfCancellationRequested();
+                CheckCancellation();
                 await foreach (var update in _model.StreamAsync(request, deadline.Token))
                 {
                     if (update is not ResponseIncomplete { Reason: "content_filter" })
-                        deadline.Token.ThrowIfCancellationRequested();
+                        CheckCancellation();
                     deadline.Observe(update);
                     if (update is ReasoningProgress)
                         continue;
@@ -139,7 +146,7 @@ public sealed class AgentLoop
                         Progress?.Invoke(number, text.Text);
                 }
 
-                deadline.Token.ThrowIfCancellationRequested();
+                CheckCancellation();
                 if (response.Completion is null)
                 {
                     return new TurnResult(TurnStatus.Interrupted, number, history, "Stream ended without response completion.",

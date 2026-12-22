@@ -155,8 +155,8 @@ internal static class ConversationChecks
                     turn.Steer(current, "never-delivered") && turn.Cancel(current), "Incorrect correction boundary.");
             };
             var result = await loop.RunAsync(turn);
-            Expect(result is { Status: TurnStatus.Cancelled, Partial.Text: "partial reply", Steps.Length: 1 },
-                "Cancellation dropped the partial response or dispatched unfinished calls.");
+            Expect(result is { Status: TurnStatus.Cancelled, StopReason: StopReason.User, Partial.Text: "partial reply", Steps.Length: 1 },
+                $"Expected user cancellation with the draft and one completed step, got {result.Status} ({result.StopReason}).");
         }
         using var next = store.Begin(Target, "Continue", resume: id);
         var follow = new RecordingModel([new TextDelta("Done"), new ResponseCompleted()]);

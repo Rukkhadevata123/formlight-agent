@@ -29,6 +29,11 @@ internal static class MarkdownChecks
             #include <string>
             """;
         var html = AnswerMarkdown.Render(source);
+        Expect(html.Contains("data-language=\"C++\"", StringComparison.Ordinal)
+            && AnswerMarkdown.Render("    hello").Contains("data-language=\"纯文本\"", StringComparison.Ordinal),
+            "Code blocks need a language label or plain text fallback.");
+        var unsafeLabel = AnswerMarkdown.Render("```x\"><img/src=x>\nexample\n```");
+        Expect(!unsafeLabel.Contains("<img", StringComparison.OrdinalIgnoreCase), "Unescaped code label.");
         foreach (var expected in new[] { "<h2>", "<ul>", "<strong>", "<code>wmain</code>", "<table>",
             "href=\"https://example.org/folio\"", "do not fetch", "<pre>", "class=\"copy-code\"", "&lt;string&gt;" })
         {

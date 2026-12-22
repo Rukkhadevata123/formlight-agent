@@ -1,11 +1,13 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Formlight.Agent.Core;
 
 namespace Formlight.Agent.Models;
 
 /// <summary>Non-secret information shared with UI and script callers.</summary>
 public sealed record ProviderChoice(string Id, string Address, string Model, bool IsDefault, string Storage,
-    int MaxInputTokens, int MaxOutputTokens, bool Primary, string? ReasoningEffort, string Efforts, int MaxRequests)
+    int MaxInputTokens, int MaxOutputTokens, bool Primary, string? ReasoningEffort, string Efforts, int MaxRequests,
+    TimeLimits Timeouts)
 {
     /// <summary>Identify both the deployment and model in history.</summary>
     public string Label => $"{Id} · {Model} · {Address["https://".Length..].TrimEnd('/')}";
@@ -25,7 +27,7 @@ public sealed class ProviderCatalog
     private sealed record Profile(string Protocol, Uri Endpoint, string Model, int MaxRequests = 6,
         int MaxInputTokens = TokenLimits.DefaultInput, int MaxOutputTokens = TokenLimits.MaxOutput,
         string? ReasoningEffort = null, string? ApiKeyFile = null, string? ProtectedKey = null,
-        string? Efforts = null, Dictionary<string, ExtraModel>? AdditionalModels = null);
+        string? Efforts = null, Dictionary<string, ExtraModel>? AdditionalModels = null, TimeLimits? Timeouts = null);
     private sealed record ExtraModel(string? ReasoningEffort = null, string? Efforts = null);
     private sealed record Settings(string? DefaultProvider, Dictionary<string, Profile> Providers);
 
@@ -73,6 +75,7 @@ public sealed class ProviderCatalog
             }
             Validate(id, profile.Endpoint, profile.Model);
             TokenLimits.Validate(profile.MaxInputTokens, profile.MaxOutputTokens);
+            profile.Timeouts?.Validate();
             if (profile.AdditionalModels?.ContainsKey(profile.Model) == true)
                 throw new InvalidDataException("默认模型不能在附加模型中重复。");
             foreach (var model in DescribeModels(id, profile))
@@ -152,7 +155,7 @@ public sealed class ProviderCatalog
         {
             return new(id, profile.Endpoint.AbsoluteUri, name, primary && id == _settings.DefaultProvider,
                 profile.ProtectedKey is not null ? "DPAPI" : "file", profile.MaxInputTokens, profile.MaxOutputTokens,
-                primary, effort, Levels(profile.Endpoint, levels, effort), profile.MaxRequests);
+                primary, effort, Levels(profile.Endpoint, levels, effort), profile.MaxRequests, profile.Timeouts ?? new());
         }
     }
 
@@ -234,16 +237,17 @@ public sealed class ProviderCatalog
         Changed?.Invoke();
     }
 
-    /// <summary>Update the input and output budgets for future calls without asking for the key again.</summary>
-    public void SetTokenLimits(ProviderChoice expected, int input, int output)
+    /// <summary>Update token and time budgets for future turns without asking for the key again.</summary>
+    public void SetLimits(ProviderChoice expected, int input, int output, TimeLimits timeouts)
     {
         TokenLimits.Validate(input, output);
+        timeouts.Validate();
         lock (_gate)
         {
             var current = RequireCurrent(expected);
             var entries = new Dictionary<string, Profile>(_settings.Providers)
             {
-                [expected.Id] = current with { MaxInputTokens = input, MaxOutputTokens = output }
+                [expected.Id] = current with { MaxInputTokens = input, MaxOutputTokens = output, Timeouts = timeouts }
             };
             Commit(_settings with { Providers = entries });
         }

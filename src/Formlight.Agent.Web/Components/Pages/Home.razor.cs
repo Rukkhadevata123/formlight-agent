@@ -194,16 +194,50 @@ public partial class Home
             _error = "这一轮已结束，取消请求没有生效。";
     }
 
+    private void Withdraw((Guid Turn, Guid Message) item)
+    {
+        if (ConversationId is not { } id)
+            return;
+        try
+        {
+            if (Desk.Withdraw(id, item.Turn, item.Message) is { } text)
+                Restore(text);
+            else
+                _error = "这条消息已进入请求或已被撤回，请核对对话。";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _error = "撤回失败，请检查历史目录。";
+        }
+    }
+
+    private void Restore(string text)
+    {
+        _error = null;
+        var key = (_project, ConversationId);
+        var draft = Drafts[key];
+        Drafts[key] = draft.Length == 0 ? text : $"{draft}\n\n{text}";
+    }
+
     private async Task Submit(Composer.Message message)
     {
         _error = null;
         var key = (_project, ConversationId);
         try
         {
-            if (message.RunningTurn is { } current && ConversationId is { } conversation)
+            if (message.RunningTurn is { } current)
             {
-                if (!Desk.Interrupt(conversation, current, message.Prompt))
-                    throw new InvalidDataException("本轮已停止接收更正，请检查执行结果。");
+                if (ConversationId is not { } conversation)
+                    throw new InvalidDataException("对话已切换，请核对消息。");
+                if (message.Queue)
+                {
+                    if (!Desk.Queue(conversation, current, message.Prompt))
+                        throw new InvalidDataException("未能排队。请确认本轮仍在运行，下一轮最多 16 条，合计 8192 个字符。");
+                }
+                else if (!Desk.Interrupt(conversation, current, message.Prompt))
+                {
+                    throw new InvalidDataException("未能追加。请确认本轮仍在接收指令，最多 16 条，合计 8192 个字符。");
+                }
                 Drafts[key] = "";
                 return;
             }

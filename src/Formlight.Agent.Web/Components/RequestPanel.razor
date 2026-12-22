@@ -10,7 +10,7 @@
     </div>
     @if (Request is null)
     {
-        <p>这次请求没有诊断记录。仅展示当时保存的用量和设置。</p>
+        <p>这次请求没有诊断记录。</p>
     }
     <section>
         <h3>思考强度</h3>
@@ -23,7 +23,7 @@
         {
             <p class="accent">服务端回报与请求参数不同。</p>
         }
-        <small>请求体取自 SDK 序列化参数。服务端回报可能只是回显，不能据此推断实际计算量。</small>
+        <small>部分服务会原样返回请求中的思考等级。</small>
         <ReasoningView Report="Request?.Report"/>
     </section>
     @if (Request?.Input is { } budget)
@@ -43,7 +43,7 @@
                     <div><i></i>@slice.Name <span>@slice.Count.ToString("N0")</span></div>
                 }
             </div>
-            <small>包含消息边界及字段开销。独立总结请求中打包的证据计入消息。预留输出 @budget.OutputLimit.ToString("N0") token。</small>
+            <small>总结时引用的工具结果计入消息。已为输出预留 @budget.OutputLimit.ToString("N0") token。</small>
         </section>
     }
     <section>
@@ -52,7 +52,7 @@
         <div class="kv"><span>缓存读取 / 写入</span><span>@Pair(Usage?.CachedInput, Usage?.CacheWrite)</span></div>
         <div class="kv"><span>输出中的推理用量</span><span>@(Usage?.ReasoningOutput?.ToString("N0") ?? "—")</span></div>
         <div class="kv"><span>整轮累计输入 / 输出</span><span>@Pair(Details.Usage?.Input, Details.Usage?.Output)</span></div>
-        <small>缺少数据时显示 —。缓存和推理细分仅列出正值。</small>
+        <small>缓存和推理用量仅在大于零时显示。</small>
     </section>
     <section>
         <h3>本次耗时</h3>

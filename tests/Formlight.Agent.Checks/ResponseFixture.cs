@@ -10,6 +10,7 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
 {
     internal List<JsonElement> Requests { get; } = [];
     internal Func<JsonElement, string>? Respond { get; init; }
+    internal Func<int, CancellationToken, Task>? BeforeResponse { get; init; }
     internal Uri Endpoint { get; init; } = new("https://provider.invalid/api/responses");
     internal string Credential { get; set; } = "dummy-fixture";
     internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
@@ -28,11 +29,20 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
             Requests.Add(payload);
         }
         Expect(Respond is not null || index < streams.Length, "Unexpected request or retry.");
+        if (BeforeResponse is not null)
+            await BeforeResponse(index, token);
         return new HttpResponseMessage(Status)
         {
             Content = new StringContent(Respond?.Invoke(payload) ?? streams[index], Encoding.UTF8,
                 Status == HttpStatusCode.OK ? "text/event-stream" : "application/json")
         };
+    }
+
+    internal static string CommitPreview(JsonElement input)
+    {
+        var output = input.EnumerateArray().Last().GetProperty("output").GetString()!;
+        var id = JsonElement.Parse(output).GetProperty("callId").GetGuid();
+        return ToolStream("commit", "commit_patch", JsonSerializer.Serialize(new { preview_id = id }));
     }
 
     internal static string ToolStream(string id, string name, string arguments)

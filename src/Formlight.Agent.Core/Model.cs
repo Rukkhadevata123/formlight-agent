@@ -33,6 +33,9 @@ public abstract record ModelEvent;
 /// <summary>More assistant text.</summary>
 public sealed record TextDelta(string Text) : ModelEvent;
 
+/// <summary>Nonempty provider reasoning fragment. No content is carried in this event.</summary>
+public sealed record ReasoningProgress : ModelEvent;
+
 /// <summary>Starts a call. Its ID must be unique within this response.</summary>
 public sealed record CallStarted(string Id, string Name) : ModelEvent;
 
@@ -74,6 +77,12 @@ public sealed record TurnResult(
 {
     /// <summary>Unavailable for historical turns without measurements.</summary>
     public TurnDiagnostics? Diagnostics { get; init; }
+
+    /// <summary>Observed cause of cancellation or loss of the model stream, if available.</summary>
+    public StopReason? StopReason { get; init; }
+
+    /// <summary>The local deadline reached, in seconds.</summary>
+    public int? TimeoutSeconds { get; init; }
 
     /// <summary>Count known usage without presenting an incomplete sum as the total.</summary>
     public (long Input, long Output)? TotalUsage()

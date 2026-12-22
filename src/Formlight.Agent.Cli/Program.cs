@@ -6,7 +6,7 @@ try
 {
     if (args is ["ask" or "edit" or "history" or "providers", ..])
     {
-        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromDays(1) };
         return await new AskCommand(http).RunAsync(args, Console.Out, Console.Error, stop.Token);
     }
     return await ReplayCommand.RunAsync(args, Console.Out, Console.Error, stop.Token);

@@ -11,7 +11,7 @@
             @if (item.IsDefault) { <small class="accent">默认</small> }
             else { <button @onclick="() => Update(item, false)">设为默认</button> }
             <button class="manage-models" @onclick="() => _models = _models == item.Id ? null : item.Id">模型与思考</button>
-            <button class="budget" title="单次请求预算" @onclick="() => EditLimit(item)">输入 @item.MaxInputTokens · 输出 @item.MaxOutputTokens</button>
+            <button class="budget" title="调整用量和时限" @onclick="() => EditLimit(item)">输入 @item.MaxInputTokens · 输出 @item.MaxOutputTokens · 时限</button>
             <button @onclick="() => Rotate(item)">换密钥</button>
             <button class="danger" @onclick="() => Update(item, true)">@(_deleting == item.Id ? "确认删除" : "删除")</button>
         </div>
@@ -28,7 +28,13 @@
                 <label>输出上限（含推理）
                     <input type="number" name="output-tokens" min="1" max="@TokenLimits.MaxOutput" required @bind="_output" />
                 </label>
-                <small>单次合计 @((long)_input + _output) / @TokenLimits.ContextWindow token。请按模型能力设置，实际生成较长时费用可能增加。</small>
+                <small>单次合计 @((long)_input + _output) / @TokenLimits.ContextWindow token。</small>
+                <div class="time-limits">
+                    <label>整轮（秒）<input type="number" name="turn-seconds" min="1" max="86400" required @bind="_turnSeconds" /></label>
+                    <label>单次请求（秒）<input type="number" name="request-seconds" min="1" max="86400" required @bind="_requestSeconds" /></label>
+                    <label>等待输出（秒）<input type="number" name="idle-seconds" min="1" max="86400" required @bind="_idleSeconds" /></label>
+                </div>
+                <small>整轮包含工具执行时间。模型输出正文、推理片段或工具调用时，重新计算等待时间。</small>
                 <footer>
                     <button type="button" class="defaults" @onclick="ResetLimits">恢复默认</button>
                     <button type="button" @onclick="() => _limitFor = null">取消</button>
@@ -71,12 +77,14 @@
 
     private ProviderChoice? _limitFor;
     private int _input, _output;
+    private int _turnSeconds, _requestSeconds, _idleSeconds;
 
     private void EditLimit(ProviderChoice item)
     {
         _limitFor = item;
         _input = item.MaxInputTokens;
         _output = item.MaxOutputTokens;
+        (_turnSeconds, _requestSeconds, _idleSeconds) = item.Timeouts;
         _error = null;
     }
 
@@ -84,6 +92,7 @@
     {
         _input = TokenLimits.DefaultInput;
         _output = TokenLimits.MaxOutput;
+        (_turnSeconds, _requestSeconds, _idleSeconds) = new TimeLimits();
         _error = null;
     }
 
@@ -91,7 +100,7 @@
     {
         try
         {
-            Desk.Providers.SetTokenLimits(_limitFor!, _input, _output);
+            Desk.Providers.SetLimits(_limitFor!, _input, _output, new(_turnSeconds, _requestSeconds, _idleSeconds));
             _limitFor = null;
             _error = null;
         }

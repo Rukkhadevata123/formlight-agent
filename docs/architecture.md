@@ -30,7 +30,7 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 ## 3. 调用工具并取得证据
 
-[WorkspaceTools](../src/Formlight.Agent.Tools/WorkspaceTools.cs) 只向模型暴露当前模式可用的工具，目录和会话由宿主绑定。提交补丁时会核对最近一次成功预演的内容。一个响应内同时提出预演和提交，不能让该预演授权同批的提交。
+[WorkspaceTools](../src/Formlight.Agent.Tools/WorkspaceTools.cs) 只向模型暴露当前模式可用的工具，目录和会话由宿主绑定。编辑模式下，模型将补丁正文交给 `apply_patch` 预演，在后续响应中把返回的 `callId` 作为 `commit_patch` 的 `preview_id`。工具实例只保留该会话当轮最近一次预演，执行写入前消耗编号。同批预演、跨轮引用和重复提交都会被拒绝。执行层和 MiniMcp 仍使用原有补丁协议，写入时会重新检查文件。
 
 | 入口 | 请求去向 | 负责的边界 |
 | --- | --- | --- |
@@ -40,13 +40,17 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 执行层负责单次调用。Agent 负责决定要给模型哪些结果、是否继续和如何汇报。模型可以提前回答。达到最后一次 Responses 请求时，只给问题、相关上下文和已收集证据，关闭工具，避免把最后的请求也用于查找。
 
-在构造模型输入时，若提交已核实、清理正常，且同轮已有相同补丁的预演，适配器还会比较两次完整 Diff。逐字相同才在提交结果里用 `diffMatchesPreview` 标记省去重复差异。文件统计、变更回执、本地历史和页面上的完整差异都保留。提交时文件状态发生变化导致的差异仍按普通输出处理。
+补丁工具在脱敏和截断前比较两次完整 Diff。提交成功、清理正常且差异逐字相同时，工具为模型另存一份精简回执，用 `diffMatchesPreview` 标记省去的内容。请求续接、最后总结和跨轮历史都可复用它。文件统计、变更回执和本地完整差异保留。写入结果与预演不同时，仍按普通输出处理。
 
 [请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)在循环内使用单调时钟测量耗时，并随已有检查点保存。模型层只提取序列化请求的计数与思考参数、服务端回报和[明确公开的内容](../src/Formlight.Agent.Models/PublishedReasoning.cs)。续接状态由适配器保管，跨轮历史提取不包含这些诊断字段。
 
 ## 4. 在中断后核实结果
 
-[ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在分派前记录意图并暂记 `Uncertain`，取得结果后更新[对话快照](../src/Formlight.Agent.Core/ConversationStore.cs)。若执行结束后进程退出，记录可能停留在待核实状态。先看文件和恢复记录，再决定如何续接。不能据此推断操作没有发生。
+[ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在分派前记录意图并暂记 `Uncertain`，取得结果后更新[对话快照](../src/Formlight.Agent.Core/ConversationStore.cs)。若执行结束后进程退出，记录可能停留在待核实状态。先看文件和恢复记录，再决定如何续接。
+
+本轮补充、下一轮排队和撤回共用轮次锁。补充指令在请求开始时锁定。请求中断时，跨轮历史将已锁定的补充标为对应请求未完成，保留可用的部分正文。仍在等待的消息不进入模型上下文。只有活跃宿主在本轮正常完成、释放工作会话并再次核对模型和目录后，才会启动一轮合并的后续请求。历史文件仅供恢复查看。
+
+整轮取消按轮次锁首次接受的原因记录。模型请求使用独立的绝对和空闲计时器。收尾时若检测到多项取消，优先记录整轮停止，其次是请求总时限和空闲时限。工具的退出码、超时、清理和待核实状态单独保留。见[时间预算](configuration.md)。
 
 | 标识 | 用途 |
 | --- | --- |

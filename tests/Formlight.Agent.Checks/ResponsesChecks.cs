@@ -3,6 +3,8 @@ using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
+using Formlight.Agent.Tools;
+using Formlight.Agent.Tools.Local;
 using static Formlight.Agent.Checks.ReplayFixture;
 using static Formlight.Agent.Checks.ResponseFixture;
 
@@ -193,16 +195,35 @@ internal static class ResponsesChecks
 
     internal static async Task ChangedDiffIsEvidence()
     {
-        var preview = new ToolExchange(new("preview", "apply_patch", """{"patch":"same","dry_run":true}"""),
-            new(ToolStatus.Completed, """{"data":{"diff":"before","commit":null}}"""));
-        var commit = new ToolExchange(new("commit", "apply_patch", """{"patch":"same","dry_run":false}"""),
-            new(ToolStatus.Completed, """{"data":{"diff":"after","commit":{"state":"Committed","cleanupIncomplete":false}}}"""));
-        var request = new ModelRequest(3, "Inspect", [], [new("", [preview]), new("", [commit])], 0);
-        var fixture = new ResponseFixture(Answer("Done"));
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(CancellationToken.None);
+        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(CancellationToken.None));
+        await using var session = await host.OpenAsync("alpha", "main");
+        var path = Path.Combine(files.First, "changed.txt");
+        File.WriteAllText(path, "before\n");
+        var index = 0;
+        var fixture = new ResponseFixture
+        {
+            Respond = request =>
+            {
+                switch (++index)
+                {
+                    case 1:
+                        const string patch = "*** Begin Patch\n*** Delete File: changed.txt\n*** End Patch";
+                        return ToolStream("preview", "apply_patch", JsonSerializer.Serialize(new { patch }));
+                    case 2:
+                        File.WriteAllText(path, "after\n");
+                        return CommitPreview(request.GetProperty("input"));
+                    default:
+                        return Answer("Done");
+                }
+            }
+        };
         using var http = new HttpClient(fixture);
         var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
-        await foreach (var _ in client.StreamAsync(request, CancellationToken.None)) { }
-        var evidence = fixture.Requests.Single().GetProperty("input").GetRawText();
+        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 3).RunAsync("Inspect");
+        Expect(result.Status == TurnStatus.Completed && !File.Exists(path), "The changed patch did not commit.");
+        var evidence = fixture.Requests[2].GetProperty("input").GetRawText();
         Expect(evidence.Contains("after", StringComparison.Ordinal) && !evidence.Contains("diffMatchesPreview", StringComparison.Ordinal),
             "A changed commit diff cannot be deduplicated just because the patch text matched.");
     }

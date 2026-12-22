@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Formlight.Agent.Core;
 
@@ -30,7 +31,12 @@ public enum ToolStatus
 }
 
 /// <summary>Tool output or a diagnostic that can be sent to the model.</summary>
-public sealed record ToolResult(ToolStatus Status, string Content);
+public sealed record ToolResult(ToolStatus Status, string Content)
+{
+    /// <summary>Optional shorter evidence for the model. The original receipt stays available for inspection.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CompactContent { get; init; }
+}
 
 /// <summary>An operation with validated arguments, ready for dispatch.</summary>
 public delegate Task<ToolResult> ToolOperation(ToolCall call, CancellationToken cancellationToken);
@@ -41,7 +47,7 @@ public interface IAgentTool
     /// <summary>Describes the tool in each model request.</summary>
     ToolDefinition Definition { get; }
 
-    /// <summary>Bind arguments without side effects. Only the returned operation may perform work.</summary>
+    /// <summary>Bind the live turn scope and arguments without side effects. Only the returned operation may perform work.</summary>
     /// <exception cref="JsonException">The argument object is invalid for this tool.</exception>
-    ToolOperation Prepare(JsonElement arguments);
+    ToolOperation Prepare(Guid turnId, JsonElement arguments);
 }

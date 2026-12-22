@@ -44,13 +44,15 @@
                         {
                             <button class="earlier" @onclick="Older">加载更早的记录</button>
                         }
-                        @foreach (var item in _history)
+                        @foreach (var (index, item) in _history.Index())
                         {
-                            <TurnView @key="item.Record.TurnId" Details="item" Active="@null" Inspect="InspectTurn" />
+                            var next = index + 1 < _history.Length ? _history[index + 1] : _running;
+                            <TurnView @key="item.Record.TurnId" Details="item" Active="@null" Inspect="InspectTurn"
+                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" />
                         }
                         @if (_running is not null)
                         {
-                            <TurnView @key="_running.Record.TurnId" Details="_running" Active="_active" Inspect="InspectTurn" />
+                            <TurnView @key="_running.Record.TurnId" Details="_running" Active="_active" Inspect="InspectTurn" Withdraw="Withdraw" />
                         }
                     </div>
                 </div>
@@ -76,7 +78,7 @@
                     <Composer @key="(_project, ConversationId, _thread?.LastTurn)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
                               ReviewTurn="@(_active is null && Latest?.Record.NeedsReview == true ? Latest.Record.TurnId : null)"
                               Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
-                              Submitted="Submit" Stop="Stop" Manage="Manage" />
+                              Submitted="Submit" Stop="Stop" Manage="Manage" Withdraw="Withdraw" />
                 }
                 @if (Latest is { } latest)
                 {

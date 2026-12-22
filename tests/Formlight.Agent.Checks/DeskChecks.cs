@@ -8,6 +8,90 @@ namespace Formlight.Agent.Checks;
 
 internal static class DeskChecks
 {
+    internal static async Task QueuedMessages()
+    {
+        using var files = new WorkspaceFixture();
+        Directory.CreateDirectory(files.First);
+        var options = await ConfigureAsync(Path.Combine(files.Home, "settings.json"), default, "--root", files.First);
+        var catalog = options.Providers;
+        catalog.ConfigureModel(catalog.Choices().Single(), "other", "low,high", "low");
+        var choice = catalog.Choices().Single(p => p.Model == "other");
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fixture = new ResponseFixture(ResponseFixture.Answer("one"), ResponseFixture.Answer("two"))
+        {
+            BeforeResponse = (i, token) =>
+            {
+                if (i > 0)
+                    return Task.CompletedTask;
+                ready.SetResult();
+                return release.Task.WaitAsync(token);
+            }
+        };
+        await using var desk = Open(options, fixture);
+        var id = await desk.StartAsync(new("first", "local", choice, true, null, null, false, "high"));
+        await ready.Task;
+        var turn = desk.Current(id)!.Turn.TurnId;
+        Expect(!desk.Queue(id, Guid.NewGuid(), "wrong") && desk.Queue(id, turn, "first note") &&
+            desk.Queue(id, turn, "discard") && desk.Queue(id, turn, "第二条 🌅"), "Unexpected queue admission.");
+        var discard = desk.Current(id)!.Turn.FollowUps[1].Id;
+        var claims = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => desk.Withdraw(id, turn, discard))));
+        Expect(claims.Count(t => t == "discard") == 1 && claims.Count(t => t is null) == 1, "Duplicate withdrawal.");
+        release.SetResult();
+        await FinishedAsync(desk, id, default);
+        Expect(!desk.Queue(id, turn, "late") && !desk.Interrupt(id, turn, "late") &&
+            desk.Read(id, 3) is [{ ReasoningEffort: "high" },
+            {
+                Prompt: "first note\n\n第二条 🌅", Editing: true,
+                ReasoningEffort: "low", FromQueue: true, Result.Status: Core.TurnStatus.Completed
+            }] &&
+            fixture.Requests.Count == 2 && fixture.Requests[1].GetProperty("model").GetString() == "other" &&
+            !fixture.Requests[1].GetRawText().Contains("discard", StringComparison.Ordinal),
+            "Follow-up was lost, rerouted, repeated or inherited one-off effort.");
+    }
+
+    internal static async Task PausedQueue()
+    {
+        foreach (var remove in new[] { false, true })
+        {
+            using var files = new WorkspaceFixture();
+            Directory.CreateDirectory(files.First);
+            var path = Path.Combine(files.Home, "settings.json");
+            var options = await ConfigureAsync(path, default, "--root", files.First);
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fixture = new ResponseFixture(ResponseFixture.Answer("One"))
+            {
+                BeforeResponse = (_, token) =>
+                {
+                    ready.SetResult();
+                    return release.Task.WaitAsync(token);
+                }
+            };
+            Guid id;
+            await using (var desk = Open(options, fixture))
+            {
+                var model = options.Providers.Choices().Single();
+                id = await desk.StartAsync(new("wait", "local", model, false, null, null, false));
+                await ready.Task;
+                var turn = desk.Current(id)!.Turn.TurnId;
+                Expect(desk.Queue(id, turn, "not sent"), "Queue admission failed.");
+                if (remove)
+                    options.Providers.Update(model, true);
+                else
+                    Expect(desk.Interrupt(id, turn, null) && !desk.Queue(id, turn, "late"), "Cancel race.");
+                release.SetResult();
+                await FinishedAsync(desk, id, default);
+                Expect(fixture.Requests.Count == 1 && (!remove || desk.Threads().Single().Error is not null),
+                    "Auto-start after cancellation or silent provider fallback.");
+            }
+            var transport = new ResponseFixture();
+            await using var restarted = Open(await Web.Hosting.WebOptions.LoadAsync(["--settings", path, "--root", files.First], default), transport);
+            Expect(restarted.Current(id) is null && transport.Requests.Count == 0 &&
+                restarted.Read(id, 2) is [{ FollowUps: [{ Text: "not sent" }] }], "Unsent messages lost or replayed after restart.");
+        }
+    }
+
     internal static async Task SubscriptionAsync(CancellationToken token)
     {
         using var files = new WorkspaceFixture();

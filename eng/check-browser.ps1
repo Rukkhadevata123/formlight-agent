@@ -231,16 +231,53 @@ document.querySelector('.panel form').requestSubmit()
     Remove-Item -LiteralPath $signal
     Send-Prompt $a
     Wait-PageState $b "!!document.querySelector('.cancel') && document.querySelector('article:last-child').dataset.turn!=='$old'"
+    $null = Invoke-Page $b "document.querySelector('.queue').click()"
+    Wait-PageState $b "document.querySelector('.queue').ariaPressed==='true'"
+    Send-Prompt $b '停止后保留'
+    Wait-PageState $a "!!document.querySelector('.follow-ups')"
     $null = Invoke-Page $a "var draft=document.querySelector('textarea');draft.value='也检查文档';draft.dispatchEvent(new Event('input',{bubbles:true}))"
     Wait-PageState $a "!!document.querySelector('.send:enabled')"
     $null = Invoke-Page $b "document.querySelector('.cancel').click()"
     Wait-PageState $a "document.querySelectorAll('.facts').length===3 && document.querySelector('article:last-child .facts')?.innerText.includes('Cancelled')"
     if (!(Invoke-Page $a "document.querySelector('textarea').value==='也检查文档'")) { throw 'Draft lost at turn boundary' }
+    $null = Invoke-Page $a "document.querySelector('.unsent .restore').click()"
+    Wait-PageState $a "document.querySelector('textarea').value==='也检查文档\n\n停止后保留'"
     'PASS cross-tab steering, skipped operations and cancellation'
+    Send-Prompt $a '整理项目入口'
+    Wait-PageState $a "!!document.querySelector('.queue') && !!document.querySelector('article:last-child .tool')"
+    $null = Invoke-Page $a "var area=document.querySelector('textarea');area.value='再看测试';area.dispatchEvent(new Event('input',{bubbles:true}));area.focus()"
+    Wait-PageState $a "!!document.querySelector('.queue-shortcut:enabled')"
+    $null = Invoke-Page $a "['shiftKey','isComposing','repeat'].every(key=>{area.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,[key]:true}));return true})"
+    $null = Invoke-BrowserCommand $a Input.dispatchKeyEvent @{type='keyDown';key='Enter';code='Enter';windowsVirtualKeyCode=13;modifiers=1}
+    $null = Invoke-BrowserCommand $a Input.dispatchKeyEvent @{type='keyUp';key='Enter';code='Enter';windowsVirtualKeyCode=13}
+    Wait-PageState $b "document.querySelector('.follow-ups')?.innerText.includes('再看测试')"
+    $null = Invoke-Page $b "document.querySelector('.follow-ups .withdraw').click()"
+    Wait-PageState $b "document.querySelector('textarea').value==='再看测试' && !document.querySelector('.follow-ups')"
+    $null = Invoke-Page $b "document.querySelector('.queue').click()"
+    Wait-PageState $b "document.querySelector('.queue').ariaPressed==='true'"
+    Send-Prompt $b '再看离线测试'
+    Wait-PageState $a "document.querySelector('.follow-ups')?.innerText.includes('再看离线测试')"
+    $null = Invoke-Page $a "document.querySelector('.queue').click()"
+    Wait-PageState $a "document.querySelector('.queue').ariaPressed==='true'"
+    Send-Prompt $a '最后写个总结'
+    Wait-PageState $a "document.querySelectorAll('.follow-ups .withdraw').length===2"
+    Save-View $a 'queue'
+    $null = Invoke-BrowserCommand $b Page.reload
+    Wait-PageState $b "document.querySelectorAll('.follow-ups .withdraw').length===2 && document.querySelector('.send').getBoundingClientRect().right<=innerWidth"
+    Save-View $b 'queue-mobile'
+    [IO.File]::WriteAllText($signal,'done')
+    foreach ($tab in $a,$b) {
+        Wait-PageState $tab "document.querySelectorAll('.facts').length===5 && document.querySelector('article:last-child .user-message').textContent==='再看离线测试\n\n最后写个总结' && !document.querySelector('.cancel')"
+        Wait-PageState $tab "document.querySelectorAll('.unsent').length===1 && document.querySelectorAll('article:nth-child(4) .tool').length===2 && !document.querySelector('article:nth-child(4) .correction')"
+    }
+    'PASS queue hotkey, mouse, withdrawal, reload, single ordered successor and draft recovery'
     $null = Invoke-Page $a "document.querySelector('.manage').click()"
     Wait-PageState $a "document.querySelector('.budget')?.innerText.includes('272000') && document.querySelector('.budget').innerText.includes('128000')"
     $null = Invoke-Page $a "document.querySelector('.budget').click()"
     Wait-PageState $a "!!document.querySelector('.limit input')"
+    Wait-PageState $a "document.querySelector('[name=turn-seconds]').value==='1800' && document.querySelector('[name=request-seconds]').value==='600' && document.querySelector('[name=idle-seconds]').value==='180'"
+    Save-View $a 'time-limits'
+    $null = Invoke-Page $a "var idle=document.querySelector('[name=idle-seconds]');idle.value=240;idle.dispatchEvent(new Event('change',{bubbles:true}))"
     $null = Invoke-Page $a "var limit=document.querySelector('.limit input[name=output-tokens]');limit.value=4096;limit.dispatchEvent(new Event('change',{bubbles:true}));limit.form.requestSubmit()"
     Wait-PageState $a "document.querySelector('.budget').innerText.includes('4096')"
     $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
@@ -254,6 +291,7 @@ document.querySelector('.panel form').requestSubmit()
     }
     $null = Invoke-BrowserCommand $a Page.reload
     Wait-PageState $a "!!document.querySelector('.prose table') && !!document.querySelector('.prose h2') && !!document.querySelector('.prose li strong') && !!document.querySelector('.prose pre code') && !window.injected && !document.querySelector('.prose script')"
+    Wait-PageState $a "getComputedStyle(document.querySelector('.prose pre code'),'::before').content.includes('Shell')"
     Wait-PageState $a "document.querySelector('article:last-child .user-message').textContent.length > 100000"
     $null = Invoke-BrowserCommand $a Page.bringToFront
     # Intercept clipboard writes in the disposable page. Leave the user's system clipboard alone.
@@ -281,6 +319,7 @@ document.querySelector('.panel form').requestSubmit()
     if ([Math]::Abs((Invoke-Page $a $remaining) - $distance) -gt 2) { throw 'Reader position lost on provider panel update' }
     $null = Invoke-Page $a "document.querySelector('.budget').click()"
     Wait-PageState $a "!!document.querySelector('.limit .defaults')"
+    Wait-PageState $a "document.querySelector('[name=idle-seconds]').value==='240'"
     $null = Invoke-Page $a "document.querySelector('.limit .defaults').click()"
     Wait-PageState $a "document.querySelector('[name=output-tokens]')?.value==='128000'"
     $null = Invoke-Page $a "document.querySelector('.limit').requestSubmit()"
@@ -288,7 +327,7 @@ document.querySelector('.panel form').requestSubmit()
     $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
     Wait-PageState $a "!document.querySelector('.panel')"
     $saved = dotnet $cli providers --settings $config | ConvertFrom-Json
-    if ($saved.maxInputTokens -ne 272000 -or $saved.maxOutputTokens -ne 128000) { throw 'Token budget mismatch' }
+    if ($saved.maxInputTokens -ne 272000 -or $saved.maxOutputTokens -ne 128000 -or $saved.timeouts.idleSeconds -ne 180) { throw 'Budget mismatch' }
     'PASS long paste and restore shared 272000 / 128000 token defaults'
     $wheel.deltaY = 180
     $null = Invoke-BrowserCommand $a Input.dispatchMouseEvent $wheel
@@ -418,6 +457,8 @@ typeDraft('本机项目草稿');
     $null = Invoke-Page $a "document.querySelector('.toggle-details').click();document.querySelector('.show-rail.desktop').click()"
     Wait-PageState $a "document.querySelector('.inspector').offsetWidth>240 && document.querySelector('.rail').offsetWidth>200"
     $null = Invoke-Page $a "document.querySelector('.writes .file-row').click()"
+    Wait-PageState $a "!!document.querySelector('[data-call=commit][open] .show-diff') && !document.querySelector('[data-call=commit] .diff') && document.querySelector('[data-call=commit]').innerText.includes('与预演一致')"
+    $null = Invoke-Page $a "document.querySelector('.show-diff').click()"
     Wait-PageState $a "!!document.querySelector('[data-call=commit][open] .diff .added') && !!document.querySelector('[data-call=commit] .diff .removed') && !document.querySelector('[data-call=preview]').open"
     Save-View $a 'diff'
     $null = Invoke-BrowserCommand $b Page.navigate @{url=(Invoke-Page $a 'location.href')}

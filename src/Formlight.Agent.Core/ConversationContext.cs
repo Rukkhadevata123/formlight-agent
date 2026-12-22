@@ -20,8 +20,15 @@ internal static class ConversationContext
                 .Append("User: ").AppendLine(Excerpt(turn.Prompt, 1024));
             if (turn.NeedsReview)
                 text.AppendLine("Unverified effects. Do not replay. Inspect the current state.");
-            foreach (var instruction in turn.Instructions.TakeLast(8))
-                text.Append("Correction: ").AppendLine(Excerpt(instruction.Text, 512));
+            if (result.StopReason is { } reason)
+                text.Append("Stopped: ").AppendLine(reason.ToString());
+            foreach (var instruction in turn.Instructions.Where(i => i.RequestNumber <= result.RequestNumber).TakeLast(8))
+            {
+                var label = instruction.RequestNumber <= result.Steps.Length ? "Correction: "
+                    : result.Partial is { Text.Length: > 0 } ? "Correction in interrupted request (partial reply): "
+                    : "Correction reserved for unfinished request (delivery unconfirmed): ";
+                text.Append(label).AppendLine(Excerpt(instruction.Text, 512));
+            }
             if (result.Status == TurnStatus.Completed)
                 text.Append("Answer: ").AppendLine(Excerpt(result.Steps[^1].Text, 2048));
             if (result.Partial is { Text.Length: > 0 } partial)
@@ -29,7 +36,7 @@ internal static class ConversationContext
             foreach (var (call, output) in result.Steps.SelectMany(s => s.Exchanges).TakeLast(6))
             {
                 text.Append(call.Name).Append(' ').Append(output.Status).Append(' ')
-                    .Append(Excerpt(call.Arguments, 240)).Append(' ').AppendLine(Excerpt(output.Content, 480));
+                    .Append(Excerpt(call.Arguments, 240)).Append(' ').AppendLine(Excerpt(output.CompactContent ?? output.Content, 480));
             }
             var part = Excerpt(text.ToString(), remaining);
             recent.Push(part);

@@ -62,6 +62,136 @@ internal static class ConversationChecks
         Expect(original.RootElement.GetProperty("result").GetProperty("requestNumber").GetInt32() == 0 &&
             view.Current.Result.RequestNumber == 0 && result.Status == TurnStatus.Completed &&
             store.Recent(id).First().Result.Status == TurnStatus.Completed, "Open reader blocked or changed a checkpoint.");
+
+        using var live = store.Begin(Target, "Updating");
+        var key = live.Snapshot;
+        var updates = Task.Run(() =>
+        {
+            for (var i = 0; i < 16; ++i)
+            {
+                Expect(live.Queue(key.TurnId, "note"), "Could not save a message.");
+                Expect(live.Withdraw(key.TurnId, live.Snapshot.FollowUps.Single().Id) == "note", "Could not withdraw.");
+            }
+        });
+        do
+        {
+            var latest = store.Recent(key.ConversationId).First();
+            Expect(latest.TurnId == key.TurnId && latest.FollowUps.Length <= 1, "Unexpected concurrent snapshot.");
+            await Task.Yield();
+        } while (!updates.IsCompleted);
+        await updates;
+    }
+
+    internal static async Task FinalRequestSteering()
+    {
+        using var files = new WorkspaceFixture();
+        using var turn = new ConversationStore(files.History).Begin(Target, "Question");
+        var id = turn.Snapshot.TurnId;
+        var model = new RecordingModel
+        {
+            Respond = request =>
+            {
+                Expect(request.RemainingRequests == 0 && !turn.CanSteer && !turn.Steer(id, "too late") &&
+                    turn.Queue(id, "later"), "The final request accepted steering or rejected the next prompt.");
+                return [new TextDelta("Done."), new ResponseCompleted()];
+            }
+        };
+        await new AgentLoop(model, [], 1).RunAsync(turn);
+        Expect(turn.Snapshot.FollowUps is [{ Text: "later" }] && !turn.Queue(id, "late") &&
+            turn.Withdraw(id, turn.Snapshot.FollowUps.Single().Id) is null, "Follow-ups changed after completion.");
+    }
+
+    internal static async Task PendingMessages()
+    {
+        using var files = new WorkspaceFixture();
+        var store = new ConversationStore(files.History);
+        Guid conversation;
+        using (var turn = store.Begin(Target, "Message budgets"))
+        {
+            var id = turn.Snapshot.TurnId;
+            conversation = turn.Snapshot.ConversationId;
+            Expect(turn.Queue(id, new string('a', 8188)) && !turn.Queue(id, "🌅x") &&
+                turn.Queue(id, "🌅") && !turn.Queue(id, "x"), "Separator or UTF-16 accounting is wrong.");
+            var first = turn.Snapshot.FollowUps[0];
+            Expect(turn.Withdraw(id, first.Id) == first.Text && turn.Snapshot.Remaining(true) == 8188,
+                "Withdrawal did not free the message budget.");
+            Expect(turn.Steer(id, "reserved-note") && turn.Cancel(id), "Could not cancel before model dispatch.");
+            var model = new RecordingModel();
+            await new AgentLoop(model, []).RunAsync(turn);
+            Expect(model.Requests.Count == 0 && !turn.CanSteer, "A cancelled request started.");
+        }
+        using var next = store.Begin(Target, "Follow up", resume: conversation);
+        var follow = new RecordingModel([new TextDelta("OK"), new ResponseCompleted()]);
+        await new AgentLoop(follow, []).RunAsync(next);
+        var context = follow.Requests.Single().PriorContext;
+        Expect(context.Contains("delivery unconfirmed", StringComparison.Ordinal) &&
+            context.Contains("reserved-note", StringComparison.Ordinal) && !context.Contains("🌅", StringComparison.Ordinal),
+            "A reserved correction was treated as delivered or an unsent follow-up was included.");
+    }
+
+    internal static async Task CancelledDraft()
+    {
+        using var files = new WorkspaceFixture();
+        var store = new ConversationStore(files.History);
+        Guid id;
+        using (var turn = store.Begin(Target, "Question"))
+        {
+            id = turn.Snapshot.ConversationId;
+            var current = turn.Snapshot.TurnId;
+            var read = WorkspaceTools.ReadFile((_, _, _, _) =>
+            {
+                Expect(turn.Steer(current, "discard") && turn.Withdraw(current, turn.Snapshot.Instructions.Single().Id) == "discard" &&
+                    turn.Steer(current, "keep-correction"), "Steering withdrawal failed.");
+                return Task.FromResult(new ToolResult(ToolStatus.Completed, "evidence"));
+            });
+            var model = new RecordingModel([.. Call("first", """{"path":"file"}"""), new ResponseCompleted()],
+                [new TextDelta("partial reply"), new CallStarted("never", "read_file")]);
+            var loop = new AgentLoop(model, [read]);
+            loop.Progress += (_, text) =>
+            {
+                if (text is null)
+                    return;
+                Expect(turn.Withdraw(current, turn.Snapshot.Instructions.Single().Id) is null &&
+                    turn.Steer(current, "never-delivered") && turn.Cancel(current), "Incorrect correction boundary.");
+            };
+            var result = await loop.RunAsync(turn);
+            Expect(result is { Status: TurnStatus.Cancelled, Partial.Text: "partial reply", Steps.Length: 1 },
+                "Cancellation dropped the partial response or dispatched unfinished calls.");
+        }
+        using var next = store.Begin(Target, "Continue", resume: id);
+        var follow = new RecordingModel([new TextDelta("Done"), new ResponseCompleted()]);
+        await new AgentLoop(follow, []).RunAsync(next);
+        var prior = follow.Requests.Single().PriorContext;
+        Expect(prior.Contains("keep-correction", StringComparison.Ordinal) && prior.Contains("partial reply", StringComparison.Ordinal)
+            && !prior.Contains("discard", StringComparison.Ordinal) && !prior.Contains("never-delivered", StringComparison.Ordinal),
+            "Interrupted steering lost context or repeated an unsent instruction.");
+    }
+
+    internal static async Task UnconfirmedCancellation()
+    {
+        using var files = new WorkspaceFixture();
+        var store = new ConversationStore(files.History);
+        using var turn = store.Begin(Target, "Write once", editing: true);
+        var id = turn.Snapshot.TurnId;
+        var fake = new RecordingModel([.. Call("write", "{}", "write"), new ResponseCompleted()]);
+        var result = await new AgentLoop(fake, [new CancelDuringWrite(turn)]).RunAsync(turn);
+        Expect(result is { Status: TurnStatus.Interrupted, StopReason: StopReason.User } &&
+            store.Latest().Single() is { NeedsReview: true, FollowUps: [{ Text: "waiting" }] } &&
+            !turn.Queue(id, "late"), "Cancellation erased an unconfirmed side effect.");
+    }
+
+    private sealed class CancelDuringWrite(ConversationTurn turn) : IAgentTool
+    {
+        public ToolDefinition Definition { get; } = new("write", "Lose receipt", JsonElement.Parse("{}"), MayWrite: true);
+
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        {
+            return (_, token) =>
+            {
+                Expect(turn.Queue(turnId, "waiting") && turn.Cancel(turnId), "Missing queue or cancel.");
+                throw new OperationCanceledException(token);
+            };
+        }
     }
 
     internal static async Task BoundedHistory()
@@ -104,6 +234,7 @@ internal static class ConversationChecks
             throw new InvalidOperationException("Expected a disposable workspace fixture.");
         var store = new ConversationStore("conversations");
         using var turn = store.Begin(Target, "Make a single change.");
+        Expect(turn.Queue(turn.Snapshot.TurnId, "never-auto-send"), "Queue not saved before dispatch.");
         var model = new RecordingModel([
             .. Call("write", "{}", "append"), .. Call("later", "{}", "append"), new ResponseCompleted()
         ]);
@@ -115,7 +246,7 @@ internal static class ConversationChecks
     {
         public ToolDefinition Definition { get; } = new("append", "Crash probe", JsonElement.Parse("{}"), MayWrite: true);
 
-        public ToolOperation Prepare(JsonElement arguments)
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
         {
             return (_, _) =>
             {
@@ -140,7 +271,7 @@ internal static class ConversationChecks
         Expect(status.ExitCode == 45, $"Unexpected child exit: {status.ExitCode}.");
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         var record = store.Latest().Single();
-        Expect(record.NeedsReview && record.Result.Status == TurnStatus.Interrupted &&
+        Expect(record.NeedsReview && record.Result.Status == TurnStatus.Interrupted && record.FollowUps is [{ Text: "never-auto-send" }] &&
             record.Result.Steps.Single().Exchanges is
                 [{ Call.Id: "write", Result.Status: ToolStatus.Uncertain }, { Call.Id: "later", Result.Status: ToolStatus.Skipped }],
             "Restart failed to distinguish pending and undispatched calls.");
@@ -168,6 +299,7 @@ internal static class ConversationChecks
         var request = model.Requests.Single();
         Expect(result.Status == TurnStatus.Completed && request.History.IsEmpty && request.Continuation is null &&
             request.PriorContext.Contains("Uncertain", StringComparison.Ordinal) &&
+            !request.PriorContext.Contains("never-auto-send", StringComparison.Ordinal) &&
             store.Recent(id).Select(r => r.Sequence).SequenceEqual([2, 1]) &&
             File.ReadAllText(Path.Combine(files.Home, "once.txt")) == "x", "Recovered state was replayed or lost.");
     }

@@ -12,7 +12,7 @@ public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, s
     string? Model, bool Active, string? Error = null);
 
 /// <summary>Current turn with transient model text.</summary>
-public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling);
+public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer);
 
 internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
     Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null);
@@ -65,7 +65,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                 pending.Add(Describe(item, false));
             }
         }
-        _http = new HttpClient(handler);
+        _http = new HttpClient(handler) { Timeout = TimeSpan.FromDays(1) };
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
         Jobs = new(options.Conversations, Updates, _shutdown.Token, _log);
     }
@@ -139,7 +139,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         lock (_gate)
         {
             return _active.TryGetValue(id, out var run)
-                ? new(run.Turn.Snapshot, run.Draft.ToString(), run.Cancelling) : null;
+                ? new(run.Turn.Snapshot, run.Draft.ToString(), run.Cancelling, run.Turn.CanSteer) : null;
         }
     }
 
@@ -183,7 +183,33 @@ internal sealed class AgentDesk : IAsyncDisposable
         return true;
     }
 
-    internal async Task<Guid> StartAsync(Submission input)
+    internal bool Queue(Guid conversation, Guid expected, string prompt)
+    {
+        lock (_gate)
+        {
+            if (!_active.TryGetValue(conversation, out var run) || !run.Turn.Queue(expected, prompt))
+                return false;
+        }
+        Updates.Signal();
+        return true;
+    }
+
+    internal string? Withdraw(Guid conversation, Guid expected, Guid message)
+    {
+        string? text;
+        lock (_gate)
+            text = _active.GetValueOrDefault(conversation)?.Turn.Withdraw(expected, message);
+        if (text is not null)
+            Updates.Signal();
+        return text;
+    }
+
+    internal Task<Guid> StartAsync(Submission input)
+    {
+        return AdmitAsync(input, null);
+    }
+
+    private async Task<Guid> AdmitAsync(Submission input, Running? predecessor)
     {
         if (string.IsNullOrWhiteSpace(input.Prompt) || input.Prompt.Length > MaxPromptCharacters ||
             input.ConversationId.HasValue != input.ExpectedTurn.HasValue)
@@ -197,7 +223,8 @@ internal sealed class AgentDesk : IAsyncDisposable
             lock (_gate)
             {
                 if (input.ConversationId is { } id && (!_threads.TryGetValue(id, out var previous) ||
-                    previous.LastTurn != input.ExpectedTurn || previous.Project != input.Project || previous.Active))
+                    previous.LastTurn != input.ExpectedTurn || previous.Project != input.Project ||
+                    _active.GetValueOrDefault(id) != predecessor))
                 {
                     throw new InvalidDataException("对话已更新，请核对最新一轮。");
                 }
@@ -219,13 +246,15 @@ internal sealed class AgentDesk : IAsyncDisposable
                 if (session.Target.DirectoryId != workspace.Identity || head != workspace.Head)
                     throw new InvalidDataException("目录或 Git 状态已改变，请重新选择工作区。");
                 var request = new TurnRequest(input.Prompt, input.Editing, input.Provider.Label, input.ConversationId,
-                    input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null, ReasoningEffort: provider.Model.ReasoningEffort);
-                agent = new AgentRun(_store, session, request, provider, (turn, filter) => Jobs.Bind(turn, filter, lease));
+                    input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
+                    ReasoningEffort: provider.Model.ReasoningEffort, FromQueue: predecessor is not null);
+                agent = new AgentRun(_store, session, request, provider, (turn, filter) => Jobs.Bind(turn, filter, lease),
+                    input.Provider.Timeouts);
                 var entry = Describe(agent.Turn.Snapshot, true);
-                var run = new Running(agent);
+                var run = new Running(agent, input.Provider, workspace);
                 lock (_gate)
                 {
-                    _active.Add(entry.Id, run);
+                    _active[entry.Id] = run;
                     _threads[entry.Id] = entry;
                     run.Completion = ExecuteAsync(entry.Id, run, session, lease);
                 }
@@ -256,13 +285,10 @@ internal sealed class AgentDesk : IAsyncDisposable
         string? failure = null;
         try
         {
-            using var deadline = AgentRun.StartDeadline(_shutdown.Token);
             await using (lease)
             await using (session)
             {
-                var result = await run.Agent.RunAsync(deadline.Token, Progress);
-                if (result.Status == TurnStatus.Cancelled && deadline.IsCancellationRequested)
-                    failure = "请求超时或宿主正在关闭。";
+                await run.Agent.RunAsync(_shutdown.Token, Progress, StopReason.HostShutdown);
             }
         }
         catch (Exception error)
@@ -273,13 +299,33 @@ internal sealed class AgentDesk : IAsyncDisposable
         finally
         {
             run.Agent.Dispose();
-            lock (_gate)
-            {
-                _active.Remove(id);
-                _threads[id] = _threads[id] with { Active = false, Error = failure };
-            }
-            Updates.Signal();
         }
+
+        // Keep the slot occupied until the successor replaces it. Only this live owner can start
+        // the follow-up. Reopening history (including after a crash) never replays a queued prompt.
+        var saved = run.Turn.Snapshot;
+        if (failure is null && saved.Result.Status == TurnStatus.Completed && !saved.NeedsReview &&
+            !saved.FollowUps.IsEmpty && !run.Cancelling && !_shutdown.IsCancellationRequested)
+        {
+            try
+            {
+                var prompt = string.Join("\n\n", saved.FollowUps.Select(m => m.Text));
+                await AdmitAsync(new(prompt, saved.Target.ProjectId, run.Provider, saved.Editing,
+                    id, saved.TurnId, false, Selection: run.Workspace), run);
+                return;
+            }
+            catch (Exception error)
+            {
+                _log.LogWarning("Follow-up to {Turn} stopped ({Error})", saved.TurnId, error.GetType().Name);
+                failure = "下一轮未能启动，请核对工作区和模型设置。";
+            }
+        }
+        lock (_gate)
+        {
+            _active.Remove(id);
+            _threads[id] = _threads[id] with { Active = false, Error = failure };
+        }
+        Updates.Signal();
 
         void Progress(int _, string? fragment)
         {
@@ -309,9 +355,11 @@ internal sealed class AgentDesk : IAsyncDisposable
         _shutdown.Dispose();
     }
 
-    private sealed class Running(AgentRun agent)
+    private sealed class Running(AgentRun agent, ProviderChoice provider, Checkout workspace)
     {
         internal AgentRun Agent => agent;
+        internal ProviderChoice Provider => provider;
+        internal Checkout Workspace => workspace;
         internal ConversationTurn Turn => agent.Turn;
         internal StringBuilder Draft { get; } = new();
         internal Task Completion { get; set; } = Task.CompletedTask;

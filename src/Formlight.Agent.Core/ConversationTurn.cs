@@ -14,6 +14,7 @@ public sealed class ConversationTurn : IDisposable
     private bool _sealed;
     private bool _finished;
     private bool _disposed;
+    internal StopReason? Cancellation { get; private set; }
 
     internal ConversationTurn(IDisposable lease, TurnRecord record, string context, Action<TurnRecord> save)
     {
@@ -28,15 +29,58 @@ public sealed class ConversationTurn : IDisposable
 
     internal string Context { get; }
 
+    /// <summary>The final model request seals corrections but can still accept follow-ups.</summary>
+    public bool CanSteer { get { lock (_gate) return !_sealed; } }
+
+    /// <summary>Collect a separate prompt without changing any dispatch decision in this turn.</summary>
+    public bool Queue(Guid expectedTurn, string text)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        lock (_gate)
+        {
+            var pending = _record.FollowUps;
+            if (!CanChange(expectedTurn) || text.Length > _record.Remaining(queue: true))
+                return false;
+            Save(_record with { FollowUps = pending.Add(new(Guid.NewGuid(), text)) });
+            return true;
+        }
+    }
+
+    /// <summary>Claim an unsent message for editing. Only one subscriber can claim it.</summary>
+    public string? Withdraw(Guid expectedTurn, Guid message)
+    {
+        lock (_gate)
+        {
+            if (!CanChange(expectedTurn) || message == Guid.Empty)
+                return null;
+            if (_record.FollowUps.FirstOrDefault(i => i.Id == message) is { } followUp)
+            {
+                Save(_record with { FollowUps = _record.FollowUps.Remove(followUp) });
+                return followUp.Text;
+            }
+            if (_record.Instructions.FirstOrDefault(i => i.Id == message && i.RequestNumber > _record.Result.RequestNumber) is { } note)
+            {
+                Save(_record with { Instructions = _record.Instructions.Remove(note) });
+                return note.Text;
+            }
+            return null;
+        }
+    }
+
+    private bool CanChange(Guid expectedTurn)
+    {
+        return !_disposed && !_finished && !_stop.IsCancellationRequested && expectedTurn == _record.TurnId;
+    }
+
     /// <summary>Accept a correction before the next model request. Never redirect it to a different turn.</summary>
     public bool Steer(Guid expectedTurn, string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         lock (_gate)
         {
-            if (_sealed || expectedTurn != _record.TurnId || _record.Instructions.Sum(i => (long)i.Text.Length) + text.Length > 8192)
+            if (_sealed || expectedTurn != _record.TurnId || text.Length > _record.Remaining(queue: false))
                 return false;
-            var update = new TurnInstruction(_record.Result.RequestNumber + 1, text);
+            var update = new TurnInstruction(_record.Result.RequestNumber + 1, text) { Id = Guid.NewGuid() };
             Save(_record with { Instructions = _record.Instructions.Add(update) });
             return true;
         }
@@ -45,10 +89,16 @@ public sealed class ConversationTurn : IDisposable
     /// <summary>Request cancellation. The final result still comes from the original call.</summary>
     public bool Cancel(Guid expectedTurn)
     {
+        return Cancel(expectedTurn, StopReason.User);
+    }
+
+    internal bool Cancel(Guid expectedTurn, StopReason reason)
+    {
         lock (_gate)
         {
             if (_disposed || _finished || expectedTurn != _record.TurnId || _stop.IsCancellationRequested)
                 return false;
+            Cancellation = reason;
             _sealed = true;
             _ = _stop.CancelAsync();
             return true;

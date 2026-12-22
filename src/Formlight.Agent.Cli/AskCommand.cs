@@ -35,8 +35,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             return 2;
         }
 
-        using var deadline = AgentRun.StartDeadline(cancellationToken);
-        var token = deadline.Token;
+        var token = cancellationToken;
         try
         {
             var home = new AgentHome(input.Settings);
@@ -61,7 +60,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             var provider = await providers.ConnectAsync(settings, modelHttp, token, input.Effort);
             var request = new TurnRequest(input.Question, input.Editing, settings.Label, input.Conversation,
                 previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, provider.Model.ReasoningEffort);
-            using var run = new AgentRun(home.Store, session, request, provider);
+            using var run = new AgentRun(home.Store, session, request, provider, timeouts: settings.Timeouts);
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
             error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
@@ -75,7 +74,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             return turn.Status switch
             {
                 TurnStatus.Completed => 0,
-                TurnStatus.Cancelled when cancellationToken.IsCancellationRequested => 130,
+                TurnStatus.Cancelled when turn.StopReason == StopReason.User => 130,
                 _ => 1
             };
         }
@@ -159,6 +158,10 @@ public sealed class AskCommand(HttpClient modelHttp)
         error.WriteLine($"Turn {turn.Status} | {turn.RequestNumber} requests | Tokens {usage} | {elapsed.TotalSeconds:F2}s");
         if (turn.Error is not null)
             error.WriteLine(turn.Error);
+        if (turn.StopReason is { } cause)
+            error.WriteLine($"Stopped: {cause}" + (turn.TimeoutSeconds is { } seconds ? $" ({seconds}s)" : ""));
+        if (turn.Partial is { Text.Length: > 0 })
+            error.WriteLine("Incomplete answer saved in conversation history.");
     }
 
     private static string Details(ToolResult result)

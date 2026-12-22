@@ -10,15 +10,25 @@
         {
             <strong>@Tool.Name</strong><span class="argument">@Tool.Summary</span>
         }
-        <small class="@(Tool.Pending ? "accent" : Tool.Attention ? "danger" : "success")">@Tool.Status</small>
+        <small class="@(Tool.Pending ? "accent" : Tool.Attention ? "danger" : "success")">@(Tool.PreviewAnchor is null ? Tool.Status : "与预演一致")</small>
         @if (Tool.Exchange.DurationMs is { } ms) { <small class="tool-time">@TurnDetails.Time(ms)</small> }
         <Icon Name="down" />
     </summary>
     <div class="output">
         @if (Tool.Patch is { } change)
         {
-            <PatchView Patch="change" />
-            <details class="raw-patch"><summary>原始补丁</summary><pre>@Tool.Argument</pre></details>
+            @if (Tool.PreviewAnchor is { } preview)
+            {
+                <div class="patch-actions">
+                    <button data-reveal="@preview">查看预演</button>
+                    <button class="show-diff" aria-expanded="@(_expanded ? "true" : "false")" @onclick="ToggleDiff">@(_expanded ? "收起" : "查看写入差异")</button>
+                </div>
+            }
+            <PatchView Patch="change" ShowDiff="@(Tool.PreviewAnchor is null || _expanded)" />
+            @if (Tool.Name == "apply_patch")
+            {
+                <details class="raw-patch"><summary>原始补丁</summary><pre>@Tool.Argument</pre></details>
+            }
         }
         else
         {
@@ -35,7 +45,13 @@
 
     // Streaming text after a tool should not re-render its entire diff or output.
     private ToolDisplay? _previous;
-    private bool _changed;
+    private bool _changed, _expanded;
+
+    private void ToggleDiff()
+    {
+        _expanded = !_expanded;
+        _changed = true;
+    }
 
     protected override void OnParametersSet()
     {

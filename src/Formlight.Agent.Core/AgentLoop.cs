@@ -11,42 +11,72 @@ public sealed class AgentLoop
     private readonly Dictionary<string, IAgentTool> _tools;
     private readonly ImmutableArray<ToolDefinition> _definitions;
     private readonly int _maxRequests;
+    private readonly TimeLimits _limits;
+    private readonly TimeProvider _clock;
 
     /// <summary>Observe the active request. A null fragment signals a new checkpoint, replacing temporary text.</summary>
     public event Action<int, string?>? Progress;
 
     /// <summary>Registers a fixed set of uniquely named tools for this loop.</summary>
-    public AgentLoop(IModelClient model, IEnumerable<IAgentTool> tools, int maxRequests = 8)
+    public AgentLoop(IModelClient model, IEnumerable<IAgentTool> tools, int maxRequests = 8,
+        TimeLimits? limits = null, TimeProvider? clock = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxRequests);
         _model = model;
         _tools = tools.ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
         _definitions = [.. _tools.Values.Select(tool => tool.Definition)];
         _maxRequests = maxRequests;
+        _limits = limits ?? new();
+        _limits.Validate();
+        _clock = clock ?? TimeProvider.System;
     }
 
     /// <summary>Starts with an empty history and returns the turn's accepted steps and terminal status.</summary>
-    public Task<TurnResult> RunAsync(string prompt, CancellationToken cancellationToken = default)
+    public async Task<TurnResult> RunAsync(string prompt, CancellationToken cancellationToken = default)
     {
-        return RunLoopAsync(prompt, null, cancellationToken);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(_limits.TurnSeconds), _clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        var result = await RunLoopAsync(prompt, null, linked.Token);
+        return result.Status != TurnStatus.Cancelled ? result : WithReason(result, cancellationToken.IsCancellationRequested
+            ? StopReason.User : deadline.IsCancellationRequested ? StopReason.TurnTimeout : StopReason.UnknownCancellation);
     }
 
     /// <summary>Run a reserved turn with durable dispatch checkpoints and turn-scoped steering.</summary>
-    public async Task<TurnResult> RunAsync(ConversationTurn turn, CancellationToken cancellationToken = default)
+    public async Task<TurnResult> RunAsync(ConversationTurn turn, CancellationToken cancellationToken = default,
+        StopReason cancellationReason = StopReason.User)
     {
         var token = turn.Start();
         TurnResult? result = null;
         try
         {
             var snapshot = turn.Snapshot;
-            using var registration = cancellationToken.Register(() => turn.Cancel(snapshot.TurnId));
+            using var registration = cancellationToken.Register(() => turn.Cancel(snapshot.TurnId, cancellationReason));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(_limits.TurnSeconds), _clock);
+            using var timeout = deadline.Token.Register(() => turn.Cancel(snapshot.TurnId, StopReason.TurnTimeout));
             result = await RunLoopAsync(snapshot.Prompt, turn, token);
+            if (result.Status == TurnStatus.Cancelled || result.Status == TurnStatus.Interrupted && turn.Cancellation.HasValue)
+                result = WithReason(result, turn.Cancellation ?? StopReason.UnknownCancellation);
             return result;
         }
         finally
         {
             turn.Finish(result);
         }
+    }
+
+    private TurnResult WithReason(TurnResult result, StopReason reason)
+    {
+        return result with
+        {
+            StopReason = reason,
+            TimeoutSeconds = reason switch
+            {
+                StopReason.TurnTimeout => _limits.TurnSeconds,
+                StopReason.RequestTimeout => _limits.RequestSeconds,
+                StopReason.StreamIdle => _limits.IdleSeconds,
+                _ => null
+            }
+        };
     }
 
     private async Task<TurnResult> RunLoopAsync(string prompt, ConversationTurn? turn, CancellationToken cancellationToken)
@@ -59,6 +89,7 @@ public sealed class AgentLoop
         CancellationToken cancellationToken)
     {
         var history = ImmutableArray<AgentStep>.Empty;
+        var turnId = turn?.Snapshot.TurnId ?? Guid.NewGuid();
         ModelContinuation? continuation = null;
         for (var number = 1; number <= _maxRequests; number++)
         {
@@ -71,12 +102,17 @@ public sealed class AgentLoop
             Progress?.Invoke(number, null);
             var response = new ModelResponse();
             List<(ToolCall Call, ToolOperation Run)> batch;
+            var deadline = new ModelDeadline(_limits, _clock, cancellationToken);
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                await foreach (var update in _model.StreamAsync(request, cancellationToken))
+                deadline.Token.ThrowIfCancellationRequested();
+                await foreach (var update in _model.StreamAsync(request, deadline.Token))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
+                    if (update is not ResponseIncomplete { Reason: "content_filter" })
+                        deadline.Token.ThrowIfCancellationRequested();
+                    deadline.Observe(update);
+                    if (update is ReasoningProgress)
+                        continue;
                     measurements.Observe(update);
                     if (update is RequestPrepared)
                     {
@@ -100,28 +136,33 @@ public sealed class AgentLoop
                         Progress?.Invoke(number, text.Text);
                 }
 
-                cancellationToken.ThrowIfCancellationRequested();
+                deadline.Token.ThrowIfCancellationRequested();
                 if (response.Completion is null)
                 {
-                    return new(TurnStatus.Interrupted, number, history, "Stream ended without response completion.",
-                        new PartialAnswer(response.Text));
+                    return new TurnResult(TurnStatus.Interrupted, number, history, "Stream ended without response completion.",
+                        new PartialAnswer(response.Text))
+                    { StopReason = StopReason.TransportFailure };
                 }
 
                 // No operation is invoked until the entire batch has been bound.
-                batch = PrepareBatch(response);
+                batch = PrepareBatch(response, turnId);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException)
             {
-                return new(TurnStatus.Cancelled, number, history);
+                var text = response.Text;
+                var partial = text.Length == 0 ? null : new PartialAnswer(text, Usage: response.Completion?.Usage);
+                if (cancellationToken.IsCancellationRequested)
+                    return new(TurnStatus.Cancelled, number, history, Partial: partial);
+                var local = deadline.Token.IsCancellationRequested || error is OperationCanceledException;
+                var reason = local ? deadline.Reason :
+                    error is TimeoutException ? StopReason.TransportTimeout : StopReason.TransportFailure;
+                return WithReason(new(TurnStatus.Interrupted, number, history, local ? null : error.Message, partial), reason);
             }
             catch (InvalidDataException error)
             {
                 return new(TurnStatus.InvalidResponse, number, history, error.Message);
             }
-            catch (IOException error)
-            {
-                return new(TurnStatus.Interrupted, number, history, error.Message, new PartialAnswer(response.Text));
-            }
+            finally { deadline.Dispose(); }
 
             var exchanges = batch.Select(item => new ToolExchange(item.Call,
                 new(ToolStatus.Skipped, "Not dispatched. Turn stopped or instructions changed."))).ToImmutableArray();
@@ -163,7 +204,7 @@ public sealed class AgentLoop
         return new(TurnStatus.RequestLimit, _maxRequests, history, "Model request limit reached.");
     }
 
-    private List<(ToolCall Call, ToolOperation Run)> PrepareBatch(ModelResponse response)
+    private List<(ToolCall Call, ToolOperation Run)> PrepareBatch(ModelResponse response, Guid turnId)
     {
         List<(ToolCall, ToolOperation)> batch = [];
         foreach (var call in response.Calls())
@@ -177,7 +218,7 @@ public sealed class AgentLoop
                 if (args.ValueKind != JsonValueKind.Object)
                     throw new JsonException("Expected a JSON object.");
                 var operation = tool.Definition.MayWrite ? call with { OperationId = Guid.CreateVersion7() } : call;
-                batch.Add((operation, tool.Prepare(args)));
+                batch.Add((operation, tool.Prepare(turnId, args)));
             }
             catch (JsonException error)
             {
@@ -195,7 +236,9 @@ public sealed class AgentLoop
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            return new(ToolStatus.Cancelled, "Tool cancelled.");
+            return mayWrite
+                ? new(ToolStatus.Uncertain, "Cancelled without a confirmed write result. Check the workspace before continuing.")
+                : new(ToolStatus.Cancelled, "Tool cancelled.");
         }
         catch (IOException error)
         {

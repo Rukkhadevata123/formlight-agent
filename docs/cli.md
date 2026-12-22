@@ -42,6 +42,8 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --proj
 
 `ask` 和 `edit` 的标准输出只写成功轮次的最终回答，诊断、用量和 ID 写入标准错误。退出码 `0` 表示本轮完成，`1` 表示失败、中断或超时，`2` 表示用法错误，`130` 表示用户取消。自动化判断测试是否通过时，还要检查命令本身的退出码和实际产物。
 
+CLI 与 Web 共用[时间预算](configuration.md)。超时或取消时，标准错误会列出已知的停止原因。已保存的未完成回答可用 `history` 查看，自动化脚本仍只在标准输出中收到完整回答。
+
 只需本机执行时，可以发布不含 MiniMcp 适配器和 MCP SDK 的 CLI，用离线回放验证。
 
 ```sh

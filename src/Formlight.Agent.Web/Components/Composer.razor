@@ -1,11 +1,34 @@
 @inject ComposerDrafts Drafts
 
 <div class="composer">
+    @if (Active is { } running && !running.Turn.FollowUps.IsEmpty)
+    {
+        <div class="follow-ups" aria-label="下一轮消息" aria-live="polite">
+            @foreach (var item in running.Turn.FollowUps)
+            {
+                <div @key="item.Id">
+                    <small>下一轮</small><span title="@item.Text">@item.Text</span>
+                    <button disabled="@running.Cancelling" class="withdraw" title="撤回到输入框"
+                            @onclick="() => Withdraw.InvokeAsync((running.Turn.TurnId, item.Id))"><Icon Name="edit"/>撤回编辑</button>
+                </div>
+            }
+        </div>
+    }
     @if (Review)
     {
         <label class="warning"><input type="checkbox" @bind="Confirmed" />上次调用的结果未知。我已核实文件和操作记录，可以继续。</label>
     }
-    <textarea rows="2" maxlength="@(Active is null ? AgentDesk.MaxPromptCharacters : 8192)" aria-label="消息" placeholder="@Placeholder" @bind="Prompt" @bind:event="oninput"></textarea>
+    <textarea rows="2" maxlength="@AgentDesk.MaxPromptCharacters" aria-label="消息" placeholder="@Placeholder" @bind="Prompt" @bind:event="oninput"></textarea>
+    @if (Prompt.Length > 0 && (Active is not null || Remaining < 4096))
+    {
+        <small class="message-limit @(Remaining < 0 ? "danger" : "")">
+            @if (Active is not null)
+            {
+                <span>@(_queue ? "下一轮" : "追加本轮") · @(_queue ? Active.Turn.FollowUps.Length : Active.Turn.Instructions.Length)/@TurnRecord.MessageLimit 条</span>
+            }
+            <span>@(Remaining < 0 ? $"超出 {-Remaining:N0} 个字符" : $"还可输入 {Remaining:N0} 个字符")</span>
+        </small>
+    }
     <div class="toolbar">
         @if (Active is null)
         {
@@ -37,10 +60,18 @@
         else
         {
             var turn = Active.Turn.TurnId;
-            <small>@(Active.Cancelling ? "正在停止…" : "追加到本轮")</small>
+            <div class="modes delivery" aria-label="发送时间">
+                <button class="steer" disabled="@(!Active.CanSteer)" aria-pressed="@(!_queue ? "true" : "false")"
+                        title="在本轮下一次模型请求时补充指令" @onclick="() => _queue = false">追加本轮</button>
+                <button class="queue" disabled="@Active.Cancelling" aria-pressed="@(_queue ? "true" : "false")"
+                        title="本轮完成后按顺序合并发送，沿用当前模式和模型 (Alt+Enter)" @onclick="() => _queue = true">下一轮</button>
+            </div>
+            <small class="delivery-hint">@(Active.Cancelling ? "正在停止…" : _queue ? $"合并发送 · {(Active.Turn.Editing ? "编辑" : "问答")}" : Active.CanSteer ? "Alt+Enter 排到下一轮" : "本轮正在收尾")</small>
+            <button hidden class="queue-shortcut" disabled="@Disabled" @onclick="() => Send(true)"></button>
             <button @key="turn" class="cancel" disabled="@Active.Cancelling" @onclick="() => Stop.InvokeAsync(turn)"><Icon Name="stop" />停止</button>
         }
-        <button @key="(Active?.Turn.TurnId, ReviewTurn)" class="send" disabled="@Disabled" aria-label="发送" title="发送 (Enter)" @onclick="Send"><Icon Name="play" /></button>
+        <button @key="(Active?.Turn.TurnId, ReviewTurn)" class="send" disabled="@(Disabled || Remaining < 0 || !_queue && Active?.CanSteer == false)"
+                aria-label="发送" title="@(_queue ? "排到下一轮 (Enter)" : "发送 (Enter)")" @onclick="() => Send(_queue)"><Icon Name="play" /></button>
     </div>
 </div>
 @if (Empty)
@@ -62,9 +93,10 @@
     [Parameter] public EventCallback<string?> Select { get; set; }
     [Parameter] public EventCallback Manage { get; set; }
     [Parameter] public EventCallback<Guid> Stop { get; set; }
+    [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
     [Parameter] public EventCallback<Message> Submitted { get; set; }
 
-    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort);
+    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue);
     private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
     private ProviderChoice? _previous;
     private string _effort = "";
@@ -72,13 +104,18 @@
     private bool Review => ReviewTurn.HasValue;
     private Guid? _confirmedTurn;
     private bool Confirmed { get => Review && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
-    private bool _editing, _sending;
+    private bool _editing, _sending, _queue;
+    private int Remaining => (Active?.Turn.Remaining(_queue) ?? AgentDesk.MaxPromptCharacters) - Prompt.Trim().Length;
     private bool Disabled => _sending || Active?.Cancelling == true || (Review && !Confirmed) || string.IsNullOrWhiteSpace(Prompt);
-    private string Placeholder => Active is not null ? "补充指令，正在执行的工具会先完成…" :
+    private string Placeholder => Active is not null ?
+        _queue ? "本轮完成后发送，沿用当前模式和模型…" :
+        Active.CanSteer ? "补充指令，正在执行的工具会先完成…" : "本轮正在收尾，可选择「下一轮」…" :
         _editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";
 
     protected override void OnParametersSet()
     {
+        if (Active is null)
+            _queue = false;
         if (Active is not null || Choice != _previous)
             _effort = "";
         _previous = Choice;
@@ -102,9 +139,9 @@
         return [.. options];
     }
 
-    private async Task Send()
+    private async Task Send(bool queue)
     {
-        if (Disabled)
+        if (Disabled || queue && Active is null || !queue && Active?.CanSteer == false)
             return;
         if (Selected is null && Active is null)
         {
@@ -115,7 +152,9 @@
         try
         {
             await Submitted.InvokeAsync(new Message(Prompt.Trim(), _editing, Confirmed, Active?.Turn.TurnId,
-                _effort.Length == 0 ? null : _effort));
+                _effort.Length == 0 ? null : _effort, queue));
+            if (Prompt.Length == 0)
+                _queue = false;
         }
         finally { _sending = false; }
     }

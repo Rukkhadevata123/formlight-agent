@@ -25,11 +25,11 @@ internal static class PatchChecks
 
         var tools = WorkspaceTools.Create(session, includePatch: true);
         var invalid = new RecordingModel([
-            .. Call("write", JsonSerializer.Serialize(new { patch = Edit, dry_run = false }), "apply_patch"),
-            .. Call("implicit", JsonSerializer.Serialize(new { patch = Edit }), "apply_patch"), new ResponseCompleted()
+            .. Call("preview", JsonSerializer.Serialize(new { patch = Edit }), "apply_patch"),
+            .. Call("write", JsonSerializer.Serialize(new { patch = Edit }), "commit_patch"), new ResponseCompleted()
         ]);
-        var rejected = await new AgentLoop(invalid, tools).RunAsync("Missing dry_run.", token);
-        Expect(rejected.Status == TurnStatus.InvalidResponse, "The whole batch should require an explicit patch mode.");
+        var rejected = await new AgentLoop(invalid, tools).RunAsync("Missing preview_id.", token);
+        Expect(rejected.Status == TurnStatus.InvalidResponse, "A commit with raw patch text must reject the entire batch.");
 
         var preview = await session.ApplyPatchAsync(Edit, true, token);
         Expect(preview is
@@ -40,7 +40,7 @@ internal static class PatchChecks
             && File.ReadAllText(file) == read.Data!.Content, $"Preview wrote files or lost the diff: {preview}.");
 
         var model = new RecordingModel([
-            .. Call("preview", JsonSerializer.Serialize(new { patch = Edit, dry_run = true }), "apply_patch"),
+            .. Call("preview", JsonSerializer.Serialize(new { patch = Edit }), "apply_patch"),
             new ResponseCompleted()
         ], [new TextDelta("Reviewed."), new ResponseCompleted()]);
         var turn = await new AgentLoop(model, tools).RunAsync("Preview only.", token);

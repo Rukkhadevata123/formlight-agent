@@ -27,15 +27,16 @@ internal static class ReplayFixture
 internal sealed class RecordingModel(params ModelEvent[][] responses) : IModelClient
 {
     internal List<ModelRequest> Requests { get; } = [];
+    internal Func<ModelRequest, ModelEvent[]>? Respond { get; init; }
 
     public async IAsyncEnumerable<ModelEvent> StreamAsync(
         ModelRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var index = Requests.Count;
-        if (index >= responses.Length)
+        if (Respond is null && index >= responses.Length)
             throw new InvalidOperationException($"Unexpected model request {request.Number}.");
         Requests.Add(request);
-        foreach (var update in responses[index])
+        foreach (var update in Respond?.Invoke(request) ?? responses[index])
         {
             cancellationToken.ThrowIfCancellationRequested();
             await Task.Yield();
@@ -58,9 +59,9 @@ internal sealed class RecordingReader : IAgentTool
     internal bool ObservedCancellation { get; private set; }
     public ToolDefinition Definition => _reader.Definition;
 
-    public ToolOperation Prepare(JsonElement arguments)
+    public ToolOperation Prepare(Guid turnId, JsonElement arguments)
     {
-        var read = _reader.Prepare(arguments);
+        var read = _reader.Prepare(turnId, arguments);
         var path = arguments.GetProperty("path").GetString()!;
         return async (call, token) =>
         {

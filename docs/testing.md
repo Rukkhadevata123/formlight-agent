@@ -23,6 +23,10 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |
 | `ReadDuringCheckpoint` | 读取历史时并发更新快照，检查记录完整性 |
 | `Steering` | 在两次调用间接收指令，保留完成项，跳过余项，按原 ID 交回结果并附上更正 |
+| `FinalRequestSteering`、`PendingMessages` | 末次请求只能排队，核对撤回后的额度、换行、代理对和未确认送达的指令 |
+| `QueuedMessages`、`PausedQueue` | 两个调用者撤回同一项，按顺序合并下一轮，拒绝旧轮次，取消或提供方失效后重启不重放 |
+| `CancelledDraft`、`UnconfirmedCancellation` | 中断时保留已完成工具、部分正文和相关补充，写入未确认时保留待核实状态 |
+| `Deadlines`、`ProviderTimeout` | 模拟时钟覆盖 210 秒连续进展、停滞和不同取消来源。用不返回响应的本地模拟端点验证 Web 与 CLI 共用超时设置 |
 | `BoundedHistory` | 10 轮长回答完整保存，限制发送片段，历史损坏时拒绝续接 |
 | `RestartAfterWrite` | 子进程在写入后退出，重启后仍区分待核实和未执行，原操作没有重放 |
 | `CompleteCall` | 合并分片，仅读一次指定行，按原 ID 返回 |
@@ -89,7 +93,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --job
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --long-build
 ```
 
-[常规构建](../tests/Formlight.Agent.Checks/JobChecks.cs) 使用真实的临时 .NET 项目，核对不同目录独立运行、同一目录排队和取消、同一任务只启动一次、重启后仍能读取原 DLL。[故障检查](../tests/Formlight.Agent.Checks/JobFailureChecks.cs) 验证接收回包丢失、进程退出、日志截断和凭据过滤。`--long-build` 单独让构建等待超过 3 分钟，验证任务能跨过轮次时限。日常 CI 只运行 `--jobs`。
+[常规构建](../tests/Formlight.Agent.Checks/JobChecks.cs) 使用真实的临时 .NET 项目，核对不同目录独立运行、同一目录排队和取消、同一任务只启动一次、重启后仍能读取原 DLL。[故障检查](../tests/Formlight.Agent.Checks/JobFailureChecks.cs) 验证接收回包丢失、进程退出、日志截断和凭据过滤。`--long-build` 单独让构建等待超过 3 分钟，验证前台轮次结束后后台构建仍能继续。日常 CI 只运行 `--jobs`。
 
 ## 专业工具报告
 

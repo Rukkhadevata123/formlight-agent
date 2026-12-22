@@ -7,8 +7,11 @@
         <PatchCount Stats="file.Statistics" />
     </div>
 }
-<pre class="diff">@foreach (var line in _lines)
-{<span class="@Color(line)">@line@("\n")</span>}</pre>
+@if (ShowDiff)
+{
+    <pre class="diff">@foreach (var line in _lines)
+    {<span class="@Color(line)">@line@("\n")</span>}</pre>
+}
 @if (Patch.Commit is { } receipt)
 {
     <footer>
@@ -19,12 +22,13 @@
 
 @code {
     [Parameter, EditorRequired] public PatchApplyResult Patch { get; set; } = default!;
+    [Parameter] public bool ShowDiff { get; set; } = true;
     private string? _previous;
     private string[] _lines = [];
 
     protected override void OnParametersSet()
     {
-        if (_previous == Patch.Diff)
+        if (!ShowDiff || _previous == Patch.Diff)
             return;
         _previous = Patch.Diff;
         _lines = Patch.Diff.TrimEnd('\n').Split('\n');

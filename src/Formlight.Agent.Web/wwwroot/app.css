@@ -164,6 +164,7 @@ nav > small { display: block; margin: 1rem .9rem; }
 .panel footer { justify-content: flex-end; margin-top: 1.25rem; }
 .panel .primary { padding-inline: 1.2rem; }
 .limit .defaults { margin-right: auto; }
+.time-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 12px; }
 .gate { display: grid; place-items: center; min-height: 100dvh; padding: 18px; }
 .gate form { width: min(420px, 100%); }
 .gate .coast { margin-block: 1.5rem 1rem; }
@@ -260,8 +261,12 @@ pre, code { font: .92rem/1.6 "Cascadia Mono", Consolas, monospace; }
 pre { padding: 1rem; border-radius: 10px; background: var(--rail); overflow: auto; white-space: pre-wrap; max-height: 25rem; }
 .prose :not(pre) > code { background: var(--tint); border-radius: 5px; padding: .12rem .28rem; }
 .prose h2 { font-size: 1.14em; font-weight: 650; }
-.prose pre { position: relative; padding-top: 2.6rem; }
-.prose pre code { display: block; min-width: min-content; }
+.prose pre { position: relative; padding: 0; overflow: hidden; max-height: none; border: 1px solid var(--line); }
+.prose pre code { display: block; padding: 3.3rem 1rem 1rem; overflow: auto; max-height: 25rem; }
+.prose pre code::before { content: attr(data-language); position: absolute; inset: 0 0 auto; height: 36px;
+    display: flex; align-items: center; padding-inline: 1rem; color: var(--soft); background: var(--sub);
+    font: 600 12px system-ui, sans-serif; border-bottom: 1px solid var(--line); }
+.prose pre .copy-code { z-index: 1; }
 .copy-code { position: absolute; inset: 6px 8px auto auto; font-size: 12px; padding: 3px 8px; color: var(--quiet); }
 .copy-code::after { content: '复制代码'; }
 .copy-code[data-feedback]::after, .copy-answer[data-feedback]::after { content: attr(data-feedback); }
@@ -293,6 +298,8 @@ summary::-webkit-details-marker { display: none; }
 .output .command { background: var(--rail); }
 .output footer { display: flex; gap: 5px; flex-wrap: wrap; justify-content: space-between; font-size: 11.5px; padding: 6px 12px; color: var(--quiet); border-top: 1px solid var(--line); }
 .output .file-row, .raw-patch summary { padding: 7px 12px; }
+.patch-actions { display: flex; flex-wrap: wrap; padding: 3px; color: var(--accent); }
+.patch-actions button { font-size: 12px; }
 .output .diff { padding-inline: 0; white-space: pre; background: var(--panel); border-block: 1px solid var(--line); }
 .diff > span { display: block; width: max-content; min-width: 100%; padding-inline: 12px; }
 .added { background: light-dark(#e9f5ed, #203c32); color: var(--green); }
@@ -337,6 +344,15 @@ textarea:focus { outline: none; }
 .cancel { margin-left: auto; background: var(--blush); color: var(--accent); }
 .cancel + .send { margin-left: 0; }
 .cancel .icon { fill: currentColor; }
+.delivery-hint { margin-left: .5rem; }
+.message-limit { display: flex; gap: 12px; justify-content: flex-end; padding-inline: 5px; }
+.follow-ups { max-height: min(8rem, 18dvh); overflow-y: auto; border-bottom: 1px solid var(--line); padding-bottom: 7px; margin: -4px 0 10px; }
+.follow-ups > div, .correction small { display: flex; gap: .7rem; align-items: center; }
+.follow-ups span { flex: 1; font-size: 13px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.follow-ups small { color: var(--accent); }
+.correction small { justify-content: flex-end; white-space: normal; margin-top: 3px; }
+.withdraw, .restore { color: var(--soft); font-size: 12px; gap: 4px; padding: 4px 6px; }
+.withdraw .icon { width: 14px; }
 .suggestions { justify-content: center; flex-wrap: wrap; margin-top: 20px; gap: 10px; }
 .suggestions button { border-radius: 16px; border: 1px solid var(--line); color: var(--soft); padding: 7px 14px; }
 /* Status, evidence and per-browser layout */
@@ -430,6 +446,8 @@ textarea:focus { outline: none; }
     textarea { min-height: 45px; }
 }
 @media (max-width: 760px), (min-width: 901px) and (max-width: 1260px) {
+    .delivery-hint { display: none; }
+    .delivery ~ .cancel { padding: 6px; gap: 3px; white-space: nowrap; }
     .toolbar .picker .icon:first-child, .modes .icon { display: none; }
     .toolbar .picker, .modes button { padding-inline: 6px; }
 }

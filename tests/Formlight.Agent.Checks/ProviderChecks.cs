@@ -22,14 +22,16 @@ internal static class ProviderChecks
         {
             try
             {
-                catalog.SetTokenLimits(other, input, output);
+                catalog.SetLimits(other, input, output, other.Timeouts);
                 throw new InvalidOperationException("Invalid provider budget was accepted.");
             }
             catch (InvalidDataException) { }
         }
         // A CLI listing may still be reading the previous version while a Web tab saves new limits.
         using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-            catalog.SetTokenLimits(other, 180_000, 32_000);
+            catalog.SetLimits(other, 180_000, 32_000, new(1200, 420, 90));
+        Expect(new ProviderCatalog(path).Choices().Single(p => p.Id == "second").Timeouts == new Core.TimeLimits(1200, 420, 90),
+            "Per-provider time limits were not saved.");
         other = catalog.Choices().Single(p => p.Id == "second");
         catalog.Update(other, false);
         catalog.Save("second", other.Address, other.Model, "new-secret", true, true);

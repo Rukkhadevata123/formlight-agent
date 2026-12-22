@@ -27,7 +27,20 @@
     }
     @foreach (var note in Record.Instructions.Where(i => i.RequestNumber > Record.Result.Steps.Length))
     {
-        <div class="correction">@note.Text</div>
+        <div class="correction">@note.Text
+            @if (Active is not null && note.RequestNumber > Record.Result.RequestNumber)
+            {
+                <small>等待下一次请求
+                    <button class="withdraw" disabled="@Active.Cancelling" @onclick="() => Withdraw.InvokeAsync((Record.TurnId, note.Id))">撤回编辑</button>
+                </small>
+            }
+            else if (Active is null)
+            {
+                <small>@(note.RequestNumber > Record.Result.RequestNumber ? "未发送" : "请求未完成")
+                    <button class="restore" @onclick="() => Restore.InvokeAsync(note.Text)">放回输入框</button>
+                </small>
+            }
+        </div>
     }
     @if (Active is not null)
     {
@@ -44,14 +57,11 @@
                 <small class="partial">未完成的回答</small>
                 <MessageText Text="@partial.Text"/>
             }
-            <p role="alert">@(partial.Reason switch
-            {
-                "max_output_tokens" => $"本次生成提前结束，输出上限为 {partial.MaxOutputTokens} token。可以在「模型提供方」里调高上限，再发送续写要求。",
-                "content_filter" => "服务商因内容过滤停止了生成。",
-                _ => "生成中断，未收到完整回答。没有自动重试。"
-            })</p>
         }
-        else if (Record.Result.Error is not null) { <p role="alert">@Record.Result.Error</p> }
+        @if (StopMessage is { } message)
+        {
+            <p role="@(Record.Result.StopReason == StopReason.User ? "status" : "alert")">@message</p>
+        }
         <small class="facts">
             @if (Record.Result.Steps.Any(s => !string.IsNullOrWhiteSpace(s.Text)) || !string.IsNullOrEmpty(Record.Result.Partial?.Text))
             {
@@ -62,14 +72,49 @@
             {
                 <span> · @usage.Input 输入 / @usage.Output 输出</span>
             }
-            else { <span> · 用量不完整</span> }
+            else
+            {
+                var reports = Record.Result.Steps.Count(s => s.Usage is not null) + (Record.Result.Partial?.Usage is null ? 0 : 1);
+                <span> · @(reports == 0 ? "暂无用量" : $"已收到 {reports}/{Record.Result.RequestNumber} 次用量")</span>
+            }
         </small>
+        @if (!QueueStarted)
+        {
+            @foreach (var item in Record.FollowUps)
+            {
+                <div class="correction unsent">@item.Text<small>下一轮未发送
+                    <button class="restore" @onclick="() => Restore.InvokeAsync(item.Text)">放回输入框</button>
+                </small></div>
+            }
+        }
     }
 </article>
 
 @code {
     [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
     private TurnRecord Record => Details.Record;
+    private string? StopMessage => Record.Result.StopReason switch
+    {
+        StopReason.User => "已按你的要求停止。",
+        StopReason.HostShutdown => "服务关闭，本轮已停止。",
+        StopReason.TurnTimeout => $"本轮已达到 {Record.Result.TimeoutSeconds} 秒时限。可继续对话，或在模型提供方设置中调长时限。",
+        StopReason.RequestTimeout => $"第 {Record.Result.RequestNumber} 次模型请求已达到 {Record.Result.TimeoutSeconds} 秒时限。",
+        StopReason.StreamIdle => $"连续 {Record.Result.TimeoutSeconds} 秒未收到新内容，已停止等待。",
+        StopReason.TransportTimeout => "连接或模型服务超时，未自动重试。",
+        StopReason.TransportFailure => Record.Result.Error?.StartsWith("Model request failed (HTTP ", StringComparison.Ordinal) == true
+            ? Record.Result.Error : "模型连接中断，未收到完整回答。",
+        StopReason.UnknownCancellation => "本轮已取消，原因未知。",
+        _ => Record.Result.Partial switch
+        {
+            { Reason: "max_output_tokens" } answer => $"本次生成提前结束，输出上限为 {answer.MaxOutputTokens} token。可以在「模型提供方」里调高上限，再发送续写要求。",
+            { Reason: "content_filter" } => "服务商因内容过滤停止了生成。",
+            not null => "生成中断，未收到完整回答。没有自动重试。",
+            _ => Record.Result.Error
+        }
+    };
     [Parameter] public ActiveView? Active { get; set; }
     [Parameter] public EventCallback<Guid> Inspect { get; set; }
+    [Parameter] public bool QueueStarted { get; set; }
+    [Parameter] public EventCallback<string> Restore { get; set; }
+    [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
 }

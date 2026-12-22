@@ -13,9 +13,16 @@ internal static class EditingChecks
     private const string Build = "dotnet build Sample.csproj --nologo --disable-build-servers -p:NuGetAudit=false -p:RestoreSources=. -o build";
     private const string Patch = "*** Begin Patch\n*** Add File: Sample.cs\n+public class Sample {}\n*** End Patch";
 
-    private static string Edit(bool preview, string patch = Patch)
+    private static string Preview => JsonSerializer.Serialize(new { patch = Patch });
+
+    private static string Commit(Guid id)
     {
-        return JsonSerializer.Serialize(new { patch, dry_run = preview });
+        return JsonSerializer.Serialize(new { preview_id = id });
+    }
+
+    private static Guid PreviewId(ModelRequest request)
+    {
+        return JsonElement.Parse(request.History[0].Exchanges.Single().Result.Content).GetProperty("callId").GetGuid();
     }
 
     private static ModelEvent[] Operation(string tool, string arguments)
@@ -45,17 +52,27 @@ internal static class EditingChecks
             using var b = store.Begin(second.Target, "Build beta and test.", editing: true);
             firstId = a.Snapshot.ConversationId;
             firstTurn = a.Snapshot.TurnId;
-            var preview = Operation("apply_patch", Edit(true));
-            var commit = Operation("apply_patch", Edit(false));
             var build = Operation("bash", JsonSerializer.Serialize(new { command = Build, timeout_seconds = 60 }));
             var wait = Operation("bash", """{"command":": > active; sleep 60; : > late","timeout_seconds":90}""");
-            var modelA = new RecordingModel(preview, commit, build, wait);
+            static RecordingModel EditThen(params ModelEvent[][] actions)
+            {
+                return new RecordingModel
+                {
+                    Respond = request => request.Number switch
+                    {
+                        1 => Operation("apply_patch", Preview),
+                        2 => Operation("commit_patch", Commit(PreviewId(request))),
+                        _ => actions[request.Number - 3]
+                    }
+                };
+            }
+            var modelA = EditThen(build, wait);
             var running = new AgentLoop(modelA, WorkspaceTools.Create(first, true)).RunAsync(a, token);
             await WorkspaceChecks.WaitForStartAsync(files.First, "active", running, token);
             ConversationChecks.Reject(() => store.Begin(first.Target, "overlap", resume: firstId));
             Expect(!a.Cancel(b.Snapshot.TurnId) && !a.Steer(b.Snapshot.TurnId, "wrong"),
                 "Cross-conversation input changed an active turn.");
-            var modelB = new RecordingModel(preview, commit, build, Operation("bash", """{"command":"exit 7"}"""),
+            var modelB = EditThen(build, Operation("bash", """{"command":"exit 7"}"""),
                 [new TextDelta("Test failed."), new ResponseCompleted()]);
             var result = await new AgentLoop(modelB, WorkspaceTools.Create(second, true)).RunAsync(b, token);
             Expect(result.Status == TurnStatus.Completed && !running.IsCompleted &&
@@ -103,15 +120,60 @@ internal static class EditingChecks
 
     private static async Task CheckPreviewAsync(IWorkspaceSession session, string root, CancellationToken token)
     {
-        const string changed = "*** Begin Patch\n*** Add File: Other.cs\n+unexpected\n*** End Patch";
-        var model = new RecordingModel(Operation("apply_patch", Edit(false)),
-            [.. Call("preview", Edit(true), "apply_patch"), .. Call("tooEarly", Edit(false), "apply_patch"), new ResponseCompleted()],
-            Operation("apply_patch", Edit(false, changed)), [new TextDelta("Skipped."), new ResponseCompleted()]);
-        var result = await new AgentLoop(model, WorkspaceTools.Create(session, true)).RunAsync("Check preview.", token);
+        var stale = Commit(Guid.NewGuid());
+        var model = new RecordingModel(Operation("commit_patch", stale),
+            [.. Call("preview", Preview, "apply_patch"), .. Call("tooEarly", stale, "commit_patch"), new ResponseCompleted()],
+            Operation("commit_patch", stale), [new TextDelta("Skipped."), new ResponseCompleted()]);
+        var tools = WorkspaceTools.Create(session, true);
+        var result = await new AgentLoop(model, tools).RunAsync("Check preview.", token);
         Expect(result.Steps.SelectMany(s => s.Exchanges).Select(e => e.Result.Status).SequenceEqual(
             [ToolStatus.Failed, ToolStatus.Completed, ToolStatus.Failed, ToolStatus.Failed]) &&
-            !File.Exists(Path.Combine(root, "Sample.cs")) && !File.Exists(Path.Combine(root, "Other.cs")),
-            "Accepted a missing, same-batch or mismatched preview.");
+            !File.Exists(Path.Combine(root, "Sample.cs")), "Accepted a missing, same-batch or mismatched preview.");
+
+        var id = JsonElement.Parse(result.Steps[1].Exchanges[0].Result.Content).GetProperty("callId").GetGuid();
+        var next = new RecordingModel(Operation("commit_patch", Commit(id)), [new TextDelta("Denied."), new ResponseCompleted()]);
+        var reused = await new AgentLoop(next, tools).RunAsync("Other turn.", token);
+        Expect(reused.Steps[0].Exchanges.Single().Result.Status == ToolStatus.Failed &&
+            !File.Exists(Path.Combine(root, "Sample.cs")), "Reused a preview across turns.");
+
+        // The same ID must not be usable twice, even when a failed commit leaves no files behind.
+        var path = Path.Combine(root, "conflict.txt");
+        var conflict = new RecordingModel
+        {
+            Respond = request =>
+            {
+                if (request.Number == 1)
+                    return Operation("apply_patch", Preview.Replace("Sample.cs", "conflict.txt", StringComparison.Ordinal));
+                if (request.Number == 2)
+                    File.WriteAllText(path, "other edit");
+                if (request.Number == 3)
+                {
+                    Expect(File.ReadAllText(path) == "other edit", "A conflict overwrote another edit.");
+                    File.Delete(path);
+                }
+                return request.Number <= 3 ? Operation("commit_patch", Commit(PreviewId(request)))
+                    : [new TextDelta("Rejected."), new ResponseCompleted()];
+            }
+        };
+        var attempts = await new AgentLoop(conflict, tools).RunAsync("Commit twice.", token);
+        Expect(attempts.Steps[1].Exchanges.Single().Result.Status == ToolStatus.Failed &&
+            attempts.Steps[2].Exchanges.Single().Result.Status == ToolStatus.Failed && !File.Exists(path),
+            "A failed commit left a live preview.");
+
+        var repeated = new RecordingModel
+        {
+            Respond = request => request.Number switch
+            {
+                1 => Operation("apply_patch", Preview.Replace("Sample.cs", "once.txt", StringComparison.Ordinal)),
+                2 => [.. Call("one", Commit(PreviewId(request)), "commit_patch"),
+                    .. Call("two", Commit(PreviewId(request)), "commit_patch"), new ResponseCompleted()],
+                _ => [new TextDelta("Done."), new ResponseCompleted()]
+            }
+        };
+        var once = await new AgentLoop(repeated, tools).RunAsync("Duplicate submission.", token);
+        Expect(once.Steps[1].Exchanges is [{ Result.Status: ToolStatus.Completed },
+        { Result.Status: ToolStatus.Failed, Result.Content: var failure }] && failure.StartsWith("Use the latest", StringComparison.Ordinal),
+            "A second commit reached execution with the same preview.");
     }
 
     private static JsonElement Data(TurnResult result, int index)
@@ -137,9 +199,19 @@ internal static class EditingChecks
         string[] select = ["--root", files.First, "--settings", settings];
         // Probe with a temporary credential only. Bash can read same-account files outside the checkout.
         var command = """{"command":"test -z \"$FORMLIGHT_TEST_KEY\" && cat ../credential; cat large.txt; echo tail-marker; exit 7"}""";
-        var fixture = new ResponseFixture(ToolStream("preview", "apply_patch", Edit(true)),
-            ToolStream("commit", "apply_patch", Edit(false)), ToolStream("check", "bash", command),
-            Answer("Updated Sample.cs. Test failed."), Answer("Second turn."));
+        var index = 0;
+        var fixture = new ResponseFixture
+        {
+            Respond = request => ++index switch
+            {
+                1 => ToolStream("preview", "apply_patch", Preview),
+                2 => CommitPreview(request.GetProperty("input")),
+                3 => ToolStream("check", "bash", command),
+                4 => Answer("Updated Sample.cs. Test failed."),
+                5 => Answer("Second turn."),
+                _ => throw new InvalidOperationException("Unexpected model request.")
+            }
+        };
         using var http = new HttpClient(fixture);
         var cli = new AskCommand(http);
         using var output = new StringWriter();
@@ -160,7 +232,11 @@ internal static class EditingChecks
         }
         var trace = error.ToString();
         var summary = fixture.Requests[3].GetProperty("input").GetRawText();
-        Expect(fixture.Requests[0].GetProperty("tools").GetArrayLength() == 3 &&
+        Expect(summary.Split("*** Begin Patch").Length == 2 &&
+            summary.Contains("preview_id", StringComparison.Ordinal) &&
+            fixture.Requests[2].GetProperty("input").GetRawText().Split("*** Begin Patch").Length == 2,
+            "The final summary should include the submitted patch only once.");
+        Expect(fixture.Requests[0].GetProperty("tools").GetArrayLength() == 4 &&
             trace.Contains("change=", StringComparison.Ordinal) && trace.Contains("exit=7", StringComparison.Ordinal) &&
             summary.Contains("contextTruncated", StringComparison.Ordinal) && summary.Contains("[redacted]", StringComparison.Ordinal) &&
             summary.Contains("exitCode", StringComparison.Ordinal) && summary.Length < 10000,

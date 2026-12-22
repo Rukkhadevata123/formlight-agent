@@ -33,6 +33,27 @@ internal static class AnswerMarkdown
             else
                 link.GetAttributes().AddProperty("rel", "noreferrer noopener");
         }
+        foreach (var block in document.Descendants<CodeBlock>())
+        {
+            var language = (block as FencedCodeBlock)?.Info?.ToLowerInvariant();
+            var label = language switch
+            {
+                "cpp" or "c++" => "C++",
+                "csharp" or "cs" or "c#" => "C#",
+                "powershell" or "pwsh" or "ps1" => "PowerShell",
+                "bash" => "Bash",
+                "sh" => "Shell",
+                "js" or "javascript" => "JavaScript",
+                "ts" or "typescript" => "TypeScript",
+                "py" or "python" => "Python",
+                "json" => "JSON",
+                "html" => "HTML",
+                "css" => "CSS",
+                null or "" or "text" or "plaintext" or { Length: > 32 } => "纯文本",
+                _ => language
+            };
+            block.GetAttributes().AddProperty("data-language", label);
+        }
         // Raw HTML is disabled above. Only decorate fenced and indented blocks created by Markdig.
         return document.ToHtml(Pipeline).Replace("<pre><code",
             """<pre><button class="copy-code" aria-label="复制代码"></button><code""", StringComparison.Ordinal);

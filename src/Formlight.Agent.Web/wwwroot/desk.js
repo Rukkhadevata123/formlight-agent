@@ -38,7 +38,7 @@ document.addEventListener('click', event => {
         page.dataset.theme = dark ? 'light' : 'dark';
         try { localStorage.setItem('formlight.theme', page.dataset.theme); } catch {}
     }
-    if (button.matches('.suggestions button'))
+    if (button.matches('.suggestions button, .withdraw, .restore'))
         document.querySelector('.composer textarea')?.focus();
     if (button.matches('.copy-code, .copy-answer')) copyText(button);
     if (button.dataset.reveal) showEvidence(button.dataset.reveal);
@@ -122,7 +122,7 @@ document.addEventListener('keydown', event => {
     }
     if (event.key === 'Enter' && !event.shiftKey && event.target.matches('.composer textarea')) {
         event.preventDefault();
-        if (!event.repeat) event.target.closest('.composer').querySelector('.send').click();
+        if (!event.repeat) event.target.closest('.composer').querySelector(event.altKey ? '.queue-shortcut' : '.send')?.click();
     }
 });
 

@@ -17,13 +17,38 @@ public sealed record WorkspaceBinding(string ProjectId, string WorkspaceId, stri
 }
 
 /// <summary>An instruction accepted for the next request. Cancellation can prevent its delivery.</summary>
-public sealed record TurnInstruction(int RequestNumber, string Text);
+public sealed record TurnInstruction(int RequestNumber, string Text)
+{
+    /// <summary>Stable while an instruction can still be withdrawn.</summary>
+    public Guid Id { get; init; }
+}
+
+/// <summary>A follow-up accepted during a turn. History alone never authorizes dispatch.</summary>
+public sealed record FollowUp(Guid Id, string Text);
 
 /// <summary>One replayable record of facts, never a queue of work to execute.</summary>
 public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, DateTimeOffset StartedAt,
     WorkspaceBinding Target, string Prompt, bool Editing, Guid? ReviewedTurn,
     ImmutableArray<TurnInstruction> Instructions, TurnResult Result, string? Model = null, string? ReasoningEffort = null)
 {
+    /// <summary>Messages collected for a single subsequent prompt in acceptance order.</summary>
+    public ImmutableArray<FollowUp> FollowUps { get; init; } = [];
+
+    /// <summary>This prompt was started by the previous live turn's completion.</summary>
+    public bool FromQueue { get; init; }
+
+    /// <summary>Bound the number of individual messages and checkpoint writes per batch.</summary>
+    public const int MessageLimit = 16;
+
+    /// <summary>Remaining UTF-16 units for another correction or queued message, including join separators.</summary>
+    public int Remaining(bool queue)
+    {
+        if ((queue ? FollowUps.Length : Instructions.Length) >= MessageLimit)
+            return 0;
+        var used = queue ? FollowUps.Sum(i => i.Text.Length + 2) : Instructions.Sum(i => i.Text.Length);
+        return Math.Max(0, 8192 - used);
+    }
+
     /// <summary>Whether a dispatch lacks a confirmed outcome.</summary>
     [JsonIgnore]
     public bool NeedsReview => Result.Steps.Any(s => s.Exchanges.Any(e => e.Result.Status == ToolStatus.Uncertain));
@@ -33,6 +58,9 @@ public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, 
 public sealed class ConversationStore(string directory)
 {
     private readonly string _root = Path.GetFullPath(directory);
+    // Windows can reject a new handle while ReplaceFile publishes a checkpoint. Keep parsing,
+    // serialization and flush outside this short critical section.
+    private readonly Lock _publication = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         AllowDuplicateProperties = false,
@@ -73,7 +101,10 @@ public sealed class ConversationStore(string directory)
             var file = FileFor(path, number);
             RejectLink(file);
             TurnRecord? entry;
-            using (var input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            FileStream input;
+            lock (_publication)
+                input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using (input)
                 entry = JsonSerializer.Deserialize<TurnRecord>(input, Json);
             yield return entry is null || entry.ConversationId != id || entry.Sequence != number || entry.TurnId == Guid.Empty
                 ? throw new InvalidDataException("Invalid conversation history.") : entry;
@@ -83,7 +114,7 @@ public sealed class ConversationStore(string directory)
     /// <summary>Start a fresh turn, optionally continuing a conversation on a newly opened work session.</summary>
     public ConversationTurn Begin(WorkspaceBinding target, string prompt, bool editing = false, Guid? resume = null,
         Guid? reviewedTurn = null, bool confirmWorkspace = false, string? model = null, Guid? expectedLastTurn = null,
-        string? reasoningEffort = null)
+        string? reasoningEffort = null, bool fromQueue = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         var id = resume ?? Guid.NewGuid();
@@ -119,7 +150,8 @@ public sealed class ConversationStore(string directory)
             var context = last is null ? "" : ConversationContext.Build(recent);
             var entry = new TurnRecord(id, Guid.NewGuid(), (last?.Sequence ?? 0) + 1, DateTimeOffset.UtcNow,
                 target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."),
-                model, reasoningEffort);
+                model, reasoningEffort)
+            { FromQueue = fromQueue };
             var file = FileFor(path, entry.Sequence);
             Save(file, entry, replace: false);
             return new ConversationTurn(lease, entry, context, next => Save(file, next, replace: true));
@@ -206,7 +238,7 @@ public sealed class ConversationStore(string directory)
             throw new InvalidDataException("Cannot verify the remote directory. Check the selected workspace and use --confirm-workspace.");
     }
 
-    private static void Save(string file, TurnRecord entry, bool replace)
+    private void Save(string file, TurnRecord entry, bool replace)
     {
         // Flush a complete sibling before publishing it. A crash cannot splice two snapshots together.
         var temp = $"{file}.{Guid.NewGuid():N}.tmp";
@@ -217,10 +249,13 @@ public sealed class ConversationStore(string directory)
         }
         // On Windows an overlapping reader can deny Move(..., overwrite: true) even with FileShare.Delete.
         // Replace lets that reader finish on the original file while new readers see the next checkpoint.
-        if (replace)
-            File.Replace(temp, file, null);
-        else
-            File.Move(temp, file);
+        lock (_publication)
+        {
+            if (replace)
+                File.Replace(temp, file, null);
+            else
+                File.Move(temp, file);
+        }
     }
 
     private static void RejectLink(string path)

@@ -28,7 +28,8 @@ public static class WorkspaceTools
     private sealed record ReadArguments(string Path, int StartLine = 1, int? EndLine = null);
     private sealed record BashArguments(string Command, string Workdir = ".", int TimeoutSeconds = 30);
 
-    private sealed record PatchArguments(string Patch, bool DryRun);
+    private sealed record PatchArguments(string Patch);
+    private sealed record CommitArguments(Guid PreviewId);
 
     // Export the same constructor requirements and wire names used by Prepare.
     private static readonly JsonElement ReadSchema = Schema<ReadArguments>();
@@ -51,7 +52,10 @@ public static class WorkspaceTools
             new BashTool(session)
         ];
         if (includePatch)
-            tools = [.. tools, new PatchTool(session)];
+        {
+            var preview = new PatchTool(session);
+            tools = [.. tools, preview, new CommitTool(preview)];
+        }
         if (jobs is not null)
         {
             if (includePatch)
@@ -65,13 +69,17 @@ public static class WorkspaceTools
     {
         public ToolDefinition Definition => tool.Definition;
 
-        public ToolOperation Prepare(JsonElement arguments)
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
         {
-            var run = tool.Prepare(arguments);
+            var run = tool.Prepare(turnId, arguments);
             return async (call, token) =>
             {
                 var result = await run(call, token);
-                return result with { Content = redact(result.Content) };
+                return result with
+                {
+                    Content = redact(result.Content),
+                    CompactContent = result.CompactContent is { } compact ? redact(compact) : null
+                };
             };
         }
     }
@@ -120,7 +128,7 @@ public static class WorkspaceTools
         public ToolDefinition Definition { get; } = new(
             "read_file", "Read a relative path. Optional start_line and end_line are 1-based and inclusive.", ReadSchema);
 
-        public ToolOperation Prepare(JsonElement arguments)
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
         {
             var input = arguments.Deserialize<ReadArguments>(Arguments)!;
             ValidatePath(input.Path);
@@ -132,12 +140,13 @@ public static class WorkspaceTools
 
     private sealed class PatchTool(IWorkspaceSession session) : IAgentTool
     {
-        private string? _preview;
+        private sealed record Preview(Guid Turn, Guid Id, string Patch, string Diff);
+        private Preview? _preview;
 
         public ToolDefinition Definition { get; } = new("apply_patch",
             """
-            Preview with dry_run=true. Check the diff, then send the identical patch with dry_run=false
-            in a later request. Use relative paths and LF. Example:
+            Preview only. Replaces any earlier preview. Check data.diff, then pass the returned callId as
+            preview_id to commit_patch in a later request. Use relative paths and LF. Example:
             *** Begin Patch
             *** Update File: path.txt
             @@
@@ -145,25 +154,67 @@ public static class WorkspaceTools
             +new line
             *** End Patch
             For new files use *** Add File: path.txt with +lines. For removal use *** Delete File: path.txt.
-            """, Schema<PatchArguments>(), MayWrite: true);
+            """, Schema<PatchArguments>());
 
-        public ToolOperation Prepare(JsonElement arguments)
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
         {
             var input = arguments.Deserialize<PatchArguments>(Arguments)!;
-            if (string.IsNullOrWhiteSpace(input.Patch) || Encoding.UTF8.GetByteCount(input.Patch) > 1024 * 1024)
-                throw new JsonException("Expected a non-empty patch up to 1 MiB.");
-            // Preparation sees only earlier responses. A preview in this batch cannot authorize its own commit.
+            return string.IsNullOrWhiteSpace(input.Patch) || Encoding.UTF8.GetByteCount(input.Patch) > 1024 * 1024
+                ? throw new JsonException("Expected a non-empty patch up to 1 MiB.")
+                : (_, token) => PreviewAsync(turnId, input.Patch, token);
+        }
+
+        private async Task<ToolResult> PreviewAsync(Guid turn, string patch, CancellationToken token)
+        {
+            _preview = null;
+            var result = await session.ApplyPatchAsync(patch, true, token);
+            if (result is { Status: ToolStatus.Completed, CallId: { } id, Data: { DryRun: true, Commit: null } data })
+                _preview = new(turn, id, patch, data.Diff);
+            return ForModel(result);
+        }
+
+        internal ToolOperation Commit(Guid turnId, Guid id)
+        {
+            // Preparation sees only earlier responses. Consume before dispatch, even on conflict or lost reply.
             var reviewed = _preview;
             return async (_, token) =>
             {
-                if (!input.DryRun && (reviewed != input.Patch || _preview != reviewed))
-                    return new ToolResult(ToolStatus.Failed, "Preview this exact patch in an earlier response before committing.");
-                _preview = null;
-                var result = await session.ApplyPatchAsync(input.Patch, input.DryRun, token);
-                if (input.DryRun && result.Status == ToolStatus.Completed)
-                    _preview = input.Patch;
-                return ForModel(result);
+                if (reviewed is null || id != reviewed.Id || turnId != reviewed.Turn ||
+                    !ReferenceEquals(Interlocked.CompareExchange(ref _preview, null, reviewed), reviewed))
+                {
+                    return new ToolResult(ToolStatus.Failed, "Use the latest successful apply_patch callId from an earlier response in this turn, once.");
+                }
+                var result = await session.ApplyPatchAsync(reviewed.Patch, false, token);
+                var full = ForModel(result);
+                if (result is not
+                    {
+                        Status: ToolStatus.Completed,
+                        Data: { DryRun: false, Commit: { State: "Committed", CleanupIncomplete: false }, Diff.Length: > 0 } data
+                    } || result.Patch is { RecordVerified: false } or { CleanupIncomplete: true } || reviewed.Diff != data.Diff)
+                {
+                    return full;
+                }
+
+                // Compare before filtering or truncation. The current files can differ from the preview.
+                var envelope = System.Text.Json.Nodes.JsonNode.Parse(full.Content)!;
+                var compact = envelope["data"]!.AsObject();
+                compact.Remove("diff");
+                compact["diffMatchesPreview"] = true;
+                return full with { CompactContent = envelope.ToJsonString() };
             };
+        }
+    }
+
+    private sealed class CommitTool(PatchTool patches) : IAgentTool
+    {
+        public ToolDefinition Definition { get; } = new("commit_patch",
+            "Write the most recent preview once. Use its callId as preview_id. Inspect the commit receipt; never retry an uncertain write.",
+            Schema<CommitArguments>(), MayWrite: true);
+
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        {
+            var input = arguments.Deserialize<CommitArguments>(Arguments)!;
+            return patches.Commit(turnId, input.PreviewId);
         }
     }
 
@@ -173,7 +224,7 @@ public static class WorkspaceTools
             "Run command in Bash. Optional relative workdir (default .) and timeout_seconds (1..600, default 30). " +
             "Check exitCode, timedOut and outputTruncated in data.", BashSchema, MayWrite: true);
 
-        public ToolOperation Prepare(JsonElement arguments)
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
         {
             var input = arguments.Deserialize<BashArguments>(Arguments)!;
             ValidateCommand(input.Command, input.Workdir, input.TimeoutSeconds);
@@ -198,7 +249,7 @@ public static class WorkspaceTools
             "Optional workdir and one expected artifact path are workspace-relative. Report the jobId, then end the turn. " +
             "Submission is not success. Do not resubmit, poll or queue dependent writes.", Schema<JobRequest>(), MayWrite: true);
 
-        public ToolOperation Prepare(JsonElement arguments)
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
         {
             var input = arguments.Deserialize<JobRequest>(Arguments)!;
             ValidateCommand(input.Command, input.Workdir, input.TimeoutSeconds);
@@ -223,7 +274,7 @@ public static class WorkspaceTools
             "Pass previous stdout_cursor and stderr_cursor for increments. Check gap, outcome, cleanup and exitCode.",
             Schema<JobQuery>());
 
-        public ToolOperation Prepare(JsonElement arguments)
+        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
         {
             var query = arguments.Deserialize<JobQuery>(Arguments)!;
             return query.StdoutCursor < 0 || query.StderrCursor < 0 || query.JobId == Guid.Empty

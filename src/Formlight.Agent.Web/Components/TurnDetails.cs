@@ -50,6 +50,10 @@ public sealed class TurnDetails
             new ToolDisplay(exchange, $"tool-{record.TurnId:N}-{index}-{n}",
                 running && index + 1 == record.Result.RequestNumber)).ToArray())];
         Calls = [.. Steps.SelectMany(s => s)];
+        foreach (var commit in Calls.Where(c => c.Name == "commit_patch" && c.Exchange.Result.CompactContent is not null))
+        {
+            commit.PreviewAnchor = Calls.FirstOrDefault(c => c.Patch?.DryRun == true && c.CallId == commit.PreviewId)?.Anchor;
+        }
         Usage = record.Result.TotalUsage();
         for (var n = record.Result.RequestNumber; n > 0; n--)
         {
@@ -62,6 +66,8 @@ public sealed class TurnDetails
         Status = running ? "进行中" : record.NeedsReview ? "待核实" : record.Result.Status switch
         {
             TurnStatus.Completed => "已完成",
+            _ when record.Result.StopReason is StopReason.TurnTimeout or StopReason.RequestTimeout or
+                StopReason.StreamIdle or StopReason.TransportTimeout => "已超时",
             TurnStatus.Cancelled => "已取消",
             TurnStatus.Interrupted => "已中断",
             TurnStatus.InvalidResponse => "响应异常",
@@ -86,10 +92,13 @@ public sealed class ToolDisplay
     internal string? Error { get; }
     internal string? Receipt { get; }
     internal PatchApplyResult? Patch { get; }
+    internal Guid? CallId { get; }
+    internal Guid? PreviewId { get; }
+    internal string? PreviewAnchor { get; set; }
     internal string Icon => Name switch
     {
         "read_file" => "search",
-        "apply_patch" => "stack",
+        "apply_patch" or "commit_patch" => "stack",
         _ => "terminal"
     };
 
@@ -99,11 +108,14 @@ public sealed class ToolDisplay
         Anchor = anchor;
         var (call, result) = exchange;
         var args = JsonElement.Parse(call.Arguments);
+        if (Name == "commit_patch")
+            PreviewId = args.GetProperty("preview_id").GetGuid();
         Argument = Name switch
         {
             "bash" or "start_job" => args.GetProperty("command").GetString()!,
             "read_file" => args.GetProperty("path").GetString()!,
-            "apply_patch" => (args.GetProperty("dry_run").GetBoolean() ? "预演 " : "写入 ") + args.GetProperty("patch").GetString(),
+            "apply_patch" => args.GetProperty("patch").GetString()!,
+            "commit_patch" => $"预演编号 {PreviewId}",
             _ => call.Arguments
         };
         Summary = Argument.Length <= 180 ? Argument : Argument[..(char.IsHighSurrogate(Argument[179]) ? 179 : 180)] + "…";
@@ -124,6 +136,8 @@ public sealed class ToolDisplay
         var root = JsonElement.Parse(result.Content);
         var outcome = root.GetProperty("outcome").GetString();
         var cleanup = root.GetProperty("cleanup").GetString();
+        if (root.GetProperty("callId") is { ValueKind: JsonValueKind.String } identity && identity.TryGetGuid(out var id))
+            CallId = id;
         Receipt = $"{outcome} · {cleanup} · {root.GetProperty("callId")}";
         if (cleanup is not ("Complete" or "NotStarted") && outcome != "Accepted")
             Attention = true;
@@ -147,7 +161,7 @@ public sealed class ToolDisplay
         {
             Output = content.GetString();
         }
-        else if (Name == "apply_patch" && data.TryGetProperty("diff", out _))
+        else if (Name is "apply_patch" or "commit_patch" && data.TryGetProperty("diff", out _))
         {
             Patch = data.Deserialize<PatchApplyResult>(JsonSerializerOptions.Web)!;
             Status = Patch.DryRun ? "预演" : Patch.Commit?.State ?? "待核实";

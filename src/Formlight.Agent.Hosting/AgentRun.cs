@@ -5,7 +5,7 @@ using Formlight.Agent.Tools;
 namespace Formlight.Agent.Hosting;
 
 /// <summary>A model selection and the exact conversation revision admitted by the caller.</summary>
-public sealed record TurnRequest(string Prompt, bool Editing, string ModelLabel, Guid? ConversationId,
+public sealed record TurnRequest(string Prompt, bool Editing, ProviderChoice Provider, Guid? ConversationId,
     Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false, string? ReasoningEffort = null, bool FromQueue = false,
     bool Record = false);
 
@@ -14,22 +14,37 @@ public sealed class AgentRun : IDisposable
 {
     private readonly AgentLoop _loop;
 
-    /// <summary>Reserve the turn before binding optional host tools to its identity.</summary>
-    public AgentRun(ConversationStore store, IWorkspaceSession session, TurnRequest request,
-        (IModelClient Model, OutputRedactor Redact, int MaxRequests) provider,
-        Func<TurnRecord, OutputRedactor, JobTools>? bindJobs = null, TimeLimits? timeouts = null)
+    private AgentRun(ConversationTurn turn, AgentLoop loop)
     {
-        Turn = store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
-            request.ConfirmWorkspace, request.ModelLabel, request.ExpectedTurn, request.ReasoningEffort, request.FromQueue);
+        Turn = turn;
+        _loop = loop;
+    }
+
+    /// <summary>Resolve conventions once against this session, without changing the selected provider or tool grants.</summary>
+    public static async Task<AgentRun> CreateAsync(AgentHome home, ProviderCatalog providers, IWorkspaceSession session,
+        TurnRequest request, (IModelClient Model, OutputRedactor Redact, int MaxRequests) provider, CancellationToken token,
+        Func<TurnRecord, OutputRedactor, JobTools>? bindJobs = null)
+    {
+        token.ThrowIfCancellationRequested();
+        var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
+            request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn, request.ReasoningEffort, request.FromQueue);
         try
         {
-            var jobs = bindJobs?.Invoke(Turn.Snapshot, provider.Redact);
-            var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs);
-            _loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, timeouts, record: request.Record);
+            var guidance = new TurnGuidance(providers, session, provider.Redact, request.Provider.MaxInputTokens);
+            if (ContextCheckpoint.Focus(request.Prompt) is null)
+                await guidance.LoadAsync(token);
+            token.ThrowIfCancellationRequested();
+            var jobs = bindJobs?.Invoke(turn.Snapshot, provider.Redact);
+            var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader);
+            var loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, request.Provider.Timeouts, record: request.Record)
+            {
+                Guidance = [.. guidance.Items]
+            };
+            return new AgentRun(turn, loop);
         }
         catch
         {
-            Turn.Dispose();
+            turn.Dispose();
             throw;
         }
     }

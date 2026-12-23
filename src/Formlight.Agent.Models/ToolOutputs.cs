@@ -17,7 +17,7 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, int budget, Cancella
 
     private static int Weight(ToolExchange exchange)
     {
-        return exchange.Call.Name is "apply_patch" or "commit_patch" or "read_output" ||
+        return exchange.Call.Name is "apply_patch" or "commit_patch" or "read_output" or "read_skill" ||
             exchange.Result.Status != ToolStatus.Completed ||
             exchange.Result.Observation is ToolObservation.Command { Verify: true } or ToolObservation.Command { ExitCode: not 0 }
             ? 2 : 1;

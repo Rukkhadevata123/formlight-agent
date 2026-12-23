@@ -20,15 +20,21 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 [WorkspaceRegistry](../src/Formlight.Agent.Web/Hosting/WorkspaceRegistry.cs) 维护最近目录、物理目录身份和 Git 引用。选中时复核，续接时再对照原对话的绑定。[WorkspaceSlot](../src/Formlight.Agent.Web/Hosting/WorkspaceSlot.cs) 让同一目录中的活动轮次共用一个执行宿主。后台任务在确认接收前独立持有该宿主，最后一个使用者完成清理后释放写入权。配置目录中保存的工作区列表本身不持有锁。
 
+### 指令如何进入本轮
+
+两个入口通过 [AgentRun.CreateAsync](../src/Formlight.Agent.Hosting/AgentRun.cs) 核对工作区和历史绑定，再由 [TurnGuidance](../src/Formlight.Agent.Hosting/TurnGuidance.cs) 读取规则并建立本轮索引。项目文本不会被解析成宿主设置。规则与索引使用带来源的用户消息，内置指令独立保存。每次重新组装输入都沿用本轮的同一份规则。独立压缩请求不加载这些规则和技能结果。
+
+本机宿主在发现前后校验工作区身份，借用 Execution 的常规文件和链接检查读取专用目录。`read_file` 和补丁工具仍然限制访问 `.agents`。[技能文件头](../src/Formlight.Agent.Hosting/SkillHeader.cs) 只提取名称和说明。[read_skill](../src/Formlight.Agent.Tools/ReadSkillTool.cs) 只接受本轮实际列出的名称。读取正文时重新核对文件头，读取资料前检查同轮更早批次中已完成的正文调用。资料按调用时的磁盘内容读取。工具回执和补读页携带同一来源，原件留在对话中，跨轮时不把这些回执拼入历史片段。
+
 ## 2. 模型先提出操作，程序再执行
 
 [ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 通过 [ResponsesInput](../src/Formlight.Agent.Models/ResponsesInput.cs) 组装请求。[AgentInstructions](../src/Formlight.Agent.Models/AgentInstructions.cs) 组合基础约束、问答或编辑模式、可用工具和交付要求。同一模式的普通请求保持固定指令和工具定义不变。工作进展、验证状态、剩余次数、整轮时限与输入余量放在最后一条 `developer` 消息里。
 
 | 请求 | 输入顺序 |
 | --- | --- |
-| 首次 | 可选历史、用户问题、已收到的更正、本次预算 |
+| 首次 | 本轮规则与技能目录、可选历史、用户问题、已收到的更正、本次预算 |
 | 同轮续接 | 去掉上次预算的已有输入、原顺序模型输出、按调用 ID 配对的结果、本次更正、本次预算 |
-| 独立总结 | 可选历史、问题、全部更正、逐项工具证据、本次预算。没有可调用工具或提供方私有续接项 |
+| 独立总结 | 本轮规则与技能目录、可选历史、问题、全部更正、逐项工具证据、本次预算。没有可调用工具或提供方私有续接项 |
 
 模型可能先请求读取 README 和检查测试入口。流式参数可以交错到达，[ModelResponse](../src/Formlight.Agent.Core/ModelResponse.cs) 按调用 ID 归并，限制为 32 个调用，文本、工具名、ID 和参数共享 4 Mi 个 UTF-16 代码单元的上限。
 

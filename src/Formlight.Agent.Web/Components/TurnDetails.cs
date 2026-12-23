@@ -121,7 +121,7 @@ public sealed class ToolDisplay
     internal string? Ranges { get; set; }
     internal string Icon => Name switch
     {
-        "read_file" or "read_output" => "search",
+        "read_file" or "read_output" or "read_skill" => "search",
         "apply_patch" or "commit_patch" => "stack",
         _ => "terminal"
     };
@@ -139,6 +139,7 @@ public sealed class ToolDisplay
         {
             "bash" or "start_job" => args.GetProperty("command").GetString()!,
             "read_file" => args.GetProperty("path").GetString()!,
+            "read_skill" => result.SkillSource ?? call.Arguments,
             "apply_patch" => args.GetProperty("patch").GetString()!,
             "commit_patch" => $"预演编号 {PreviewId}",
             _ => call.Arguments

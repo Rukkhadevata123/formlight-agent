@@ -4,13 +4,13 @@ using Microsoft.ML.Tokenizers;
 
 namespace Formlight.Agent.Models;
 
-// Estimate the final input, including tool schemas and private continuation items. Wire JSON escaping
-// and request options such as max_output_tokens aren't part of the text the provider tokenizes.
-internal static class InputTokenEstimate
+/// <summary>Local estimates used for both source budgets and the final request.</summary>
+public static class InputTokenEstimate
 {
     private static readonly Lazy<Tokenizer> Encoding = new(() => TiktokenTokenizer.CreateForEncoding("o200k_base"));
 
-    internal static int CountText(ReadOnlySpan<char> text, int limit, CancellationToken token)
+    /// <summary>Stop once the requested limit is exceeded.</summary>
+    public static int CountText(ReadOnlySpan<char> text, int limit, CancellationToken token)
     {
         var count = 0;
         while (!text.IsEmpty && count <= limit)
@@ -23,6 +23,25 @@ internal static class InputTokenEstimate
             text = text[length..];
         }
         return count;
+    }
+
+    /// <summary>Fit a prefix to an estimated content budget without splitting a surrogate pair.</summary>
+    public static string Prefix(string text, int budget, CancellationToken token)
+    {
+        if (CountText(text, budget, token) <= budget)
+            return text;
+        var low = 0;
+        var high = text.Length;
+        while (high > low + 1)
+        {
+            var middle = (low + high) / 2;
+            var end = char.IsHighSurrogate(text[middle - 1]) ? middle - 1 : middle;
+            if (CountText(text.AsSpan(0, end), budget, token) <= budget)
+                low = middle;
+            else
+                high = middle;
+        }
+        return text[..(low > 0 && char.IsHighSurrogate(text[low - 1]) ? low - 1 : low)];
     }
 
     // The last developer message is the only changed string. Count its delta, including the final hint.
@@ -51,6 +70,7 @@ internal static class InputTokenEstimate
         });
     }
 
+    // Include schemas and private items. Exclude wire escaping and options such as max_output_tokens.
     internal static RequestPrepared? MeasureWithinLimit(BinaryData request, int limit, InputPart[] sources,
         string? recordingKey, CancellationToken token)
     {
@@ -108,7 +128,8 @@ internal static class InputTokenEstimate
         void Add(InputPart part, JsonElement value)
         {
             parts.Add(part);
-            capture?.Add(parts.Count - 1, part.Source, value);
+            if (part.Origin is null)
+                capture?.Add(parts.Count - 1, part.Source, value);
         }
 
         void Count(JsonElement value)

@@ -65,7 +65,8 @@ public sealed class ProviderCatalog
         ModelSettings? Options = null, Dictionary<string, ModelPreset>? Presets = null, ModelDirectory? Directory = null);
     private sealed record ExtraModel(string? ReasoningEffort = null, string? Efforts = null,
         ModelSettings? Options = null, Dictionary<string, ModelPreset>? Presets = null);
-    private sealed record Settings(string? DefaultProvider, Dictionary<string, Profile> Providers);
+    private sealed record Settings(string? DefaultProvider, Dictionary<string, Profile> Providers,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SkillsDirectory = null);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -88,6 +89,12 @@ public sealed class ProviderCatalog
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Formlight.Agent", "settings.json");
 
+    /// <summary>Global instructions are stored alongside the active settings file.</summary>
+    public string InstructionsFile => Path.Combine(_directory, "AGENTS.md");
+
+    /// <summary>A user-selected, read-only source of skill directories.</summary>
+    public string SkillsDirectory { get; }
+
     /// <summary>Notify connected views only after a successful write.</summary>
     public event Action? Changed;
 
@@ -100,6 +107,9 @@ public sealed class ProviderCatalog
         _source = Read();
         _settings = _source is null ? new(null, []) :
             JsonSerializer.Deserialize<Settings>(_source, Json) ?? throw new InvalidDataException("Invalid provider settings.");
+        SkillsDirectory = Path.GetFullPath(_settings.SkillsDirectory ?? "skills", _directory);
+        if (OperatingSystem.IsWindows() && SkillsDirectory.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new InvalidDataException("请使用本机技能目录。");
         if (_settings.Providers.Count > 0 && !_settings.Providers.ContainsKey(_settings.DefaultProvider ?? ""))
             throw new InvalidDataException("Select a valid defaultProvider.");
         foreach (var (id, profile) in _settings.Providers)
@@ -333,7 +343,7 @@ public sealed class ProviderCatalog
             var (file, blob) = _credentials.Save(id, endpoint, key, allowPrivateFile);
             entry = entry with { ApiKeyFile = file, ProtectedKey = blob, Directory = null };
             var profiles = new Dictionary<string, Profile>(_settings.Providers) { [id] = entry };
-            Commit(new(_settings.DefaultProvider ?? id, profiles));
+            Commit(_settings with { DefaultProvider = _settings.DefaultProvider ?? id, Providers = profiles });
         }
         Changed?.Invoke();
     }
@@ -460,7 +470,7 @@ public sealed class ProviderCatalog
                     throw new InvalidDataException("请先指定其他默认提供方。");
                 next = entries.Count == 0 ? null : _settings.DefaultProvider;
             }
-            Commit(new(next, entries));
+            Commit(_settings with { DefaultProvider = next, Providers = entries });
         }
         Changed?.Invoke();
     }

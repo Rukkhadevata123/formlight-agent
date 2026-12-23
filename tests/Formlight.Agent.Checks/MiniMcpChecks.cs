@@ -47,6 +47,8 @@ internal static class MiniMcpChecks
             await CheckTransportAsync(first, probe, files.First, conversations, token);
             Console.WriteLine("PASS wrong target, invalid credential and lost replies without retry");
         }
+        await GuidanceChecks.RemoteAsync(files, server.Settings, token);
+        Console.WriteLine("PASS MiniMcp project AGENTS.md with host-owned global skills");
         await CheckRestartAsync(server, client, files.First, conversations, token);
         Console.WriteLine("PASS rejected stale session after listener restart and explicit rebind");
     }

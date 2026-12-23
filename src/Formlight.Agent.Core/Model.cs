@@ -9,6 +9,9 @@ public interface IModelClient
     IAsyncEnumerable<ModelEvent> StreamAsync(ModelRequest request, CancellationToken cancellationToken);
 }
 
+/// <summary>One bounded instruction file or skill index fixed for a turn.</summary>
+public sealed record GuidanceItem(string Origin, string Text, string? Note = null);
+
 /// <summary>One model request. RemainingRequests counts further requests available after this one.</summary>
 public sealed record ModelRequest(
     int Number, string Prompt, ImmutableArray<ToolDefinition> Tools, ImmutableArray<AgentStep> History,
@@ -16,6 +19,9 @@ public sealed record ModelRequest(
 {
     /// <summary>Bounded, untrusted evidence from earlier turns in the selected conversation.</summary>
     public ConversationContext Context { get; init; } = ConversationContext.Empty;
+
+    /// <summary>Conventions and skill discovery supplied by the host, separate from the task.</summary>
+    public ImmutableArray<GuidanceItem> Guidance { get; init; } = [];
 
     /// <summary>Host instructions received during this turn, ordered by delivery request.</summary>
     public ImmutableArray<TurnInstruction> Instructions { get; init; } = [];

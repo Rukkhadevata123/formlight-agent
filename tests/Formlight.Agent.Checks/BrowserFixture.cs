@@ -36,6 +36,15 @@ internal static class BrowserFixture
                 ? Answer("已核对 `guide.txt`，入口在 `Program.cs`。后续仍需运行验证。")
                 : throw new InvalidOperationException("Missing compaction focus or unexpected tools.");
         }
+        if (input.GetRawText().Contains("skill-check", StringComparison.Ordinal))
+        {
+            var wire = input.GetRawText();
+            ReplayFixture.Expect(wire.Contains("project/inspect", StringComparison.Ordinal) &&
+                wire.Contains("global-rule", StringComparison.Ordinal), "Missing skill index or global guidance.");
+            return wire.Contains("inspect-entry", StringComparison.Ordinal)
+                ? Answer("已按项目技能核对入口。")
+                : ToolStream("inspect", "read_skill", """{"name":"inspect"}""");
+        }
         if (input.GetRawText().Contains("model-check", StringComparison.Ordinal))
         {
             var effort = body.TryGetProperty("reasoning", out var reasoning) ? reasoning.GetProperty("effort").GetString()! : "omitted";

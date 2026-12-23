@@ -87,9 +87,9 @@ public sealed class AskCommand(HttpClient modelHttp)
             await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
             var provider = await providers.ConnectAsync(settings, modelHttp, input.Editing, token, input.Effort);
-            var request = new TurnRequest(input.Question, input.Editing, settings.Label, input.Conversation,
+            var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
                 previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, provider.Model.ReasoningEffort, Record: input.Record);
-            using var run = new AgentRun(home.Store, session, request, provider, timeouts: settings.Timeouts);
+            using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token);
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
             error.WriteLine($"Model {settings.DisplayName} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
@@ -231,6 +231,16 @@ public sealed class AskCommand(HttpClient modelHttp)
                         error.WriteLine($"    Preview sent before commit (UTF-16): {spans} of {ranges[0].Total}.");
                     }
                 }
+            }
+        }
+        foreach (var (index, request) in (turn.Diagnostics?.Requests ?? []).Index())
+        {
+            if (request.Input is not { } input)
+                continue;
+            foreach (var part in input.Parts.Where(p => p.Origin is not null))
+            {
+                var note = part.Note is null ? "" : $" | {part.Note}";
+                error.WriteLine($"  Request {index + 1} | {part.Origin} | ~{part.Tokens} tokens{note}");
             }
         }
         var usage = turn.TotalUsage() is { } total ? $"{total.Input} in, {total.Output} out" : "unknown";

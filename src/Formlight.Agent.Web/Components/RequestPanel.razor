@@ -58,11 +58,26 @@
                 }
             </div>
             <small>剩余输入 @((budget.InputLimit - budget.EstimatedTokens).ToString("N0")) · 预留输出 @budget.OutputLimit.ToString("N0") token</small>
-            @foreach (var (index, part) in budget.Parts.Index().Where(p => p.Item.Note is not null))
+            @foreach (var (index, part) in budget.Parts.Index().Where(p => p.Item.Note is not null && p.Item.Origin is null))
             {
                 <small class="omission">第 @(index + 1) 项 · @Label(part.Source) · @part.Note</small>
             }
         </section>
+        @if (budget.Parts.Any(p => p.Origin is not null))
+        {
+            <section class="guidance">
+                <h3>指令与技能 <small>估算 token</small></h3>
+                @foreach (var part in budget.Parts.Where(p => p.Origin is not null))
+                {
+                    <div class="guide-row">
+                        <span>@Origin(part.Origin!)</span>
+                        <strong>@part.Tokens.ToString("N0")</strong>
+                        @if (part.Note is not null) { <small>@part.Note</small> }
+                    </div>
+                }
+                <small>技能目录只列名称和说明。读取的正文与资料计入工具证据。</small>
+            </section>
+        }
     }
     @if (Result.Recording?.Requests.ElementAtOrDefault(Number - 1) is { } captured)
     {
@@ -121,11 +136,20 @@
 
     private static string Pair(long? a, long? b) => $"{a?.ToString("N0") ?? "—"} / {b?.ToString("N0") ?? "—"}";
 
+    private static string Origin(string source)
+    {
+        if (source == "skill index")
+            return "技能目录";
+        if (source.StartsWith("project/", StringComparison.Ordinal))
+            return source == "project/AGENTS.md" ? "项目 · AGENTS.md" : "项目 · .agents/skills/" + source[8..];
+        return source.StartsWith("global/", StringComparison.Ordinal) ? "全局 · " + source[7..] : source;
+    }
+
     internal static string Label(InputSource source) => source switch
     {
         InputSource.Instructions => "系统指令",
         InputSource.Tools => "工具定义",
-        InputSource.Project => "项目规则",
+        InputSource.Project => "指令与技能目录",
         InputSource.Prompt => "当前问题",
         InputSource.Correction => "本轮更正",
         InputSource.History => "历史摘要",

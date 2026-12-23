@@ -28,10 +28,10 @@ internal static class HostingChecks
         await using var session = await host.OpenAsync("local", "main");
         var model = new RecordingModel([new TextDelta("Done."), new ResponseCompleted()]);
         var provider = (model, new OutputRedactor("dummy-fixture"), 2);
-        var request = new TurnRequest("Inspect", false, choice.Label, null, null, null);
+        var request = new TurnRequest("Inspect", false, choice, null, null, null);
         try
         {
-            using var rejected = new AgentRun(home.Store, session, request, provider,
+            using var rejected = await AgentRun.CreateAsync(home, providers, session, request, provider, default,
                 (_, _) => throw new IOException("Injected job binding failure."));
             throw new InvalidOperationException("Expected a binding failure.");
         }
@@ -41,7 +41,7 @@ internal static class HostingChecks
         Expect(previous.Result.Status == TurnStatus.Interrupted && model.Requests.Count == 0,
             "A failed binding ran the model or lost the recovery checkpoint.");
         var resume = request with { ConversationId = previous.ConversationId, ExpectedTurn = previous.TurnId };
-        using (var run = new AgentRun(home.Store, session, resume, provider))
+        using (var run = await AgentRun.CreateAsync(home, providers, session, resume, provider, default))
         {
             var result = await run.RunAsync(CancellationToken.None);
             Expect(result.Status == TurnStatus.Completed && run.Turn.Snapshot.Sequence == 2 &&

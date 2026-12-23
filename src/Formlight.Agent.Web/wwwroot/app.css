@@ -434,6 +434,10 @@ textarea:focus { outline: none; }
 .request-panel > section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .request-panel h3 { margin: 0 0 9px; }
 .request-panel .kv { font-size: 13px; }
+.guide-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; padding: 7px 0; font-size: 13px; }
+.guide-row strong { font-variant-numeric: tabular-nums; }
+.guide-row small { grid-column: 1 / -1; }
+.guidance > small { display: block; margin-top: 6px; }
 .effort-report { display: grid; grid-template-columns: repeat(3,minmax(0, 1fr)); gap: 7px; margin-bottom: 9px; }
 .effort-report > div { border-radius: 9px; background: var(--sub); padding: 10px 12px; color: var(--quiet); font-size: 12px; }
 .effort-report strong { display: block; margin-top: 4px; font-size: 14px; color: var(--ink); }

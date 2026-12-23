@@ -6,7 +6,7 @@ using Formlight.Execution.Processes;
 
 namespace Formlight.Agent.Tools.Local;
 
-internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession session, WorkspaceBinding target)
+internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession session, WorkspaceBinding target, ProjectWorkspace workspace)
     : IWorkspaceSession
 {
     private readonly Lazy<Task> _close = new(session.CloseAsync);
@@ -14,6 +14,7 @@ internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession se
     private int _extraCharacters = 512 * 1024;
 
     public WorkspaceBinding Target => target;
+    public ProjectWorkspace LocalWorkspace => workspace;
 
     public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default)

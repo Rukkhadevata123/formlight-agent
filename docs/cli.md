@@ -20,6 +20,8 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --roo
 
 CLI 返回 `0` 表示这一轮收到了完整回答。测试失败时模型也可以正常回答。标准错误中的 `Evidence` 汇总补丁、标记为验证的前台命令及跳过的操作。脚本可通过 `history CONVERSATION_ID` 查看 `result.evidence` 中的 `commits`、`passed`、`failed`、`pending` 和 `skipped`，再核对 `result.steps[].exchanges` 中的命令、结果及实际产物。没有验证记录时，零项失败也不能算作通过。
 
+本机 `ask` 和 `edit` 与 Web 共用[规则和技能目录](usage.md#项目指令与技能)。标准错误按请求列出 `global/AGENTS.md`、`project/AGENTS.md`、`skill index` 及已读资料的来源和估算用量。需要自动化核对时，查看 `history` 的 `result.diagnostics.requests[].input.parts[]` 中的 `origin`、`tokens` 和 `note`。未选中的技能正文不会进入请求。
+
 ## 查询目录与使用预设
 
 ```sh
@@ -71,6 +73,8 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --pro
 ```
 
 `--minimcp-config` 指定服务端口和同目录的 `local-mcp-token`。`--settings` 仍指向 Agent 的模型配置。当前只连接本机回环地址，不支持 Cloudflare Access。客户端无法从项目 ID 判断实际根目录。续接前在服务端核对目录，沿用原连接参数，另加 `--resume CONVERSATION_ID --confirm-workspace`。
+
+连接 MiniMcp 2.2.0 时，全局指令和技能仍来自 Agent 配置目录。普通轮次会通过当前会话的 `read_file` 尝试读取一次项目根的 `AGENTS.md`，文件缺失时可能在服务端留下失败记录。该版本没有技能目录发现接口，文件工具也保护 `.agents`。需要项目技能时使用本机 Web 或 CLI 的 `--root`。
 
 **从旧服务升级。** MiniMcp 2.1.0 仍能读文件、执行 Bash 和预演。旧版预演缺少 `data.revision`，Agent 的 `commit_patch` 会拒绝写入。先停服，换用新版程序和原配置启动，再重新读取和预演。不要改用 Bash 绕过冲突。Web 和传入 `--root` 的 CLI 都直接调用执行库，独立于 MiniMcp 版本。
 

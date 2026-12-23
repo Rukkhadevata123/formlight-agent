@@ -80,7 +80,8 @@ public static partial class WorkspaceTools
                 outcome = "Completed",
                 cleanup = "Complete",
                 data = page
-            }, ToolJson));
+            }, ToolJson))
+            { SkillSource = source.Result.SkillSource };
         }
 
         private static (int Start, int End) Lines(string text, int first, int? last)

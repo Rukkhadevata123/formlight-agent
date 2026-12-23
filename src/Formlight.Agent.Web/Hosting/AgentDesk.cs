@@ -270,11 +270,11 @@ internal sealed class AgentDesk : IAsyncDisposable
                 var head = session.Target.Branch is { } branch ? "refs/heads/" + branch : session.Target.Commit;
                 if (session.Target.DirectoryId != workspace.Identity || head != workspace.Head)
                     throw new InvalidDataException("目录或 Git 状态已改变，请重新选择工作区。");
-                var request = new TurnRequest(input.Prompt, input.Editing, input.Provider.Label, input.ConversationId,
+                var request = new TurnRequest(input.Prompt, input.Editing, input.Provider, input.ConversationId,
                     input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
                     ReasoningEffort: provider.Model.ReasoningEffort, FromQueue: predecessor is not null, Record: input.Record);
-                agent = new AgentRun(_store, session, request, provider, (turn, filter) => Jobs.Bind(turn, filter, lease),
-                    input.Provider.Timeouts);
+                agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
+                    (turn, filter) => Jobs.Bind(turn, filter, lease));
                 var entry = Describe(agent.Turn.Snapshot, true);
                 var run = new Running(agent, input.Provider, workspace);
                 lock (_gate)

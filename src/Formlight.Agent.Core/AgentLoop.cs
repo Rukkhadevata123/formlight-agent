@@ -15,6 +15,9 @@ public sealed class AgentLoop
     private readonly TimeProvider _clock;
     private readonly bool _record;
 
+    /// <summary>Guidance selected before the first request. Never imported from conversation history.</summary>
+    public ImmutableArray<GuidanceItem> Guidance { get; init; } = [];
+
     /// <summary>Observe the active request. A null fragment signals a new checkpoint, replacing temporary text.</summary>
     public event Action<int, string?>? Progress;
 
@@ -114,6 +117,7 @@ public sealed class AgentLoop
             var request = new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
             {
                 Context = turn?.Context ?? ConversationContext.Empty,
+                Guidance = Guidance,
                 Instructions = instructions,
                 Record = _record,
                 RemainingSeconds = Math.Max(0, _limits.TurnSeconds - (int)_clock.GetElapsedTime(turnStarted).TotalSeconds),

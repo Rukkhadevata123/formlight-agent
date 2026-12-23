@@ -720,6 +720,23 @@ changeField('efforts','none,low,high','input');
     Wait-PageState $a "!document.querySelector('.rail').innerText.includes('/compact')"
     Save-View $a 'compact'
     'PASS focused /compact uses one tool-free request and survives reload with the original turn'
+
+    [IO.File]::WriteAllText((Join-Path $fixture.FullName 'AGENTS.md'), 'global-rule')
+    $skill = [IO.Directory]::CreateDirectory((Join-Path $second '.agents/skills/inspect'))
+    [IO.File]::WriteAllText((Join-Path $second 'AGENTS.md'), 'project-rule')
+    [IO.File]::WriteAllText((Join-Path $skill.FullName 'SKILL.md'), "---`nname: inspect`ndescription: Check entry points`n---`ninspect-entry")
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome')"
+    Select-Workspace $a $second -Recent
+    Send-Prompt $a 'skill-check 按项目约定核对程序入口'
+    Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('已按项目技能') && !!document.querySelector('.request-link')"
+    $null = Invoke-Page $a "document.querySelector('.request-link').click()"
+    Wait-PageState $a "document.querySelectorAll('.guide-row').length===4 && document.querySelector('.guidance').innerText.includes('inspect/SKILL.md') && Array.from(document.querySelectorAll('.guide-row strong')).every(el=>Number(el.textContent)>0)"
+    $null = Invoke-Page $a "document.querySelector('.guidance').scrollIntoView({block:'center',behavior:'instant'})"
+    Save-View $a 'skills'
+    $null = Invoke-Page $a "document.querySelector('.request-tabs button').click()"
+    Wait-PageState $a "document.querySelectorAll('.guide-row').length===3 && !document.querySelector('.guidance').textContent.includes('SKILL.md')"
+    'PASS request diagnostics distinguish indexed skills, global and local rules and the selected skill receipt'
 }
 finally {
     foreach ($client in $clients) { $client.Dispose() }

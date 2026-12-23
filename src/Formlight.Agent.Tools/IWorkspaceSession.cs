@@ -21,6 +21,9 @@ public interface IWorkspaceSession : IAsyncDisposable
     /// <summary>The target observed during discovery.</summary>
     WorkspaceBinding Target { get; }
 
+    /// <summary>Verified local directory for host-side discovery. Remote workspaces expose no local path.</summary>
+    ProjectWorkspace? LocalWorkspace { get; }
+
     /// <summary>Read UTF-8 text with one-based inclusive line bounds.</summary>
     Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default);

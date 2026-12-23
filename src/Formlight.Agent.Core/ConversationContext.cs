@@ -94,7 +94,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
             .SelectMany(s => s.Exchanges).TakeLast(6))
         {
             // A preview is never actionable in a later turn. Writes are covered in the facts above.
-            if (call.Name is "apply_patch" or "commit_patch")
+            if (call.Name is "apply_patch" or "commit_patch" or "read_skill" || output.SkillSource is not null)
                 continue;
             text.Append(call.Name).Append(' ').Append(output.Status).Append(' ')
                 .Append(Excerpt(call.Arguments, 240)).Append(' ').AppendLine(Excerpt(output.Content, 480));

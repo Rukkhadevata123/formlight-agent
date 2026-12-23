@@ -23,6 +23,9 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `Discovery` | 只向配置端点请求模型目录，覆盖分页、缺字段、小窗口、按模型上限预留输出、离线回退及下线拒绝 |
 | `PresetsAndCosts` | 核对 Web 和 CLI 发出的模型 ID、思考等级与 1M 输入预算。检查预设删除、工具能力、混合币种、缺少计数和跨轮累计 |
 | `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |
+| [`ProjectGuidance`](../tests/Formlight.Agent.Checks/GuidanceChecks.cs) | 两个工作区使用不同构建约定和同名技能，核对真实 SDK 请求、工具授权、端点、凭据、续接刷新与压缩隔离 |
+| `SkillBoundaries` | 自定义全局目录、文件头与正文分离、读取顺序、越界和同名资料。Linux 另测符号链接 |
+| `GuidanceBudget`、`SkillPages` | 4,096 输入预算下的目录与指令裁剪、遗漏项不可读取、技能补读页的来源和录制隔离 |
 | `ReadDuringCheckpoint` | 读取历史时并发更新快照，检查记录完整性 |
 | `Steering` | 在两次调用间接收指令，保留完成项，跳过余项，按原 ID 交回结果并附上更正 |
 | `RepeatedReads` | 同一文件换调用 ID、调整参数顺序和显式默认值，核对剩余时间、输入余量、换策略提示与提前总结。收尾前收到更正时继续调用工具 |

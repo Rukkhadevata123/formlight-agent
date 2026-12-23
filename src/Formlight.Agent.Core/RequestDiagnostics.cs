@@ -31,7 +31,8 @@ public enum InputSource
 }
 
 /// <summary>One measured input item, including its envelope and any known omissions.</summary>
-public sealed record InputPart(InputSource Source, int Tokens, string? Note = null);
+public sealed record InputPart(InputSource Source, int Tokens, string? Note = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Origin = null);
 
 /// <summary>Opt-in text fragment addressed by its index in the measured input.</summary>
 public sealed record InputExcerpt(int Index, string Text);

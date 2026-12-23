@@ -18,6 +18,7 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding
     private readonly Lazy<Task> _close = new(() => CloseAsync(client, sessionId));
 
     public WorkspaceBinding Target => target;
+    public Formlight.Execution.ProjectWorkspace? LocalWorkspace => null;
 
     public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default)

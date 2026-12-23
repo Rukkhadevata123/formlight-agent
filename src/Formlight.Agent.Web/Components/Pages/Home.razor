@@ -9,7 +9,7 @@
 <div class="shell @(_drawer ? "expanded" : "") @(_collapsed ? "collapsed" : "") @(_inspect ? "inspecting" : "") @(_hideDetails ? "hidden-details" : "")" data-version="@_version">
     <button class="curtain" aria-label="关闭抽屉" @onclick="CloseDrawer"></button>
     <ConversationRail Threads="_threads" Selected="ConversationId" Delete="Delete" Close="CloseDrawer"
-                      Collapse="() => _collapsed = true" Manage="Manage" />
+                      Collapse="() => _collapsed = true" Manage="Manage" Preferences="() => { CloseDrawer(); _preferences = true; }" />
     <main class="workbench">
         <header class="top">
             <button class="icon-button show-rail desktop" title="打开侧栏" aria-label="打开侧栏" @onclick="() => _collapsed = false"><Icon Name="menu" /></button>
@@ -105,6 +105,11 @@
     @if (_choosing)
     {
         <WorkspacePanel Current="@_project" Bound="ConversationId.HasValue" Chosen="ChooseProject" Closed="() => _choosing = false" />
+    }
+    @if (_preferences)
+    {
+        <HarnessPanel @key="_project" Project="@_project" Model="@_providers.FirstOrDefault(p => p.Label == _selected)"
+                      Closed="() => _preferences = false" />
     }
     @if (_managing) { <ProviderPanel Providers="_providers" Closed="ClosePanel" /> }
 </div>

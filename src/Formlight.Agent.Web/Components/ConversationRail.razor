@@ -29,7 +29,10 @@
         else if (matches.Length == 0) { <small>没有匹配的对话。</small> }
     </nav>
     @if (Selected.HasValue) { <img src="coast.svg" class="coast" alt="" /> }
-    <button class="manage" @onclick="Manage"><Icon Name="key" />模型提供方</button>
+    <div class="rail-actions">
+        <button class="manage" @onclick="Manage"><Icon Name="key" />模型提供方</button>
+        <button class="preferences icon-button" aria-label="运行偏好" title="运行偏好" @onclick="Preferences"><Icon Name="tune"/></button>
+    </div>
 </aside>
 
 @if (_confirm is { } pending)
@@ -68,6 +71,7 @@
     [Parameter] public EventCallback Close { get; set; }
     [Parameter] public EventCallback Collapse { get; set; }
     [Parameter] public EventCallback Manage { get; set; }
+    [Parameter] public EventCallback Preferences { get; set; }
     private string _query = "";
 
     private static string Group(ConversationSummary thread) => (DateTime.Today - thread.Updated.LocalDateTime.Date).Days switch

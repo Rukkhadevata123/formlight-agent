@@ -26,7 +26,7 @@ public partial class Home
     private Checkout? Checkout => Desk.Options.Workspaces.Find(_project);
     private Checkout? _selection;
     private string? _nextProject;
-    private bool _choosing, _settings;
+    private bool _choosing, _settings, _preferences;
     private Guid? _inspected;
     private string[] _fields = StatusLayout.Daily;
     private int ActiveJobs => ConversationId is { } id ? Desk.Jobs.ActiveCount(id) : 0;
@@ -101,7 +101,7 @@ public partial class Home
             _project = _thread?.Project ?? _nextProject ?? Desk.Options.InitialProject ?? _project;
             _nextProject = null;
             _selection = Checkout;
-            _choosing = _settings = false;
+            _choosing = _settings = _preferences = false;
             _inspected = null;
             _selected = _thread?.Model
                 ?? _providers.FirstOrDefault(p => p.IsDefault)?.Label;

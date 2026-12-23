@@ -72,7 +72,7 @@ public static class InputTokenEstimate
 
     // Include schemas and private items. Exclude wire escaping and options such as max_output_tokens.
     internal static RequestPrepared? MeasureWithinLimit(BinaryData request, int limit, InputPart[] sources,
-        string? recordingKey, CancellationToken token)
+        string? recordingKey, CancellationToken token, bool privateInstructions)
     {
         using var document = JsonDocument.Parse(request.ToMemory());
         var remaining = limit;
@@ -128,7 +128,7 @@ public static class InputTokenEstimate
         void Add(InputPart part, JsonElement value)
         {
             parts.Add(part);
-            if (part.Origin is null)
+            if (part.Origin is null && !(privateInstructions && part.Source == InputSource.Instructions))
                 capture?.Add(parts.Count - 1, part.Source, value);
         }
 

@@ -90,7 +90,7 @@ public sealed class AgentLoop
     private async Task<TurnResult> RunLoopAsync(string prompt, ConversationTurn? turn, CancellationToken cancellationToken)
     {
         var measurements = new TurnMeasurements(_maxRequests, turn, _record);
-        var progress = new TurnProgress();
+        var progress = new TurnProgress((turn?.Policy ?? HarnessPolicy.Default).RepeatLimit);
         var result = await RunRequestsAsync(prompt, turn, measurements, progress, cancellationToken);
         return measurements.Finish(result with { Evidence = progress.Evidence });
     }
@@ -117,6 +117,7 @@ public sealed class AgentLoop
             var request = new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
             {
                 Context = turn?.Context ?? ConversationContext.Empty,
+                Policy = turn?.Policy ?? HarnessPolicy.Default,
                 Guidance = Guidance,
                 Instructions = instructions,
                 Record = _record,

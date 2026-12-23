@@ -20,6 +20,10 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 
 | 检查 | 关键断言 |
 | --- | --- |
+| [`HarnessLayers`](../tests/Formlight.Agent.Checks/HarnessChecks.cs) | 两个工作区的身份绑定、窗口约束、预设与单轮覆盖、清除设置、陈旧表单和非法字段 |
+| `HarnessAdmission` | 在第一次模型请求中修改偏好，核对本轮和下一轮的实际规则、工具裁剪、重复停止次数及 CLI 与 Web 的一致性 |
+| `ExpandedHistory` | 近期问答和执行事实均设为 8,192 个单元，核对重新载入摘要后仍能看到最新更正 |
+| `CompactionSettings` | 同一历史切换自动、关闭、手动压缩和输入溢出，检查阈值取整、提示词、摘要输出与录制隔离 |
 | `Discovery` | 只向配置端点请求模型目录，覆盖分页、缺字段、小窗口、按模型上限预留输出、离线回退及下线拒绝 |
 | `PresetsAndCosts` | 核对 Web 和 CLI 发出的模型 ID、思考等级与 1M 输入预算。检查预设删除、工具能力、混合币种、缺少计数和跨轮累计 |
 | `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |

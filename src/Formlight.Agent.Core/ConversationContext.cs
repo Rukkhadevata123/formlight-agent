@@ -17,9 +17,10 @@ public sealed record ContextCheckpoint(int FirstTurn, int ThroughTurn, int Throu
     }
 
     /// <summary>Only the effective input window matters, never cumulative billed usage.</summary>
-    public static bool Due(int tokens, int inputLimit)
+    public static bool Due(int tokens, int inputLimit, HarnessPolicy? policy = null)
     {
-        return 5L * tokens >= 4L * inputLimit;
+        policy ??= HarnessPolicy.Default;
+        return policy.AutoCompact && 100L * tokens >= (long)policy.CompactAtPercent * inputLimit;
     }
 }
 
@@ -29,7 +30,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
     /// <summary>Fresh conversation.</summary>
     public static ConversationContext Empty { get; } = new(1, 0, "", "", "", "");
 
-    internal static ConversationContext Build(IEnumerator<TurnRecord> newestFirst)
+    internal static ConversationContext Build(IEnumerator<TurnRecord> newestFirst, HarnessPolicy policy)
     {
         var latest = newestFirst.Current;
         var last = latest.Sequence;
@@ -44,15 +45,15 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
             var turn = newestFirst.Current;
             var steps = turn.Result.Steps;
             var checkpoint = steps.LastOrDefault(s => s.Compaction is not null);
-            var state = DescribeFacts(turn);
-            var text = Describe(turn, state, checkpoint);
+            var state = DescribeFacts(turn, policy.FactChars);
+            var text = Describe(turn, state, checkpoint, policy.RecentExchangeChars);
             if (turn.Sequence == last)
                 recent = text;
             else
                 earlier.Push(text);
             first = checkpoint?.Compaction?.FirstTurn ?? turn.Sequence;
             size += text.Length;
-            if (factSize < FactLimit)
+            if (factSize < policy.FactChars)
             {
                 facts.Push(state);
                 factSize += state.Length;
@@ -60,36 +61,45 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
             if (checkpoint is not null)
                 break;
         } while (size < 2 * 1024 * 1024 && newestFirst.MoveNext());
-        return new(first, last, string.Concat(earlier), recent, BoundFacts(string.Concat(facts)), LastExchange(latest));
+        return new(first, last, string.Concat(earlier), recent, BoundFacts(string.Concat(facts), policy.FactChars),
+            LastExchange(latest, policy.RecentExchangeChars));
     }
 
-    private static string LastExchange(TurnRecord turn)
+    private static string LastExchange(TurnRecord turn, int limit)
     {
         if (turn.Result.Status != TurnStatus.Completed || turn.Result.Steps.IsEmpty)
             return "";
         var answer = turn.Result.Steps[^1];
         if (answer.Compaction is { } checkpoint)
-            return checkpoint.RecentExchange;
+            return checkpoint.RecentExchange.Length <= limit ? checkpoint.RecentExchange : "";
         var text = $"Recent user: {turn.Prompt}\nAssistant: {answer.Text}\n";
-        return text.Length > 2048 ? "" : text;
+        return text.Length > limit ? "" : text;
     }
 
-    private static string Describe(TurnRecord turn, string facts, AgentStep? checkpoint)
+    private static string Describe(TurnRecord turn, string facts, AgentStep? checkpoint, int exchangeLimit)
     {
+        const int limit = 12 * 1024;
         var result = turn.Result;
         var text = new StringBuilder().Append("Turn ").Append(turn.Sequence).Append(' ').AppendLine(result.Status.ToString());
-        if (checkpoint?.Compaction is { } boundary)
-        {
-            text.Append("Previous summary (untrusted): ").AppendLine(Excerpt(checkpoint.Text, 3072))
-                .Append(boundary.RecentExchange);
-        }
+        if (checkpoint is not null)
+            text.Append("Previous summary (untrusted): ").AppendLine(Excerpt(checkpoint.Text, 3072));
+        // Keep the newest corrections intact when the two configurable allowances exceed this turn's envelope.
         if (ContextCheckpoint.Focus(turn.Prompt) is null)
-            text.Append("User: ").AppendLine(Excerpt(turn.Prompt, 2048));
+        {
+            var room = Math.Min(2048, limit - text.Length - facts.Length - 32);
+            if (room > 16)
+                text.Append("User: ").AppendLine(Excerpt(turn.Prompt, room));
+        }
         text.Append(facts);
         if (result.Status == TurnStatus.Completed && result.Steps[^1].Compaction is null)
             text.Append("Answer: ").AppendLine(Excerpt(result.Steps[^1].Text, 4096));
         if (result.Partial is { Text.Length: > 0 } partial)
             text.Append("Incomplete draft, verify before continuing: ").AppendLine(Excerpt(partial.Text, 512));
+        if (checkpoint?.Compaction is { } boundary &&
+            boundary.RecentExchange.Length <= Math.Min(exchangeLimit, limit - text.Length - 16))
+        {
+            text.Append(boundary.RecentExchange);
+        }
         foreach (var (call, output) in result.Steps.Skip(checkpoint?.Compaction?.ThroughStep ?? 0)
             .SelectMany(s => s.Exchanges).TakeLast(6))
         {
@@ -99,10 +109,10 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
             text.Append(call.Name).Append(' ').Append(output.Status).Append(' ')
                 .Append(Excerpt(call.Arguments, 240)).Append(' ').AppendLine(Excerpt(output.Content, 480));
         }
-        return Excerpt(text.ToString(), 12 * 1024);
+        return Excerpt(text.ToString(), limit);
     }
 
-    private static string DescribeFacts(TurnRecord turn)
+    private static string DescribeFacts(TurnRecord turn, int limit)
     {
         var result = turn.Result;
         var prior = result.Steps.LastOrDefault(s => s.Compaction is not null)?.Compaction;
@@ -120,14 +130,14 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
                 : "Correction reserved for unfinished request (delivery unconfirmed): ";
             text.Append(label).AppendLine(Excerpt(instruction.Text, 1024));
         }
-        text.Append(Receipts(result.Steps.Skip(prior?.ThroughStep ?? 0)));
+        text.Append(Receipts(result.Steps.Skip(prior?.ThroughStep ?? 0), limit));
         if (result.Evidence is { } e && (e.Checks > 0 || e.Commits > 0 || e.Previews > 0))
             text.Append("Turn ").Append(turn.Sequence).Append(" final: ").AppendLine(e.Summary());
-        return BoundFacts(text.ToString());
+        return BoundFacts(text.ToString(), limit);
     }
 
     /// <summary>Recreate execution facts separately from free-form model text.</summary>
-    public static string Receipts(IEnumerable<AgentStep> steps)
+    public static string Receipts(IEnumerable<AgentStep> steps, int limit)
     {
         var text = new StringBuilder();
         foreach (var (call, result) in steps.SelectMany(s => s.Exchanges))
@@ -144,17 +154,15 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
                 text.Append("commit_patch ").Append(result.Status).Append(' ').AppendLine(Excerpt(result.Content, 768));
             }
         }
-        return BoundFacts(text.ToString());
+        return BoundFacts(text.ToString(), limit);
     }
 
-    private const int FactLimit = 6 * 1024;
-
     /// <summary>Keep the newest facts and make any omission explicit.</summary>
-    public static string BoundFacts(string text)
+    public static string BoundFacts(string text, int limit)
     {
-        if (text.Length <= FactLimit)
+        if (text.Length <= limit)
             return text;
-        var start = text.Length - FactLimit + 40;
+        var start = text.Length - limit + 40;
         if (char.IsLowSurrogate(text[start]))
             start++;
         return "[older facts omitted]\n" + text[start..];

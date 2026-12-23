@@ -7,12 +7,13 @@ namespace Formlight.Agent.Models;
 
 // Allocate the variable bodies separately from receipts, which must survive even a tiny budget.
 // The SDK request, including every status, identifier and omission marker, is measured again as a whole.
-internal sealed class ToolOutputs(ToolExchange[] exchanges, int budget, CancellationToken token)
+internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy, bool reduced, CancellationToken token)
 {
     // Plain tool text inside an SDK string. The SDK handles escaping for the actual transport.
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly string[] Fields = ["stdout", "stderr", "content", "diff"];
     private readonly int _weight = exchanges.Sum(Weight);
+    private readonly int _budget = policy.ToolBatchTokens / (reduced ? 4 : 1);
     internal List<DiffRange> Diffs { get; } = [];
 
     private static int Weight(ToolExchange exchange)
@@ -44,7 +45,8 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, int budget, Cancella
         }
 
         var weight = Weight(exchange);
-        var remaining = Math.Min(2048 * weight, budget * weight / _weight);
+        var itemLimit = weight == 1 ? policy.ToolItemTokens : policy.PriorityToolTokens;
+        var remaining = Math.Min(itemLimit, _budget * weight / _weight);
         var omitted = new JsonArray();
         var page = call.Name == "read_output";
         var fields = Fields.Where(name => data[name] is JsonValue)

@@ -79,6 +79,10 @@
             </section>
         }
     }
+    @if (!Details.Record.Settings.IsEmpty)
+    {
+        <HarnessReport Items="Details.Record.Settings" Title="本轮生效配置" />
+    }
     @if (Result.Recording?.Requests.ElementAtOrDefault(Number - 1) is { } captured)
     {
         <RecordingView @key="Number" Turn="Details.Record" Number="Number" Capture="captured" />

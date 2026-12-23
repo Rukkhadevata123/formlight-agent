@@ -22,6 +22,8 @@ CLI 返回 `0` 表示这一轮收到了完整回答。测试失败时模型也�
 
 本机 `ask` 和 `edit` 与 Web 共用[规则和技能目录](usage.md#项目指令与技能)。标准错误按请求列出 `global/AGENTS.md`、`project/AGENTS.md`、`skill index` 及已读资料的来源和估算用量。需要自动化核对时，查看 `history` 的 `result.diagnostics.requests[].input.parts[]` 中的 `origin`、`tokens` 和 `note`。未选中的技能正文不会进入请求。
 
+[运行偏好](configuration.md#运行偏好)与 Web 共用。CLI 在标准错误中列出用户和工作区覆盖及预算调整。用 `history` 查看每一轮的 `settings`，其中 `name`、`value`、`source` 和可选的 `adjustment` 分别给出字段、生效值、来源和调整原因。历史只记录是否有额外的摘要要求。
+
 ## 查询目录与使用预设
 
 ```sh

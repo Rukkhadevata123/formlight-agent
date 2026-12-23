@@ -20,6 +20,9 @@ public sealed record ModelRequest(
     /// <summary>Bounded, untrusted evidence from earlier turns in the selected conversation.</summary>
     public ConversationContext Context { get; init; } = ConversationContext.Empty;
 
+    /// <summary>Frozen turn policy, also used when rebuilding the input.</summary>
+    public HarnessPolicy Policy { get; init; } = HarnessPolicy.Default;
+
     /// <summary>Conventions and skill discovery supplied by the host, separate from the task.</summary>
     public ImmutableArray<GuidanceItem> Guidance { get; init; } = [];
 

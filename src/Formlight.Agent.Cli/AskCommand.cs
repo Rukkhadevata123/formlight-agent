@@ -88,11 +88,13 @@ public sealed class AskCommand(HttpClient modelHttp)
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
             var provider = await providers.ConnectAsync(settings, modelHttp, input.Editing, token, input.Effort);
             var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
-                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, provider.Model.ReasoningEffort, Record: input.Record);
+                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record);
             using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token);
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
             error.WriteLine($"Model {settings.DisplayName} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
+            foreach (var entry in current.Settings.Where(s => s.Source is "user" or "project" || s.Adjustment is not null))
+                error.WriteLine($"  {entry.Name}={entry.Value} ({entry.Source}){(entry.Adjustment is null ? "" : " · " + entry.Adjustment)}");
             var since = Stopwatch.GetTimestamp();
             var turn = await run.RunAsync(token);
             Report(turn, Stopwatch.GetElapsedTime(since), error);

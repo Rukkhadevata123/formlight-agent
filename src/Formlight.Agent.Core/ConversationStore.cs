@@ -31,6 +31,9 @@ public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, 
     WorkspaceBinding Target, string Prompt, bool Editing, Guid? ReviewedTurn,
     ImmutableArray<TurnInstruction> Instructions, TurnResult Result, string? Model = null, string? ReasoningEffort = null)
 {
+    /// <summary>Safe per-turn settings, with no prompt or credentials.</summary>
+    public ImmutableArray<EffectiveSetting> Settings { get; init; } = [];
+
     /// <summary>Messages collected for a single subsequent prompt in acceptance order.</summary>
     public ImmutableArray<FollowUp> FollowUps { get; init; } = [];
 
@@ -117,7 +120,7 @@ public sealed class ConversationStore(string directory)
     /// <summary>Start a fresh turn, optionally continuing a conversation on a newly opened work session.</summary>
     public ConversationTurn Begin(WorkspaceBinding target, string prompt, bool editing = false, Guid? resume = null,
         Guid? reviewedTurn = null, bool confirmWorkspace = false, string? model = null, Guid? expectedLastTurn = null,
-        string? reasoningEffort = null, bool fromQueue = false)
+        string? reasoningEffort = null, bool fromQueue = false, HarnessPolicy? policy = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (resume is null && ContextCheckpoint.Focus(prompt) is not null)
@@ -152,17 +155,19 @@ public sealed class ConversationStore(string directory)
             if (last?.NeedsReview != true && reviewedTurn.HasValue)
                 throw new InvalidDataException("Unexpected or stale reviewed turn ID.");
 
-            var context = last is null ? ConversationContext.Empty : ConversationContext.Build(recent);
+            policy ??= HarnessPolicy.Default;
+            var context = last is null ? ConversationContext.Empty : ConversationContext.Build(recent, policy);
             var entry = new TurnRecord(id, Guid.NewGuid(), (last?.Sequence ?? 0) + 1, DateTimeOffset.UtcNow,
                 target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."),
                 model, reasoningEffort)
             {
                 FromQueue = fromQueue,
+                Settings = policy.Report,
                 PriorCosts = last is null ? null : CostSummary.Include(last.Result, last.PriorCosts)
             };
             var file = FileFor(path, entry.Sequence);
             Save(file, entry, replace: false);
-            return new ConversationTurn(lease, entry, context, next => Save(file, next, replace: true));
+            return new ConversationTurn(lease, entry, context, policy, next => Save(file, next, replace: true));
         }
         catch
         {

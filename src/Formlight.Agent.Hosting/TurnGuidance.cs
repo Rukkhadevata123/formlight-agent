@@ -7,7 +7,7 @@ using Formlight.Execution;
 namespace Formlight.Agent.Hosting;
 
 // Discovery is a host operation. No project document is deserialized as settings or executed.
-internal sealed class TurnGuidance(ProviderCatalog providers, IWorkspaceSession session, OutputRedactor redact, int inputLimit)
+internal sealed class TurnGuidance(ProviderCatalog providers, IWorkspaceSession session, OutputRedactor redact, HarnessPolicy policy)
 {
     private sealed record Skill(string Scope, string Directory, string Name, string Description);
 
@@ -74,8 +74,7 @@ internal sealed class TurnGuidance(ProviderCatalog providers, IWorkspaceSession 
         text = redact.Text(text.Trim());
         if (text.Length == 0)
             return;
-        var budget = Math.Min(4096, inputLimit / 8);
-        var keep = InputTokenEstimate.Prefix(text, budget, token);
+        var keep = InputTokenEstimate.Prefix(text, policy.InstructionTokens, token);
         _items.Add(!truncated && keep.Length == text.Length
             ? new(source, text)
             : new(source, keep + "\n[truncated]", "规则已截短"));
@@ -138,14 +137,16 @@ internal sealed class TurnGuidance(ProviderCatalog providers, IWorkspaceSession 
 
     private void AddIndex(Dictionary<string, Skill> candidates, List<string> notes, CancellationToken token)
     {
-        var remaining = Math.Min(2048, inputLimit / 10);
+        var remaining = policy.SkillIndexTokens;
         var index = new StringBuilder();
         var shortened = 0;
         foreach (var skill in candidates.Values)
         {
-            var description = InputTokenEstimate.Prefix(skill.Description, 64, token);
-            var clipped = description.Length < skill.Description.Length;
-            var line = $"{skill.Scope}/{skill.Name} — {description}{(clipped ? "…" : "")}\n";
+            var description = policy.OmitSkillDescriptions ? "" :
+                InputTokenEstimate.Prefix(skill.Description, policy.SkillDescriptionTokens, token);
+            var clipped = !policy.OmitSkillDescriptions && description.Length < skill.Description.Length;
+            var line = policy.OmitSkillDescriptions ? $"{skill.Scope}/{skill.Name}\n" :
+                $"{skill.Scope}/{skill.Name} — {description}{(clipped ? "…" : "")}\n";
             var cost = InputTokenEstimate.CountText(line, remaining, token);
             if (cost > remaining)
                 continue;
@@ -155,6 +156,8 @@ internal sealed class TurnGuidance(ProviderCatalog providers, IWorkspaceSession 
             if (clipped)
                 shortened++;
         }
+        if (policy.OmitSkillDescriptions && _selected.Count > 0)
+            notes.Add("已隐藏技能说明");
         if (shortened > 0)
             notes.Add($"缩短 {shortened} 项说明");
         if (_selected.Count < candidates.Count)

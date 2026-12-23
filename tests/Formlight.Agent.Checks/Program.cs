@@ -65,6 +65,10 @@ if (args.Length != 0)
 [
     (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
     (nameof(ProviderChecks.SharedCatalog), ProviderChecks.SharedCatalog),
+    (nameof(HarnessChecks.HarnessLayers), HarnessChecks.HarnessLayers),
+    (nameof(HarnessChecks.HarnessAdmission), HarnessChecks.HarnessAdmission),
+    (nameof(HarnessChecks.CompactionSettings), HarnessChecks.CompactionSettings),
+    (nameof(HarnessChecks.ExpandedHistory), HarnessChecks.ExpandedHistory),
     (nameof(SelectionChecks.ModelSelection), SelectionChecks.ModelSelection),
     (nameof(ModelChecks.Discovery), ModelChecks.Discovery),
     (nameof(ModelChecks.PresetsAndCosts), ModelChecks.PresetsAndCosts),

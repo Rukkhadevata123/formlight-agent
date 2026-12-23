@@ -99,7 +99,8 @@ nav > small { display: block; margin: 1rem .9rem; }
     .thread-row:not(:hover):not(:focus-within) .trash { opacity: 0; }
 }
 .confirm p { overflow-wrap: anywhere; }
-.manage { justify-content: start; border-top: 1px solid var(--line); padding-top: 16px; border-radius: 0; margin-top: 8px; }
+.rail-actions { display: flex; align-items: center; gap: 5px; border-top: 1px solid var(--line); padding-top: 7px; margin-top: 8px; }
+.manage { flex: 1; justify-content: start; }
 .coast { display: block; width: min(404px, 80%); max-height: 150px; object-fit: contain; margin: 0 auto 16px; }
 .rail .coast { width: min(232px, 100%); margin: 16px auto; }
 @media (min-width: 901px) {
@@ -163,7 +164,25 @@ nav > small { display: block; margin: 1rem .9rem; }
 .panel input:not([type=checkbox]), .gate input:not([type=hidden]) { display: block; margin-top: .3rem; padding: .75rem; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
 .panel footer { justify-content: flex-end; margin-top: 1.25rem; }
 .panel .primary { padding-inline: 1.2rem; }
-.limit .defaults { margin-right: auto; }
+.limit .defaults, .reset-policy { margin-right: auto; }
+.harness-panel { width: min(570px, 100% - 24px); overflow-wrap: anywhere; }
+.policy-tabs, .policy-toggle > div { display: inline-flex; border-radius: 10px; padding: 3px; background: var(--paper); gap: 3px; }
+.policy-tabs { margin-top: 18px; }
+.policy-tabs button, .policy-toggle button { font-size: 13px; padding: 6px 13px; border-radius: 8px; }
+.harness-panel button[aria-pressed=true] { background: var(--blush); color: var(--accent); font-weight: 600; }
+.policy-toggle { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin: 16px 0 6px; }
+.policy-toggle strong, .harness-panel h3 { font-size: 14px; }
+.harness-panel .limit-fields label { font-size: 13px; color: var(--soft); }
+.harness-panel .limit-fields input { color: var(--ink); font-variant-numeric: tabular-nums; }
+.policy-more, .policy-report { border-top: 1px solid var(--line); margin-top: 10px; font-size: 13px; }
+.policy-more summary, .policy-report summary { display: flex; align-items: center; justify-content: space-between; padding: 13px 0 5px; gap: 8px; font-weight: 600; }
+.policy-more .icon, .policy-report .icon { color: var(--quiet); width: 16px; transition: rotate .16s; }
+.harness-panel details[open] .icon, .policy-report[open] .icon { rotate: 180deg; }
+.policy-row { display: grid; grid-template-columns: minmax(0,1fr) 5em 5em; gap: 2px 6px; padding: 6px 0; }
+.policy-row strong { text-align: right; font-variant-numeric: tabular-nums; }
+.policy-row small { font-size: 12px; }
+.policy-row .adjustment { grid-column: 1 / -1; color: var(--accent); }
+.harness-panel footer button { font-size: 13px; }
 .limit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 0 12px; }
 .limit-fields label { min-width: 0; margin: .65rem 0 .4rem; }
 .limit > small { display: block; overflow-wrap: anywhere; }

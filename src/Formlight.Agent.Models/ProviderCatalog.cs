@@ -48,7 +48,7 @@ public sealed record ProviderChoice(string Id, string Address, string Model, boo
 }
 
 /// <summary>Shared provider settings. Each turn uses a fixed endpoint and its matching credential.</summary>
-public sealed class ProviderCatalog
+public sealed partial class ProviderCatalog
 {
     /// <summary>Default request count for an unconfigured provider.</summary>
     public const int DefaultRequests = 6;
@@ -66,7 +66,9 @@ public sealed class ProviderCatalog
     private sealed record ExtraModel(string? ReasoningEffort = null, string? Efforts = null,
         ModelSettings? Options = null, Dictionary<string, ModelPreset>? Presets = null);
     private sealed record Settings(string? DefaultProvider, Dictionary<string, Profile> Providers,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SkillsDirectory = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SkillsDirectory = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HarnessOverrides? Harness = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, ProjectHarness>? ProjectHarness = null);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -107,6 +109,7 @@ public sealed class ProviderCatalog
         _source = Read();
         _settings = _source is null ? new(null, []) :
             JsonSerializer.Deserialize<Settings>(_source, Json) ?? throw new InvalidDataException("Invalid provider settings.");
+        ValidateHarness(_settings);
         SkillsDirectory = Path.GetFullPath(_settings.SkillsDirectory ?? "skills", _directory);
         if (OperatingSystem.IsWindows() && SkillsDirectory.StartsWith(@"\\", StringComparison.Ordinal))
             throw new InvalidDataException("请使用本机技能目录。");

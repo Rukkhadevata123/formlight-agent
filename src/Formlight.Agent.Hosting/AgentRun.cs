@@ -6,7 +6,7 @@ namespace Formlight.Agent.Hosting;
 
 /// <summary>A model selection and the exact conversation revision admitted by the caller.</summary>
 public sealed record TurnRequest(string Prompt, bool Editing, ProviderChoice Provider, Guid? ConversationId,
-    Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false, string? ReasoningEffort = null, bool FromQueue = false,
+    Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false, string? Effort = null, bool FromQueue = false,
     bool Record = false);
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
@@ -26,11 +26,14 @@ public sealed class AgentRun : IDisposable
         Func<TurnRecord, OutputRedactor, JobTools>? bindJobs = null)
     {
         token.ThrowIfCancellationRequested();
+        var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
+            .Resolve(request.Provider, request.Editing, request.Effort);
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
-            request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn, request.ReasoningEffort, request.FromQueue);
+            request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
+            request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy);
         try
         {
-            var guidance = new TurnGuidance(providers, session, provider.Redact, request.Provider.MaxInputTokens);
+            var guidance = new TurnGuidance(providers, session, provider.Redact, policy);
             if (ContextCheckpoint.Focus(request.Prompt) is null)
                 await guidance.LoadAsync(token);
             token.ThrowIfCancellationRequested();

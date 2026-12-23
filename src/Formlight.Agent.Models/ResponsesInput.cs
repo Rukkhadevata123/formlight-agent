@@ -40,17 +40,21 @@ internal sealed class ResponsesInput
             : steps.Length == 0 ? [] : [.. steps[^1].Exchanges];
         if (plan is not null)
             exchanges = [.. exchanges.Where(e => e.Result.SkillSource is null)];
-        var outputs = new ToolOutputs(exchanges, Math.Min(12_288, inputLimit / 3) / (reduced ? 4 : 1), token);
+        var policy = request.Policy.ForWindow(inputLimit, outputLimit);
+        var outputs = new ToolOutputs(exchanges, policy, reduced, token);
         Options = new()
         {
             Model = model,
             StreamingEnabled = true,
             StoredOutputEnabled = false,
-            MaxOutputTokenCount = plan is null ? outputLimit : Math.Min(outputLimit, 2048),
+            MaxOutputTokenCount = plan is null ? outputLimit : policy.SummaryTokens,
             Instructions = plan is not null ? CompactionPlan.Instructions :
                 AgentInstructions.Fixed(editing, request.Tools.Any(t => t.Name == "start_job"), summary,
                     request.Tools.Any(t => t.Name == "read_output"))
         };
+        var customSummary = plan is not null && policy.CompactPrompt is not null;
+        if (customSummary)
+            Options.Instructions += "\nAdditional summary preferences:\n" + policy.CompactPrompt!.Replace(key, "[redacted]", StringComparison.Ordinal);
         if (plan is null && !request.Guidance.IsEmpty)
             Options.Instructions += "\n" + AgentInstructions.Conventions;
         if (owner.ReasoningEffort is { } effort)
@@ -95,7 +99,7 @@ internal sealed class ResponsesInput
         Options.InputItems.Add(ResponseItem.CreateDeveloperMessageItem(guidance));
         var sources = _items.Select(i => new InputPart(i.Source, 0, i.Note, i.Origin)).Append(new(InputSource.Budget, 0)).ToArray();
         var measurement = InputTokenEstimate.MeasureWithinLimit(ModelReaderWriter.Write(Options), inputLimit,
-            sources, request.Record ? key : null, token);
+            sources, request.Record ? key : null, token, customSummary);
         if (measurement is null)
             return;
         var (tail, prepared) = InputTokenEstimate.WithHeadroom(guidance, measurement);

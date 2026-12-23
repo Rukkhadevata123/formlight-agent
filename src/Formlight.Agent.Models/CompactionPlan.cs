@@ -25,8 +25,11 @@ internal sealed record CompactionPlan(ContextCheckpoint Boundary, string? Focus)
             throw new InvalidDataException("请在已有对话中使用 /compact。");
         if (manual is null && request.RemainingRequests == 0 || request.History.LastOrDefault()?.Compaction is not null)
             return null;
-        if (focus is null && projected is not null && !ContextCheckpoint.Due(projected.EstimatedTokens, inputLimit))
+        if (focus is null && (!request.Policy.AutoCompact ||
+            projected is not null && !ContextCheckpoint.Due(projected.EstimatedTokens, inputLimit, request.Policy)))
+        {
             return null;
+        }
 
         var previous = request.History.LastOrDefault(s => s.Compaction is not null)?.Compaction;
         var through = Math.Max(0, request.History.Length - 1);
@@ -36,7 +39,7 @@ internal sealed record CompactionPlan(ContextCheckpoint Boundary, string? Focus)
             return null;
         // The latest response, including its private state, stays paired with its receipts outside the summary.
         var facts = ConversationContext.BoundFacts(request.Context.Facts +
-            ConversationContext.Receipts(request.History.Take(through)));
+            ConversationContext.Receipts(request.History.Take(through), request.Policy.FactChars), request.Policy.FactChars);
         return new(new(request.Context.FirstTurn, request.Context.LastTurn, through, focus is not null,
             projected?.EstimatedTokens, facts, request.Context.RecentExchange), focus);
     }

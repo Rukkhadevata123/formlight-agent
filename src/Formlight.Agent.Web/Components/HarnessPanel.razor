@@ -1,0 +1,141 @@
+@inject AgentDesk Desk
+
+<DeskPanel @ref="_panel" Title="运行偏好" Css="harness-panel" Closed="Closed">
+    <div class="policy-tabs">
+        <button type="button" aria-pressed="@(!_project ? "true" : "false")" @onclick="() => _project = false">全局</button>
+        <button type="button" disabled="@(_saved.DirectoryId is null)" aria-pressed="@(_project ? "true" : "false")"
+                @onclick="() => _project = true">当前工作区</button>
+    </div>
+    <p>@(_project ? _saved.Root : "适用于所有工作区。工作区可单独覆盖各项。")</p>
+    <small>留空时沿用@(_project ? "全局设置" : "程序默认值")。保存后从下一轮生效。</small>
+    @{
+        var global = _draft with { Project = new() };
+        var inherited = _project ? global.Preview(PreviewModel) : HarnessPolicy.Default;
+        var preview = (_project ? _draft : global).Preview(PreviewModel);
+    }
+    <form @key="_project" @onsubmit="Save" @onsubmit:preventDefault>
+        @Toggle("autoCompact", "自动压缩", Draft.AutoCompact, value => Draft = Draft with { AutoCompact = value })
+        <div class="limit-fields">
+            @Number("compactAtPercent", "触发比例（%）", Draft.CompactAtPercent, inherited.CompactAtPercent,
+                value => Draft = Draft with { CompactAtPercent = value })
+            @Number("summaryTokens", "摘要上限（token）", Draft.SummaryTokens, inherited.SummaryTokens,
+                value => Draft = Draft with { SummaryTokens = value })
+            @Number("repeatLimit", "重复批次上限", Draft.RepeatLimit, inherited.RepeatLimit,
+                value => Draft = Draft with { RepeatLimit = value })
+        </div>
+        <h3>工具结果 <small>token</small></h3>
+        <div class="limit-fields">
+            @Number("toolBatchTokens", "整批工具", Draft.ToolBatchTokens, inherited.ToolBatchTokens,
+                value => Draft = Draft with { ToolBatchTokens = value })
+            @Number("toolItemTokens", "普通结果", Draft.ToolItemTokens, inherited.ToolItemTokens,
+                value => Draft = Draft with { ToolItemTokens = value })
+            @Number("priorityToolTokens", "优先结果", Draft.PriorityToolTokens, inherited.PriorityToolTokens,
+                value => Draft = Draft with { PriorityToolTokens = value })
+        </div>
+        <details class="policy-more">
+            <summary>历史、指令与技能 <Icon Name="down" /></summary>
+            <div class="limit-fields">
+                @Number("recentExchangeChars", "近期问答（字符）", Draft.RecentExchangeChars, inherited.RecentExchangeChars,
+                    value => Draft = Draft with { RecentExchangeChars = value })
+                @Number("factChars", "执行事实（字符）", Draft.FactChars, inherited.FactChars,
+                    value => Draft = Draft with { FactChars = value })
+            </div>
+            <div class="limit-fields">
+                @Number("instructionTokens", "规则（token）", Draft.InstructionTokens, inherited.InstructionTokens,
+                    value => Draft = Draft with { InstructionTokens = value })
+                @Number("skillIndexTokens", "目录（token）", Draft.SkillIndexTokens, inherited.SkillIndexTokens,
+                    value => Draft = Draft with { SkillIndexTokens = value })
+                @Number("skillDescriptionTokens", "说明（token）", Draft.SkillDescriptionTokens, inherited.SkillDescriptionTokens,
+                    value => Draft = Draft with { SkillDescriptionTokens = value })
+            </div>
+            @Toggle("omitSkillDescriptions", "隐藏技能说明", Draft.OmitSkillDescriptions,
+                value => Draft = Draft with { OmitSkillDescriptions = value })
+            <small>摘要提示词可在 settings.json 的 harness.compactPrompt 中补充。</small>
+        </details>
+        <HarnessReport Title="@($"生效预览 · {PreviewModel?.DisplayName ?? "默认窗口"}")" Items="@preview.Report" />
+        @if (_error is not null) { <p role="alert">@_error</p> }
+        <footer>
+            <button type="button" class="reset-policy" @onclick="Reset">清除本页覆盖</button>
+            <button type="button" @onclick="Cancel">取消</button>
+            <button type="submit" class="primary">保存偏好</button>
+        </footer>
+    </form>
+</DeskPanel>
+
+@code {
+    [Parameter] public string Project { get; set; } = "";
+    [Parameter] public ProviderChoice? Model { get; set; }
+    [Parameter, EditorRequired] public EventCallback Closed { get; set; }
+    private static readonly (bool? Value, string Text)[] Switches = [(null, "继承"), (true, "开启"), (false, "关闭")];
+    private DeskPanel _panel = default!;
+    private HarnessSettings _saved = default!;
+    private HarnessSettings _draft = default!;
+    private bool _project;
+    private string? _error;
+    private ProviderChoice? PreviewModel => Model is { Problem: null } ? Model : null;
+    private HarnessOverrides Draft
+    {
+        get => _project ? _draft.Project : _draft.User;
+        set => _draft = _project ? _draft with { Project = value } : _draft with { User = value };
+    }
+
+    private RenderFragment Number(string key, string label, int? current, int inherited, Action<int?> change)
+    {
+        var (min, max) = HarnessOverrides.Bounds(key);
+        return @<label>@label
+            <input type="number" name="@key" min="@min" max="@max" placeholder="@inherited"
+                   @bind:get="current" @bind:set="change" />
+        </label>;
+    }
+
+    private RenderFragment Toggle(string key, string label, bool? current, Action<bool?> change)
+    {
+        return @<div class="policy-toggle" role="group" aria-label="@label">
+            <strong>@label</strong>
+            <div>
+                @foreach (var (value, text) in Switches)
+                {
+                    <button type="button" data-field="@key" data-value="@text"
+                            aria-pressed="@(current == value ? "true" : "false")" @onclick="() => change(value)">@text</button>
+                }
+            </div>
+        </div>;
+    }
+
+    protected override void OnInitialized()
+    {
+        var checkout = Desk.Options.Workspaces.Find(Project);
+        _saved = checkout?.Slot is null ? Desk.Providers.Harness() : Desk.Providers.Harness(checkout.Root, checkout.Identity);
+        _draft = _saved;
+    }
+
+    private void Reset()
+    {
+        Draft = new(CompactPrompt: Draft.CompactPrompt);
+        _error = null;
+    }
+
+    private async Task Save()
+    {
+        try
+        {
+            var projectChanged = _draft.Project != _saved.Project;
+            if (projectChanged && Desk.Options.Workspaces.Find(Project)?.Identity != _saved.DirectoryId)
+                throw new InvalidDataException("工作区已更新，请重新选择。");
+            Desk.Providers.SetHarness(_saved, _draft.User == _saved.User ? null : _draft.User,
+                projectChanged ? _draft.Project : null);
+            await Cancel();
+        }
+        catch (InvalidDataException error) { _error = error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _error = "未能保存偏好，请检查配置文件。";
+        }
+    }
+
+    private async Task Cancel()
+    {
+        if (await _panel.ExitAsync())
+            await Closed.InvokeAsync();
+    }
+}

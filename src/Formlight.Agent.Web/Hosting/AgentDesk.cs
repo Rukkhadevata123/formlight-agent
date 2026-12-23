@@ -272,7 +272,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                     throw new InvalidDataException("目录或 Git 状态已改变，请重新选择工作区。");
                 var request = new TurnRequest(input.Prompt, input.Editing, input.Provider, input.ConversationId,
                     input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
-                    ReasoningEffort: provider.Model.ReasoningEffort, FromQueue: predecessor is not null, Record: input.Record);
+                    Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record);
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
                     (turn, filter) => Jobs.Bind(turn, filter, lease));
                 var entry = Describe(agent.Turn.Snapshot, true);

@@ -20,9 +20,12 @@ public abstract record ToolObservation
 public sealed record TurnEvidence(int Previews, int Commits, int Passed, int Failed, int Pending, int Skipped,
     int RepeatedBatches, int? LastExitCode)
 {
-    /// <summary>Two successive batches with no new observations after the original attempt.</summary>
+    /// <summary>Number of successive unchanged batches allowed after the original attempt.</summary>
+    public int RepeatLimit { get; init; } = HarnessPolicy.Default.RepeatLimit;
+
+    /// <summary>Whether the repetition budget has been exhausted.</summary>
     [JsonIgnore]
-    public bool Stalled => RepeatedBatches >= 2;
+    public bool Stalled => RepeatedBatches >= RepeatLimit;
 
     /// <summary>Number of distinct commands marked for verification in the turn.</summary>
     [JsonIgnore]
@@ -40,7 +43,7 @@ public sealed record TurnEvidence(int Previews, int Commits, int Passed, int Fai
 }
 
 // Keep only per-turn comparison keys. Neither dispatch IDs nor generated call IDs indicate progress.
-internal sealed class TurnProgress
+internal sealed class TurnProgress(int repeatLimit)
 {
     private readonly HashSet<ToolObservation> _seen = [];
     private readonly Dictionary<(string Directory, string Command), int?> _checks = [];
@@ -49,7 +52,8 @@ internal sealed class TurnProgress
 
     internal TurnEvidence Evidence => new(_previews, _commits, _checks.Values.Count(code => code == 0),
         _checks.Values.Count(code => code is not null and not 0), _checks.Values.Count(code => code is null),
-        _skipped, _repeats, _lastExit);
+        _skipped, _repeats, _lastExit)
+    { RepeatLimit = repeatLimit };
 
     internal void ResetRepetition()
     {

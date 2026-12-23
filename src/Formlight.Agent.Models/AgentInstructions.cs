@@ -92,9 +92,15 @@ internal static class AgentInstructions
             }
         }
         if (evidence.Stalled)
+        {
             text.Append("\nStopped after repeated tool results. Explain what remains unresolved.");
+        }
         else if (evidence.RepeatedBatches > 0 && left > 0)
-            text.Append("\nRepeated tool results. Change strategy or answer now. Another unchanged batch ends tool use.");
+        {
+            text.Append("\nRepeated tool results. Change strategy or answer now.");
+            if (evidence.RepeatedBatches + 1 >= evidence.RepeatLimit)
+                text.Append(" Another unchanged batch ends tool use.");
+        }
         return text.ToString();
     }
 }

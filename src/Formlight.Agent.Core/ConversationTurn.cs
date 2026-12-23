@@ -16,18 +16,21 @@ public sealed class ConversationTurn : IDisposable
     private bool _disposed;
     internal StopReason? Cancellation { get; private set; }
 
-    internal ConversationTurn(IDisposable lease, TurnRecord record, ConversationContext context, Action<TurnRecord> save)
+    internal ConversationTurn(IDisposable lease, TurnRecord record, ConversationContext context,
+        HarnessPolicy policy, Action<TurnRecord> save)
     {
         _lease = lease;
         _save = save;
         _record = record;
         Context = context;
+        Policy = policy;
     }
 
     /// <summary>Immutable view of the latest checkpoint. Until completion it describes the recovery state.</summary>
     public TurnRecord Snapshot { get { lock (_gate) return _record; } }
 
     internal ConversationContext Context { get; }
+    internal HarnessPolicy Policy { get; }
 
     /// <summary>The final model request seals corrections but can still accept follow-ups.</summary>
     public bool CanSteer { get { lock (_gate) return !_sealed; } }

@@ -41,6 +41,24 @@ internal static class BrowserFixture
             ReplayFixture.Expect(!body.TryGetProperty("tools", out _), "Temporary question exposed tools.");
             return Answer("这个命令会等待编译完成。临时追问可以同时进行。");
         }
+        if (input.GetRawText().Contains("finish-check", StringComparison.Ordinal))
+        {
+            if (!body.TryGetProperty("tools", out _))
+            {
+                ReplayFixture.Expect(input.GetRawText().Contains("known-result", StringComparison.Ordinal) &&
+                    input.GetRawText().Contains("Skipped", StringComparison.Ordinal), "Lost evidence at the finish boundary.");
+                return Answer("已根据回执收尾。\n\n```cs\nreturn true;\n```");
+            }
+            var observed = input.EnumerateArray().Count(item => item.TryGetProperty("output", out _));
+            if (observed < 3)
+            {
+                var range = new { path = "review.txt", start_line = observed + 1, end_line = observed + 1 };
+                return ToolStream($"guide-{observed}", "read_file", JsonSerializer.Serialize(range));
+            }
+            var pending = Function("held", "bash", """{"command":"while [ ! -e finish-ready ]; do sleep 0.1; done; printf known-result"}""");
+            var unused = Function("unused", "read_file", """{"path":"guide.txt"}""");
+            return Start(0, "held", "bash") + Finish(0, pending) + Start(1, "unused") + Finish(1, unused) + Completed(pending, unused);
+        }
         if (input.GetRawText().Contains("quote-check", StringComparison.Ordinal))
         {
             ReplayFixture.Expect(input.GetRawText().Contains("guide.txt:1", StringComparison.Ordinal) &&

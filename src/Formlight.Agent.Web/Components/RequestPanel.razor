@@ -44,6 +44,7 @@
         <section>
             <h3>第 @Number 次输入</h3>
             <InputBudget Input="budget"/>
+            <small>仅计算本次请求。新一轮会选取历史摘要和近期记录，输入占比可能下降。</small>
             @{ var breakdown = Breakdown(budget); }
             <div class="breakdown" aria-hidden="true">
                 @foreach (var slice in breakdown.Where(s => s.Count != 0))
@@ -112,6 +113,23 @@
         }
     </section>
     <section>
+        <h3>请求与执行</h3>
+        @if (Request is { } state)
+        {
+            <div class="kv"><span>模型请求</span><span>@(state.ResponseReceived || state.Usage is not null ? "已收到回报" : state.TransportStarted ? "已交给传输层" : "无发送记录")</span></div>
+            @if (state.Interrupted is { } interrupted)
+            {
+                <div class="kv"><span>结束时所在阶段</span><span>@ActiveView.Label(interrupted.Phase) · @TurnDetails.Time(interrupted.ElapsedMs)</span></div>
+                @if (interrupted.SinceEventMs is { } since)
+                {
+                    <div class="kv"><span>距最后模型进展</span><span>@TurnDetails.Time(since)</span></div>
+                }
+            }
+            @if (state.BatchAccepted is { } accepted)
+            {
+                <div class="kv"><span>工具批次</span><span>@(accepted ? $"校验通过 · 已分派 {state.Dispatched} 项" : "校验未通过 · 整批未执行")</span></div>
+            }
+        }
         <h3>本次耗时</h3>
         <div class="kv"><span>请求准备到首段正文</span><span>@TurnDetails.Time(Request?.FirstTextMs)</span></div>
         <div class="kv"><span>模型请求</span><span>@TurnDetails.Time(Request?.DurationMs)</span></div>

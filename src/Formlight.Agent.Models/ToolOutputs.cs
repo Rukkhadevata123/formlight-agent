@@ -24,7 +24,7 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
             ? 2 : 1;
     }
 
-    internal (string Text, string? Note) Render(ToolExchange exchange)
+    internal (string Text, string? Note) Render(ToolExchange exchange, bool historical = false)
     {
         token.ThrowIfCancellationRequested();
         var (call, result) = exchange;
@@ -60,6 +60,16 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
             var cap = page ? 8192 : 4096;
             var (head, tail, cost) = Fit(value, limit, cap, page);
             remaining -= cost;
+            if (page && head == 0 && tail > 0)
+            {
+                if (!historical)
+                    throw new InvalidDataException("Insufficient input budget for an output page. Request fewer pages together.");
+                // The page was already delivered. Preserve its original extent, never claim fresh coverage.
+                data.Remove(name);
+                data["contentOmitted"] = true;
+                notes.Add($"历史补读页正文已省略 · {data["field"]}[{data["start"]}..{data["end"]})");
+                return (root.ToJsonString(Plain), string.Join("，", notes));
+            }
             if (head < tail)
             {
                 if (page)
@@ -145,9 +155,7 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
             if (head > 0 && cost <= budget)
                 return (head, tail, cost);
         }
-        return page && value.Length > 0
-            ? throw new InvalidDataException("Insufficient input budget for an output page. Request fewer pages together.")
-            : (0, value.Length, 0);
+        return (0, value.Length, 0);
     }
 
     // Locations only. The matching line remains in its original stream until requested.

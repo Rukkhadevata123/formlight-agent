@@ -28,7 +28,9 @@ public enum ToolStatus
     /// <summary>The operation observed cancellation while running.</summary>
     Cancelled,
     /// <summary>The turn stopped before this operation could start.</summary>
-    Skipped
+    Skipped,
+    /// <summary>Invalid fields rejected the entire batch before dispatch.</summary>
+    InvalidArguments
 }
 
 /// <summary>Tool output or a diagnostic that can be sent to the model.</summary>
@@ -57,6 +59,13 @@ public sealed record ToolResult(ToolStatus Status, string Content)
 
 /// <summary>The current turn and its already checkpointed batches. Never includes other turns or peers.</summary>
 public sealed record ToolContext(Guid TurnId, ImmutableArray<AgentStep> History);
+
+/// <summary>A binding error whose field and hint are fixed by the tool and safe to send to the model.</summary>
+public sealed class ToolArgumentException(string field, string expected) : JsonException(expected)
+{
+    /// <summary>Public argument name, never an untrusted JSON path.</summary>
+    public string Field { get; } = field;
+}
 
 /// <summary>An operation with validated arguments, ready for dispatch.</summary>
 public delegate Task<ToolResult> ToolOperation(ToolCall call, CancellationToken cancellationToken);

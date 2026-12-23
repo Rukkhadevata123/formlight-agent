@@ -115,7 +115,10 @@ public sealed partial class ConversationStore(string directory)
         RejectLink(path);
         if (!Directory.Exists(path))
             throw new InvalidDataException("Unknown conversation.");
-        var count = Directory.EnumerateFiles(path, "*.json").Count();
+        // Replacement must not change the directory view while selecting the newest sequence.
+        int count;
+        lock (_publication)
+            count = Directory.EnumerateFiles(path, "*.json").Count();
         for (var number = count; number > 0; --number)
             yield return ReadTurn(path, id, number);
     }
@@ -131,11 +134,14 @@ public sealed partial class ConversationStore(string directory)
 
     private TurnRecord ReadTurn(string path, Guid id, int sequence)
     {
-        var file = FileFor(path, sequence);
-        RejectLink(file);
-        if (sequence < 1 || !File.Exists(file))
+        if (sequence < 1)
             throw new InvalidDataException("找不到这轮对话，请重新选择。");
-        var entry = Load<TurnRecord>(file);
+        TurnRecord entry;
+        try { entry = Load<TurnRecord>(FileFor(path, sequence)); }
+        catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new InvalidDataException("找不到这轮对话，请重新选择。", error);
+        }
         return entry.ConversationId == id && entry.Sequence == sequence && entry.TurnId != Guid.Empty
             ? entry : throw new InvalidDataException("Invalid conversation history.");
     }
@@ -144,7 +150,11 @@ public sealed partial class ConversationStore(string directory)
     {
         FileStream input;
         lock (_publication)
+        {
+            // File.Exists can report false during a Windows replacement. Open the snapshot directly.
+            RejectLink(file);
             input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        }
         using (input)
             return JsonSerializer.Deserialize<T>(input, Json) ?? throw new InvalidDataException("Invalid conversation data.");
     }

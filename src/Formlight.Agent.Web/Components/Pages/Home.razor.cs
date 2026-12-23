@@ -206,6 +206,12 @@ public partial class Home
         }
     }
 
+    private void FinishEarly(Guid turn)
+    {
+        if (ConversationId is { } id && !Desk.FinishEarly(id, turn))
+            _error = "这一轮已结束或正在收尾。";
+    }
+
     private void Stop(Guid turn)
     {
         if (ConversationId is { } id && !Desk.Interrupt(id, turn, null))

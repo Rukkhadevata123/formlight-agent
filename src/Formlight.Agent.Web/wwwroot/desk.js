@@ -164,17 +164,28 @@ document.addEventListener('keydown', event => {
     }
 });
 
-// Tick only the active footer. Streaming updates do not need a second server-side timer.
+// Advance monotonic server durations locally without a circuit round trip for every tick.
+const elapsedClocks = new WeakMap();
 let clockTimer;
 function refreshClock() {
     const clock = document.querySelector('.status-line time[data-start]');
-    if (!clock) {
+    const phases = document.querySelectorAll('.progress time[data-elapsed]');
+    if (!clock && !phases.length) {
         clearInterval(clockTimer);
         clockTimer = undefined;
         return;
     }
-    const elapsed = Math.max(0, Date.now() - Number(clock.dataset.start));
-    if (clock.firstChild) clock.firstChild.nodeValue = (elapsed / 1000).toFixed(1) + ' s';
+    if (clock?.firstChild) {
+        const elapsed = Math.max(0, Date.now() - Number(clock.dataset.start));
+        clock.firstChild.nodeValue = (elapsed / 1000).toFixed(1) + ' s';
+    }
+    for (const phase of phases) {
+        const value = Number(phase.dataset.elapsed);
+        if (elapsedClocks.get(phase)?.value !== value)
+            elapsedClocks.set(phase, {value, start: performance.now() - value});
+        const elapsed = performance.now() - elapsedClocks.get(phase).start;
+        if (phase.firstChild) phase.firstChild.nodeValue = (elapsed / 1000).toFixed(1) + ' s';
+    }
     clockTimer ??= setInterval(refreshClock, 1000);
 }
 
@@ -195,7 +206,7 @@ function followStream() {
 
 const sizeObserver = new ResizeObserver(followStream);
 new MutationObserver(records => {
-    if (!clockTimer && document.querySelector('.status-line time[data-start]')) refreshClock();
+    if (!clockTimer && document.querySelector('.status-line time[data-start], .progress time[data-elapsed]')) refreshClock();
     const next = document.querySelector('.scroll');
     const changed = next !== viewport || next?.dataset.thread !== thread;
     if (next !== viewport) {

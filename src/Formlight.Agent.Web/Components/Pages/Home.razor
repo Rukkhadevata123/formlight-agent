@@ -80,7 +80,7 @@
                     <Composer @key="(_project, ConversationId, _thread?.LastTurn)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
                               ReviewTurn="@(_active is null && Latest?.Record.NeedsReview == true ? Latest.Record.TurnId : null)"
                               Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
-                              Submitted="Submit" Stop="Stop" Manage="Manage" Withdraw="Withdraw" />
+                              Submitted="Submit" Stop="Stop" Finish="FinishEarly" Manage="Manage" Withdraw="Withdraw" />
                 }
                 @if (Latest is { Record.Inherited: null } latest)
                 {

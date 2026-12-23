@@ -67,7 +67,7 @@
         <div class="correction">@note.Text
             @if (Active is not null && note.RequestNumber > Record.Result.RequestNumber)
             {
-                <small>等待下一次请求
+                <small>等待第 @note.RequestNumber 次请求送达
                     <button class="withdraw" disabled="@Active.Cancelling" @onclick="() => Withdraw.InvokeAsync((Record.TurnId, note.Id))">撤回编辑</button>
                 </small>
             }
@@ -82,8 +82,24 @@
     @if (Active is not null)
     {
         @if (Active.Draft.Length > 0) { <MessageText Text="@Active.Draft" Streaming /> }
-        <div class="progress"><i class="busy"></i> 请求 @Record.Result.RequestNumber · @(Active.Cancelling ? "正在停止" :
-            Details.LastRequest?.Input?.Compaction is not null ? "正在压缩上下文" : "处理中")</div>
+        <div class="progress">
+            <i class="busy"></i>
+            <span>请求 @Details.RequestCount · @Active.Stage</span>
+            @if (Active.Activity is { } activity)
+            {
+                var elapsed = activity.ElapsedMs;
+                <time data-elapsed="@elapsed">@TurnDetails.Time(elapsed)</time>
+                @if (activity.SinceEventMs is { } since && activity.Phase is RequestPhase.Writing or
+                    RequestPhase.Reasoning or RequestPhase.Arguments or RequestPhase.Draining)
+                {
+                    <span>距上次进展 <time data-elapsed="@since">@TurnDetails.Time(since)</time></span>
+                }
+                @if (Active.BudgetHint is { } hint)
+                {
+                    <span class="accent">@hint</span>
+                }
+            }
+        </div>
     }
     else
     {
@@ -119,7 +135,7 @@
             }
             else if (Record.Inherited is null)
             {
-                var reports = Record.Result.Steps.Count(s => s.Usage is not null) + (Record.Result.Partial?.Usage is null ? 0 : 1);
+                var reports = Record.Result.Reports().Count();
                 <span> · @(reports == 0 ? "暂无用量" : $"已收到 {reports}/{Record.Result.RequestNumber} 次用量")</span>
             }
             @if (Record.Result.Evidence is { } evidence)

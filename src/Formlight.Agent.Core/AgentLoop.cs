@@ -27,6 +27,9 @@ public sealed class AgentLoop
     /// <summary>Observe the active request. A null fragment signals a new checkpoint, replacing temporary text.</summary>
     public event Action<int, string?>? Progress;
 
+    /// <summary>Phase changes and throttled progress, separate from the draft text stream.</summary>
+    public event Action<RequestActivity>? Activity;
+
     /// <summary>Registers a fixed set of uniquely named tools for this loop.</summary>
     public AgentLoop(IModelClient model, IEnumerable<IAgentTool> tools, int maxRequests = 8,
         TimeLimits? limits = null, TimeProvider? clock = null, bool record = false)
@@ -95,7 +98,7 @@ public sealed class AgentLoop
 
     private async Task<TurnResult> RunLoopAsync(string prompt, ConversationTurn? turn, CancellationToken cancellationToken)
     {
-        var measurements = new TurnMeasurements(_maxRequests, turn, _record);
+        var measurements = new TurnMeasurements(_maxRequests, turn, _record, _clock, Activity);
         var progress = new TurnProgress((turn?.Policy ?? HarnessPolicy.Default).RepeatLimit);
         var result = await RunRequestsAsync(prompt, turn, measurements, progress, cancellationToken);
         return measurements.Finish(result with { Evidence = progress.Evidence });
@@ -105,6 +108,7 @@ public sealed class AgentLoop
         TurnProgress progress, CancellationToken cancellationToken)
     {
         var turnStarted = _clock.GetTimestamp();
+        var activity = measurements.Activity;
         var history = ImmutableArray<AgentStep>.Empty;
         var turnId = turn?.Snapshot.TurnId ?? Guid.NewGuid();
         var manual = !Aside && ContextCheckpoint.Focus(prompt) is not null;
@@ -113,13 +117,15 @@ public sealed class AgentLoop
         {
             // A correction that wins the seal gets a fresh chance to change strategy.
             var evidence = progress.Evidence;
-            var instructions = turn?.Request(number, history, manual || number == _maxRequests, evidence.Stalled) ?? [];
+            activity.Start(number);
+            var (instructions, finish) = turn?.Request(number, history, manual || number == _maxRequests, evidence.Stalled)
+                ?? (ImmutableArray<TurnInstruction>.Empty, false);
             if (instructions.LastOrDefault()?.RequestNumber == number)
             {
                 progress.ResetRepetition();
                 evidence = progress.Evidence;
             }
-            var remaining = evidence.Stalled ? 0 : _maxRequests - number;
+            var remaining = finish || evidence.Stalled ? 0 : _maxRequests - number;
             var request = new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
             {
                 Aside = Aside,
@@ -136,7 +142,7 @@ public sealed class AgentLoop
             Progress?.Invoke(number, null);
             var response = new ModelResponse();
             ContextCheckpoint? compaction = null;
-            List<(ToolCall Call, ToolOperation Run)> batch;
+            PreparedBatch batch;
             var deadline = new ModelDeadline(_limits, _clock, cancellationToken);
             void CheckCancellation()
             {
@@ -147,15 +153,18 @@ public sealed class AgentLoop
 
             try
             {
+                using var cancellation = deadline.Token.Register(() => activity.Move(RequestPhase.Cancelling));
                 CheckCancellation();
                 await foreach (var update in _model.StreamAsync(request, deadline.Token))
                 {
+                    // Capture any reported usage even when cancellation races the terminal event.
+                    measurements.Observe(update);
                     if (update is not ResponseIncomplete { Reason: "content_filter" })
                         CheckCancellation();
                     deadline.Observe(update);
-                    if (update is ReasoningProgress)
+                    activity.Observe(update);
+                    if (update is RequestSending or ReasoningProgress or UsageReported)
                         continue;
-                    measurements.Observe(update);
                     if (update is RequestPrepared prepared)
                     {
                         compaction = prepared.Compaction;
@@ -187,6 +196,7 @@ public sealed class AgentLoop
                     { StopReason = StopReason.TransportFailure };
                 }
 
+                activity.Move(RequestPhase.Validating);
                 // No operation is invoked until the entire batch has been bound.
                 if (compaction is not null || manual)
                 {
@@ -194,6 +204,7 @@ public sealed class AgentLoop
                         throw new InvalidDataException("Expected a complete text-only context summary.");
                     var summary = new AgentStep(response.Text, [], response.Completion.Usage) { Compaction = compaction };
                     var compacted = history.Add(summary);
+                    activity.Move(RequestPhase.Saving);
                     if (turn is not null && !turn.TryCompact(compacted))
                         return new(TurnStatus.Cancelled, number, history);
                     history = compacted;
@@ -203,9 +214,11 @@ public sealed class AgentLoop
                     // The next request keeps the most recent complete provider batch. Summary output is plain data.
                     continue;
                 }
-                if (evidence.Stalled && response.Calls().Any())
-                    throw new InvalidDataException("Tool requested after repeated batches without progress.");
+                if ((finish || evidence.Stalled) && response.Calls().Any())
+                    throw new InvalidDataException("Tool requested during the answer-only response.");
                 batch = PrepareBatch(response, new(turnId, history));
+                if (!batch.Receipts.IsEmpty)
+                    measurements.ValidateBatch(!batch.Rejected);
             }
             catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException)
             {
@@ -226,28 +239,39 @@ public sealed class AgentLoop
             }
             catch (InvalidDataException error)
             {
+                if (response.Completion is not null && response.Calls().Any())
+                    measurements.ValidateBatch(false);
                 return new(TurnStatus.InvalidResponse, number, history, error.Message);
             }
-            finally { deadline.Dispose(); }
-
-            var exchanges = batch.Select(item => new ToolExchange(item.Call,
-                new(ToolStatus.Skipped, "Not dispatched. Turn stopped or instructions changed."))).ToImmutableArray();
-            var step = new AgentStep(response.Text, exchanges, response.Completion.Usage);
-            ToolStatus? stop = null;
-            for (var i = 0; i < batch.Count && !cancellationToken.IsCancellationRequested; i++)
+            finally
             {
-                var (call, run) = batch[i];
+                deadline.Dispose();
+                measurements.EndStream();
+            }
+
+            var step = new AgentStep(response.Text, batch.Receipts, response.Completion.Usage);
+            ToolStatus? stop = null;
+            for (var i = 0; i < batch.Operations.Count && !cancellationToken.IsCancellationRequested; i++)
+            {
+                var call = step.Exchanges[i].Call;
+                var run = batch.Operations[i];
                 if (turn is not null)
                 {
                     var pending = new ToolExchange(call, new(ToolStatus.Uncertain, "Dispatch recorded without a confirmed result."));
+                    activity.Move(RequestPhase.Saving);
                     if (!turn.TryDispatch(history.Add(step with { Exchanges = step.Exchanges.SetItem(i, pending) })))
                         break;
                     Progress?.Invoke(number, null);
                 }
+                measurements.Dispatch();
+                activity.Move(RequestPhase.Executing);
                 var started = Stopwatch.GetTimestamp();
                 var result = await InvokeAsync(run, call, _tools[call.Name].Definition.MayWrite, cancellationToken);
+                if (cancellationToken.IsCancellationRequested)
+                    activity.Move(RequestPhase.Cancelling);
                 var completed = new ToolExchange(call, result) { DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds };
                 step = step with { Exchanges = step.Exchanges.SetItem(i, completed) };
+                activity.Move(RequestPhase.Saving);
                 turn?.Checkpoint(history.Add(step));
                 Progress?.Invoke(number, null);
                 if (result.Status is ToolStatus.Uncertain or ToolStatus.Unavailable or ToolStatus.Cancelled)
@@ -265,35 +289,61 @@ public sealed class AgentLoop
                 return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");
             if (stop == ToolStatus.Cancelled || cancellationToken.IsCancellationRequested)
                 return new(TurnStatus.Cancelled, number, history);
-            if (batch.Count == 0 && (turn is null || turn.TrySeal()))
+            if (step.Exchanges.IsEmpty && (turn is null || turn.TrySeal()))
                 return new(TurnStatus.Completed, number, history);
         }
 
         return new(TurnStatus.RequestLimit, _maxRequests, history, "Model request limit reached.");
     }
 
-    private List<(ToolCall Call, ToolOperation Run)> PrepareBatch(ModelResponse response, ToolContext context)
+    private sealed record PreparedBatch(ImmutableArray<ToolExchange> Receipts, List<ToolOperation> Operations)
     {
-        List<(ToolCall, ToolOperation)> batch = [];
-        foreach (var call in response.Calls())
-        {
-            if (!_tools.TryGetValue(call.Name, out var tool))
-                throw new InvalidDataException($"Unknown tool '{call.Name}' in call '{call.Id}'.");
+        internal bool Rejected => Operations.Count == 0 && !Receipts.IsEmpty;
+    }
 
+    private PreparedBatch PrepareBatch(ModelResponse response, ToolContext context)
+    {
+        var calls = response.Calls().ToArray();
+        if (calls.Length == 0)
+            return new([], []);
+        if (calls.Any(call => !_tools.ContainsKey(call.Name)))
+            throw new InvalidDataException("The model requested an unknown tool.");
+
+        List<ToolOperation> operations = [];
+        var receipts = ImmutableArray.CreateBuilder<ToolExchange>(calls.Length);
+        var skipped = new ToolResult(ToolStatus.Skipped, "Not dispatched. Turn stopped, finishing or instructions changed.");
+        foreach (var call in calls)
+        {
+            var tool = _tools[call.Name];
             try
             {
                 var args = JsonElement.Parse(call.Arguments);
                 if (args.ValueKind != JsonValueKind.Object)
-                    throw new JsonException("Expected a JSON object.");
-                var operation = tool.Definition.MayWrite ? call with { OperationId = Guid.CreateVersion7() } : call;
-                batch.Add((operation, tool.Prepare(context, args)));
+                    throw new JsonException();
+                operations.Add(tool.Prepare(context, args));
+                receipts.Add(new(tool.Definition.MayWrite ? call with { OperationId = Guid.CreateVersion7() } : call, skipped));
             }
-            catch (JsonException error)
+            catch (ToolArgumentException error)
             {
-                throw new InvalidDataException($"Invalid arguments for '{call.Id}' ({call.Name}): {error.Message}", error);
+                var result = new ToolResult(ToolStatus.InvalidArguments,
+                    $"InvalidArguments: {call.Name}.{error.Field}. {error.Message} No calls in this batch ran. Correct the arguments or summarize.")
+                {
+                    Observation = new ToolObservation.Invalid(call.Name, error.Field)
+                };
+                receipts.Add(new(call with { Arguments = "{}" }, result));
+            }
+            catch (JsonException)
+            {
+                throw new InvalidDataException($"Invalid argument object for {call.Name}. No calls were executed.");
             }
         }
-        return batch;
+        if (operations.Count == calls.Length)
+            return new(receipts.MoveToImmutable(), operations);
+
+        // Keep a receipt for every provider ID. No dispatch identity or executable prefix survives rejection.
+        return new([.. receipts.Select(item => item.Result.Status == ToolStatus.InvalidArguments ? item :
+            new ToolExchange(item.Call with { OperationId = null },
+                new(ToolStatus.Skipped, "Not executed: another call had invalid arguments.")))], []);
     }
 
     private static async Task<ToolResult> InvokeAsync(ToolOperation run, ToolCall call, bool mayWrite, CancellationToken token)

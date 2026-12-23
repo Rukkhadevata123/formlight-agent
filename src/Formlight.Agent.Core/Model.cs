@@ -74,6 +74,12 @@ public sealed record TokenUsage(int Input, int Output, int? CachedInput = null, 
 /// <summary>A provider-independent part of a single streamed response.</summary>
 public abstract record ModelEvent;
 
+/// <summary>Input has passed local checks and is being handed to the provider transport.</summary>
+public sealed record RequestSending : ModelEvent;
+
+/// <summary>Usage from the transport, independent of whether the response passes protocol validation.</summary>
+public sealed record UsageReported(TokenUsage Usage) : ModelEvent;
+
 /// <summary>More assistant text.</summary>
 public sealed record TextDelta(string Text) : ModelEvent;
 
@@ -152,12 +158,26 @@ public sealed record TurnResult(
         return [.. merged];
     }
 
+    /// <summary>Billing is per request, including completions rejected before a step could be published.</summary>
+    public TokenUsage? UsageAt(int number)
+    {
+        return number <= 0 || number > RequestNumber ? null :
+            Diagnostics?.Requests.ElementAtOrDefault(number - 1)?.Usage ??
+            (number <= Steps.Length ? Steps[number - 1].Usage : number == RequestNumber ? Partial?.Usage : null);
+    }
+
+    /// <summary>Reports in request order. A missing reply is not a zero-token response.</summary>
+    public IEnumerable<TokenUsage> Reports()
+    {
+        return Enumerable.Range(1, RequestNumber).Select(UsageAt).OfType<TokenUsage>();
+    }
+
     /// <summary>Count known usage without presenting an incomplete sum as the total.</summary>
     public (long Input, long Output)? TotalUsage()
     {
-        return Steps.Length + (Partial?.Usage is null ? 0 : 1) != RequestNumber || Steps.Any(s => s.Usage is null)
-            ? null : (Steps.Sum(s => (long)s.Usage!.Input) + (Partial?.Usage?.Input ?? 0),
-            Steps.Sum(s => (long)s.Usage!.Output) + (Partial?.Usage?.Output ?? 0));
+        var reports = Reports().ToArray();
+        return reports.Length == RequestNumber
+            ? (reports.Sum(s => (long)s.Input), reports.Sum(s => (long)s.Output)) : null;
     }
 }
 

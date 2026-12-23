@@ -8,7 +8,7 @@
             while (end < Calls.Count && Calls[end].Name == first.Name && !Calls[end].Attention && !Calls[end].Pending)
                 end++;
         }
-        @if (first.Name == "start_job" && first.Exchange.Result.Status != ToolStatus.Skipped)
+        @if (first.Name == "start_job" && first.Exchange.Result.Status is not (ToolStatus.Skipped or ToolStatus.InvalidArguments))
         {
             <JobView @key="first.Anchor" Conversation="Conversation" Tool="first" />
         }

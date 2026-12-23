@@ -470,7 +470,10 @@ textarea:focus { outline: none; }
 .send .icon { width: 18px; height: 18px; stroke-width: 2.2; }
 .send:disabled { opacity: .6; }
 .cancel { margin-left: auto; background: var(--blush); color: var(--accent); }
-.cancel + .send { margin-left: 0; }
+.finish-early { margin-left: auto; white-space: nowrap; gap: 0; color: var(--accent); font-size: 13px; }
+.finish-early + .cancel, .cancel + .send { margin-left: 0; }
+.progress time { font-variant-numeric: tabular-nums; }
+.progress > span { white-space: nowrap; }
 .cancel .icon { fill: currentColor; }
 .delivery-hint { margin-left: .5rem; }
 .message-limit { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: flex-end; padding-inline: 5px; }
@@ -583,6 +586,8 @@ textarea:focus { outline: none; }
 }
 @media (max-width: 760px), (min-width: 901px) and (max-width: 1260px) {
     .delivery-hint { display: none; }
+    .finish-early { font-size: 12px; padding-inline: 6px; }
+    .finish-early span { display: none; }
     .delivery ~ .cancel { padding: 6px; gap: 3px; white-space: nowrap; }
     .toolbar .picker .icon:first-child, .modes .icon { display: none; }
     .toolbar .picker, .modes button { padding-inline: 6px; }

@@ -143,6 +143,11 @@
             <button class="start-aside aside-shortcut" disabled="@Busy" title="临时追问，不改变主任务" @onclick="StartAside">/btw</button>
             <small class="delivery-hint">@(Active.Cancelling ? "正在停止…" : _queue ? $"合并发送 · {(Active.Turn.Editing ? "编辑" : "问答")}" : Active.CanSteer ? "Alt+Enter 排到下一轮" : "本轮正在收尾")</small>
             <button hidden class="queue-shortcut" disabled="@Disabled" @onclick="() => Send(true)"></button>
+            @if (Active.CanSteer)
+            {
+                <button class="finish-early" aria-label="现在收尾" title="等当前响应或工具完成，再用已有证据总结"
+                        @onclick="() => Finish.InvokeAsync(turn)"><span>现在</span>收尾</button>
+            }
             <button @key="turn" class="cancel" disabled="@Active.Cancelling" @onclick="() => Stop.InvokeAsync(turn)"><Icon Name="stop" />停止</button>
         }
         <button @key="(Active?.Turn.TurnId, ReviewTurn)" class="send" disabled="@(Disabled || Remaining < 0 || Aside is null && !_queue && Active?.CanSteer == false)"
@@ -176,6 +181,7 @@
     [Parameter] public EventCallback<string?> Select { get; set; }
     [Parameter] public EventCallback Manage { get; set; }
     [Parameter] public EventCallback<Guid> Stop { get; set; }
+    [Parameter] public EventCallback<Guid> Finish { get; set; }
     [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
     [Parameter] public EventCallback<Message> Submitted { get; set; }
 

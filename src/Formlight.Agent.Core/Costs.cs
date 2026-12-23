@@ -17,9 +17,9 @@ public sealed record CostSummary(ImmutableArray<CostSubtotal> Totals, int Missin
     {
         var amounts = previous?.Totals.ToDictionary(s => (s.Currency, s.Reported), s => s.Amount) ?? [];
         var missing = (previous?.Missing ?? 0) + turn.RequestNumber;
-        foreach (var usage in turn.Steps.Select(step => step.Usage).Append(turn.Partial?.Usage))
+        foreach (var usage in turn.Reports())
         {
-            if (usage?.Cost is not { } cost)
+            if (usage.Cost is not { } cost)
                 continue;
             var key = (cost.Currency, cost.Reported);
             amounts[key] = amounts.GetValueOrDefault(key) + cost.Total;

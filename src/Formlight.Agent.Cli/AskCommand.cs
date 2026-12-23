@@ -132,7 +132,14 @@ public sealed class AskCommand(HttpClient modelHttp)
             foreach (var entry in current.Settings.Where(s => s.Source is "user" or "project" || s.Adjustment is not null))
                 error.WriteLine($"  {entry.Name}={entry.Value} ({entry.Source}){(entry.Adjustment is null ? "" : " · " + entry.Adjustment)}");
             var since = Stopwatch.GetTimestamp();
-            var turn = await run.RunAsync(token);
+            (int, RequestPhase)? last = null;
+            var turn = await run.RunAsync(token, activity: item =>
+            {
+                if (last == (item.Number, item.Phase) || item.Phase is RequestPhase.Saving or RequestPhase.Validating)
+                    return;
+                last = (item.Number, item.Phase);
+                error.WriteLine($"Request {item.Number}/{item.Limit} | {item.Phase}");
+            });
             Report(turn, Stopwatch.GetElapsedTime(since), error);
             ReportCosts(error, "Turn", CostSummary.Include(turn));
             ReportCosts(error, "Conversation", CostSummary.Include(turn, current.PriorCosts));
@@ -197,6 +204,10 @@ public sealed class AskCommand(HttpClient modelHttp)
                 result.Status,
                 result.StopReason,
                 input = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.Input,
+                usage = result.UsageAt(index + 1),
+                transportStarted = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.TransportStarted,
+                accepted = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.BatchAccepted,
+                dispatched = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.Dispatched,
                 request.Excerpts,
                 request.Events,
                 results = step?.Exchanges.Select(e => e.Result.Status)
@@ -263,7 +274,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             foreach (var (call, result) in step.Exchanges)
             {
                 error.WriteLine($"  {call.Name} {result.Status} | {result.Content.Length} chars{Details(result)}");
-                if (call.Name == "commit_patch")
+                if (call.Name == "commit_patch" && result.Status != ToolStatus.InvalidArguments)
                 {
                     if (result.CompactContent is not null)
                         error.WriteLine("    Execution revision verified, committed diff matches preview.");
@@ -279,6 +290,8 @@ public sealed class AskCommand(HttpClient modelHttp)
         }
         foreach (var (index, request) in (turn.Diagnostics?.Requests ?? []).Index())
         {
+            if (request.Interrupted is { } interrupted)
+                error.WriteLine($"  Request {index + 1} stopped in {interrupted.Phase} after {interrupted.ElapsedMs} ms.");
             if (request.Input is not { } input)
                 continue;
             foreach (var part in input.Parts.Where(p => p.Origin is not null || p.Source is InputSource.Memory or InputSource.Quote))

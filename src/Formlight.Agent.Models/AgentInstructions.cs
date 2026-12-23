@@ -73,9 +73,13 @@ internal static class AgentInstructions
         var left = request.RemainingRequests;
         var text = new StringBuilder($"Request {request.Number}. Including now: {left + 1} requests, {left} tool batches, {request.RemainingSeconds}s left in turn.");
         if (left == 0)
-            text.Append(" Answer now without tools.");
+            text.Append(" Answer now without tools. Report verified findings, gaps and remaining work. Never claim unverified completion.");
         else if (left == 1 || request.RemainingSeconds <= 30)
             text.Append(" Finish soon. Favor a short check over new work.");
+        else if (left <= 3 || request.RemainingSeconds <= 90)
+            text.Append(" Narrow the scope. Verify decisive evidence and leave time to report gaps.");
+        else if (request.Number > left)
+            text.Append(" Check remaining requirements. Prefer missing evidence over new exploration.");
         if (request.Evidence is not { } evidence)
             return text.ToString();
         if (editing)

@@ -12,6 +12,7 @@ public sealed class ConversationTurn : IDisposable
     private TurnRecord _record;
     private bool _started;
     private bool _sealed;
+    private bool _finishRequested;
     private bool _finished;
     private bool _disposed;
     internal StopReason? Cancellation { get; private set; }
@@ -34,6 +35,21 @@ public sealed class ConversationTurn : IDisposable
 
     /// <summary>The final model request seals corrections but can still accept follow-ups.</summary>
     public bool CanSteer { get { lock (_gate) return !_sealed; } }
+
+    /// <summary>Stop granting new operations. The active stream or dispatched tool still drains normally.</summary>
+    public bool FinishEarly(Guid expectedTurn)
+    {
+        lock (_gate)
+        {
+            if (!CanChange(expectedTurn) || _sealed)
+                return false;
+            _finishRequested = _sealed = true;
+            return true;
+        }
+    }
+
+    /// <summary>True after the owner requested a summary at the next safe boundary.</summary>
+    public bool FinishRequested { get { lock (_gate) return _finishRequested; } }
 
     /// <summary>Collect a separate prompt without changing any dispatch decision in this turn.</summary>
     public bool Queue(Guid expectedTurn, string text)
@@ -122,13 +138,13 @@ public sealed class ConversationTurn : IDisposable
         }
     }
 
-    internal ImmutableArray<TurnInstruction> Request(int number, ImmutableArray<AgentStep> history, bool last, bool stalled)
+    internal (ImmutableArray<TurnInstruction> Instructions, bool Finish) Request(int number, ImmutableArray<AgentStep> history, bool last, bool stalled)
     {
         lock (_gate)
         {
             _sealed |= last || stalled && !PendingInstruction;
             Save(_record with { Result = _record.Result with { RequestNumber = number, Steps = history } });
-            return _record.Instructions;
+            return (_record.Instructions, _finishRequested);
         }
     }
 
@@ -158,7 +174,7 @@ public sealed class ConversationTurn : IDisposable
     {
         lock (_gate)
         {
-            if (PendingInstruction || _stop.IsCancellationRequested)
+            if (_finishRequested || PendingInstruction || _stop.IsCancellationRequested)
                 return false;
             Save(_record with { Result = _record.Result with { Steps = steps } });
             return true;

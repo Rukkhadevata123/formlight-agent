@@ -137,9 +137,12 @@ internal static class WorkspaceChecks
             var model = new RecordingModel([
                 .. Call("prefix", """{"command":": > prefix"}""", "bash"),
                 .. Call("bad", arguments, "bash"), new ResponseCompleted()
-            ]);
+            ], [new TextDelta("Rejected."), new ResponseCompleted()]);
             var turn = await new AgentLoop(model, WorkspaceTools.Create(session)).RunAsync("Test validation.", token);
-            Expect(turn.Status == TurnStatus.InvalidResponse && !File.Exists(Path.Combine(root, "prefix")),
+            var timeout = arguments.Contains("timeout_seconds", StringComparison.Ordinal);
+            Expect((timeout ? turn.Status == TurnStatus.Completed && turn.Steps[0].Exchanges is
+                [{ Result.Status: ToolStatus.Skipped }, { Result.Status: ToolStatus.InvalidArguments }]
+                : turn.Status == TurnStatus.InvalidResponse) && !File.Exists(Path.Combine(root, "prefix")),
                 "Invalid Bash batch was dispatched.");
         }
     }

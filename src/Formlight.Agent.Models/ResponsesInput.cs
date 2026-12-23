@@ -77,6 +77,15 @@ internal sealed class ResponsesInput
         {
             if (request.Continuation is not Continuation previous || previous.Owner != owner)
                 throw new InvalidDataException("Missing continuation for this model.");
+            // Keep the SDK's item IDs and opaque continuation, but never echo rejected arguments.
+            if (exchanges.Any(e => e.Result.Status == ToolStatus.InvalidArguments))
+            {
+                foreach (var item in previous.Items.Skip(previous.LastResponse))
+                {
+                    if (item.Value is FunctionCallResponseItem call)
+                        call.FunctionArguments = BinaryData.FromString("{}");
+                }
+            }
             _items.AddRange(restart ? previous.Items[previous.LastResponse..] : previous.Items);
             foreach (var exchange in exchanges)
             {
@@ -134,9 +143,9 @@ internal sealed class ResponsesInput
         foreach (var exchange in exchanges)
         {
             var (call, result) = exchange;
-            var (output, note) = outputs.Render(exchange);
+            var (output, note) = outputs.Render(exchange, historical: true);
             var arguments = call.Arguments;
-            if (call.Name == "apply_patch" && (reduced || Encoding.UTF8.GetByteCount(arguments) > 8192))
+            if (call.Name == "apply_patch" && result.Status != ToolStatus.InvalidArguments && (reduced || Encoding.UTF8.GetByteCount(arguments) > 8192))
             {
                 arguments = PatchSize(arguments);
                 note = note is null ? "总结已省略补丁正文" : note + "，总结已省略补丁正文";

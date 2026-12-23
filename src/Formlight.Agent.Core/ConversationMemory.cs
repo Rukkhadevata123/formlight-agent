@@ -31,10 +31,9 @@ public sealed partial class ConversationStore
         var directory = PathFor(id);
         var file = Path.Combine(directory, NotesFile);
         RejectLink(directory);
-        RejectLink(file);
-        if (!File.Exists(file))
-            return [];
-        var notes = Load<SavedMemory[]>(file);
+        SavedMemory[] notes;
+        try { notes = Load<SavedMemory[]>(file); }
+        catch (FileNotFoundException) { return []; }
         return notes.Length <= 32 && notes.All(n => n is not null && n.Source.ConversationId == id &&
             n.Id != Guid.Empty && Enum.IsDefined(n.Scope) && n.Text.Length is > 0 and <= 512)
             ? notes : throw new InvalidDataException("手动记忆记录无效。");

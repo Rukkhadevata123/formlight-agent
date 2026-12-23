@@ -41,6 +41,9 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `RestartAfterWrite` | 子进程在写入后退出，重启后仍区分待核实和未执行，原操作没有重放 |
 | `CompleteCall` | 合并分片，仅读一次指定行，按原 ID 返回 |
 | `InterruptedCall` | 参数中间、参数完整后、工具项结束后断流，均执行零次 |
+| [CorrectOutputId、RepeatedRejection、RejectedUsage](../tests/Formlight.Agent.Checks/ReliabilityChecks.cs) | 原批次写入零次，纠正 ID 后补读原快照，重复错误提前总结，拒绝响应仍按请求计量 |
+| `HistoryPages` | 128、129、160 个历史页进入独立总结和压缩，省略正文不增加已交付的差异范围 |
+| `FinishAtBoundary`、`LateSteering`、`StreamDrain` | 等待首事件、仅收到模型进展、完成后无 EOF、工具执行中收尾、中途追加跳过 11 项，核对取消原因及用量 |
 | `InvalidBatch` | 拒绝重复 ID、未知工具、无效参数和异常事件顺序，合法前缀也不执行 |
 | `CancelledCall` | 用信号触发取消，逐项保留已完成、已取消、已跳过三种结果 |
 | `MixedBatch` | 缺失文件或 I/O 异常不会遮住同批其他结果 |
@@ -99,7 +102,9 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --eva
 | --- | --- | --- | --- |
 | 2 | 2 | 否 | 否 |
 | 3 | 3 | 是 | 否 |
-| 4、6、8、12 | 4 | 是 | 是 |
+| 4、6、8、12、24、32 | 4 | 是 | 是 |
+
+同一入口还回放一项分段审查任务。共 18 段，每次请求只取一段，第二次故意使用错误行号。上限 6 次时取得 4 段，剩余 14 段。上限 24 和 32 次时均在第 20 次回答。检查读取顺序与漏项，另列请求体累计输入估算和本机耗时。模拟服务回报的固定用量仅供计量断言使用。
 
 Web 另在首次请求途中修改配置，验证正在运行的编辑仍以 9 次为限，下轮问答采用新上限 4 次。这些数字只用于复现预算边界。评估真实任务还应固定仓库快照、模型、问题和验收命令，另行记录实际通过率与费用。
 

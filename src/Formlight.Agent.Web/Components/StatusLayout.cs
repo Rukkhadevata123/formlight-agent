@@ -8,7 +8,7 @@ internal static class StatusLayout
         ["time"] = "本轮耗时",
         ["requests"] = "模型请求",
         ["tokens"] = "整轮用量",
-        ["input"] = "输入预算",
+        ["input"] = "本次输入估算",
         ["branch"] = "Git 分支或提交",
         ["model"] = "模型",
         ["effort"] = "思考设置",

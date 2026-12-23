@@ -63,11 +63,16 @@ public sealed class AgentRun : IDisposable
 
     /// <summary>Run once. Only the Web host supplies a streaming observer.</summary>
     public async Task<TurnResult> RunAsync(CancellationToken token, Action<int, string?>? progress = null,
-        StopReason cancellationReason = StopReason.User)
+        StopReason cancellationReason = StopReason.User, Action<RequestActivity>? activity = null)
     {
         _loop.Progress += progress;
+        _loop.Activity += activity;
         try { return await _loop.RunAsync(Turn, token, cancellationReason); }
-        finally { _loop.Progress -= progress; }
+        finally
+        {
+            _loop.Progress -= progress;
+            _loop.Activity -= activity;
+        }
     }
 
     /// <inheritdoc/>

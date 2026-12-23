@@ -20,13 +20,7 @@ public sealed class TurnDetails
 
     internal TokenUsage? UsageAt(int number)
     {
-        return number switch
-        {
-            <= 0 => null,
-            _ when number <= Record.Result.Steps.Length => Record.Result.Steps[number - 1].Usage,
-            _ when number == Record.Result.RequestNumber => Record.Result.Partial?.Usage,
-            _ => null
-        };
+        return Record.Result.UsageAt(number);
     }
 
     internal static string Time(long? ms)
@@ -131,6 +125,14 @@ public sealed class ToolDisplay
         Exchange = exchange;
         Anchor = anchor;
         var (call, result) = exchange;
+        if (result.Status == ToolStatus.InvalidArguments)
+        {
+            Status = "参数有误";
+            Summary = Argument = "整批未执行";
+            Error = result.Content;
+            Attention = true;
+            return;
+        }
         var args = JsonElement.Parse(call.Arguments);
         Verification = Name == "bash" && args.TryGetProperty("verify", out var verify) && verify.ValueKind == JsonValueKind.True;
         if (Name == "commit_patch")

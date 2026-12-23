@@ -64,6 +64,13 @@ if (args.Length != 0)
 (string Name, Func<Task> Run)[] checks =
 [
     (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
+    (nameof(ReliabilityChecks.RepeatedRejection), ReliabilityChecks.RepeatedRejection),
+    (nameof(ReliabilityChecks.FinishAtBoundary), ReliabilityChecks.FinishAtBoundary),
+    (nameof(ReliabilityChecks.LateSteering), ReliabilityChecks.LateSteering),
+    (nameof(ReliabilityChecks.StreamDrain), ReliabilityChecks.StreamDrain),
+    (nameof(ReliabilityChecks.CorrectOutputId), ReliabilityChecks.CorrectOutputId),
+    (nameof(ReliabilityChecks.RejectedUsage), ReliabilityChecks.RejectedUsage),
+    (nameof(ReliabilityChecks.HistoryPages), ReliabilityChecks.HistoryPages),
     (nameof(ConversationFeatureChecks.AsideIsolation), ConversationFeatureChecks.AsideIsolation),
     (nameof(ConversationFeatureChecks.BranchAndQuote), ConversationFeatureChecks.BranchAndQuote),
     (nameof(ConversationFeatureChecks.ConversationCli), ConversationFeatureChecks.ConversationCli),

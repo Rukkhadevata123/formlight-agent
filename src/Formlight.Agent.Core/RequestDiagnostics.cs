@@ -75,13 +75,34 @@ public sealed record ProviderReport(string? Effort, string? Summary, string? Pub
 
 /// <summary>Measured from preparation to end of stream, excluding dispatch of the resulting tools.</summary>
 public sealed record RequestDiagnostics(RequestPrepared? Input = null, ProviderReport? Report = null,
-    long? DurationMs = null, long? FirstTextMs = null);
+    long? DurationMs = null, long? FirstTextMs = null)
+{
+    /// <summary>Transport handoff, independent of response or charge confirmation.</summary>
+    public bool TransportStarted { get; init; }
+
+    /// <summary>First terminal event received, even if the stream subsequently fails validation.</summary>
+    public bool ResponseReceived { get; init; }
+
+    /// <summary>Server usage including the price at response time, when known.</summary>
+    public TokenUsage? Usage { get; init; }
+
+    /// <summary>Null if tool validation was not reached or no batch was proposed.</summary>
+    public bool? BatchAccepted { get; init; }
+
+    /// <summary>Operations started after validation and the dispatch checkpoint.</summary>
+    public int Dispatched { get; init; }
+
+    /// <summary>The phase in progress when the request was interrupted or rejected.</summary>
+    public InterruptedPhase? Interrupted { get; init; }
+}
 
 /// <summary>One request entry per attempted model step, including failed or incomplete requests.</summary>
 public sealed record TurnDiagnostics(int Limit, ImmutableArray<RequestDiagnostics> Requests, long? DurationMs = null);
 
-internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool record)
+internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool record, TimeProvider clock,
+    Action<RequestActivity>? activity)
 {
+    internal ActivityMonitor Activity { get; } = new(clock, limit, activity);
     private readonly TurnRecorder? _recorder = record ? new() : null;
     private readonly long _started = Stopwatch.GetTimestamp();
     private long _requestStarted;
@@ -101,14 +122,38 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool r
         var current = _metrics.Requests[^1];
         var next = update switch
         {
+            UsageReported report when !current.ResponseReceived && current.Usage is null => current with { Usage = report.Usage },
+            RequestSending => current with { TransportStarted = true },
             RequestPrepared input => current with { Input = input with { Excerpts = [] } },
             TextDelta { Text.Length: > 0 } when current.FirstTextMs is null => current with { FirstTextMs = RequestMs() },
-            ResponseCompleted result => current with { Report = result.Report, DurationMs = RequestMs() },
-            ResponseIncomplete result => current with { Report = result.Report, DurationMs = RequestMs() },
+            ResponseCompleted result when !current.ResponseReceived => Received(current, result.Report, result.Usage),
+            ResponseIncomplete result when !current.ResponseReceived => Received(current, result.Report, result.Usage),
             _ => current
         };
         if (!ReferenceEquals(next, current))
             Update(next);
+    }
+
+    private static RequestDiagnostics Received(RequestDiagnostics current, ProviderReport? report, TokenUsage? usage)
+    {
+        return current with { ResponseReceived = true, Report = report, Usage = current.Usage ?? usage };
+    }
+
+    internal void EndStream()
+    {
+        var current = _metrics.Requests[^1];
+        Update(current with { DurationMs = RequestMs() });
+    }
+
+    internal void ValidateBatch(bool accepted)
+    {
+        Update(_metrics.Requests[^1] with { BatchAccepted = accepted });
+    }
+
+    internal void Dispatch()
+    {
+        var current = _metrics.Requests[^1];
+        Update(current with { Dispatched = current.Dispatched + 1 });
     }
 
     internal void ObserveResults(AgentStep step)
@@ -130,8 +175,11 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool r
 
     internal TurnResult Finish(TurnResult result)
     {
-        if (_metrics.Requests.LastOrDefault() is { DurationMs: null } last)
-            Update(last with { DurationMs = RequestMs() });
+        if (result.Status is TurnStatus.Cancelled or TurnStatus.Interrupted or TurnStatus.InvalidResponse &&
+            _metrics.Requests.LastOrDefault() is { } last)
+        {
+            Update(last with { Interrupted = Activity.AtStop() });
+        }
         return result with
         {
             Diagnostics = _metrics with { DurationMs = (long)Stopwatch.GetElapsedTime(_started).TotalMilliseconds },

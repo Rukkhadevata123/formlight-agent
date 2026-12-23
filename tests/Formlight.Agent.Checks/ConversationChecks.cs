@@ -77,7 +77,9 @@ internal static class ConversationChecks
         do
         {
             var latest = store.Recent(key.ConversationId).First();
-            Expect(latest.TurnId == key.TurnId && latest.FollowUps.Length <= 1, "Unexpected concurrent snapshot.");
+            var direct = store.At(key.ConversationId, key.Sequence);
+            Expect(latest.TurnId == key.TurnId && latest.FollowUps.Length <= 1 &&
+                direct.TurnId == key.TurnId && direct.FollowUps.Length <= 1, "Unexpected concurrent snapshot.");
             await Task.Yield();
         } while (!updates.IsCompleted);
         await updates;

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
+using Formlight.Agent.Models;
+using Formlight.Agent.Tools;
 using static Formlight.Agent.Checks.DeskFixture;
 using static Formlight.Agent.Checks.ReplayFixture;
 using static Formlight.Agent.Checks.ResponseFixture;
@@ -15,12 +17,50 @@ internal static class BudgetEvaluation
 
     internal static async Task RunAsync(CancellationToken token)
     {
-        Console.WriteLine("Edit budget | requests | written | verified");
-        foreach (var limit in new[] { 2, 3, 4, 6, 8, 12 })
+        Console.WriteLine("Edit budget | requests | written | verified | input/output | elapsed ms");
+        foreach (var limit in new[] { 2, 3, 4, 6, 8, 12, 24, 32 })
             await RunCaseAsync(limit, token);
+        Console.WriteLine("Review budget | requests | evidence | missing | attempts per item | estimated inputs | elapsed ms");
+        foreach (var limit in new[] { 6, 24, 32 })
+            await ReviewAsync(limit, token);
         await CheckWebBudgetsAsync(token);
         await EditingChecks.RepairAsync(token);
         await ProgressChecks.FailedChecksAsync(token);
+    }
+
+    // One valid excerpt per request, with one correctable range error after the first excerpt.
+    // Measure the actual SDK inputs and observed reads, not the scripted provider's dummy usage.
+    private static async Task ReviewAsync(int limit, CancellationToken token)
+    {
+        const int required = 18;
+        var read = new List<int>();
+        var reader = WorkspaceTools.ReadFile((_, line, _, _) =>
+        {
+            read.Add(line);
+            return Task.FromResult(new ToolResult(ToolStatus.Completed, $"Finding {line}: check failed."));
+        });
+        var attempts = 0;
+        var fixture = new ResponseFixture
+        {
+            Respond = request =>
+            {
+                if (!request.TryGetProperty("tools", out _) || read.Count == required)
+                    return Answer("Report.");
+                var line = ++attempts == 2 ? 0 : read.Count + 1;
+                return ToolStream($"read-{attempts}", "read_file", JsonSerializer.Serialize(new { path = "review.txt", start_line = line }));
+            }
+        };
+        using var http = new HttpClient(fixture);
+        var model = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
+        var result = await new AgentLoop(model, [reader], limit).RunAsync("Review all findings.", token);
+        var expected = Math.Min(required, limit - 2);
+        var diagnostics = result.Diagnostics!;
+        var estimate = diagnostics.Requests.Sum(request => request.Input!.EstimatedTokens);
+        Console.WriteLine($"{limit,13} | {result.RequestNumber,8} | {read.Count,8} | {required - read.Count,7} | " +
+            $"{(double)attempts / read.Count,17:F2} | {estimate,16} | {diagnostics.DurationMs}");
+        Expect(result.Status == TurnStatus.Completed && result.RequestNumber == expected + 2 &&
+            result.Steps[1].Exchanges.Single().Result.Status == ToolStatus.InvalidArguments &&
+            read.SequenceEqual(Enumerable.Range(1, expected)), "Review lost or repeated an excerpt.");
     }
 
     private static async Task RunCaseAsync(int limit, CancellationToken token)
@@ -72,7 +112,9 @@ internal static class BudgetEvaluation
         var written = content == "ready\n";
         var verified = written && calls is [.., { Call.Name: "bash" } check] &&
             JsonElement.Parse(check.Result.Content).GetProperty("data").GetProperty("exitCode").GetInt32() == 0;
-        Console.WriteLine($"{limit,11} | {fixture.Requests.Count,8} | {written,7} | {verified,8}");
+        var usage = turn.TotalUsage();
+        Console.WriteLine($"{limit,11} | {fixture.Requests.Count,8} | {written,7} | {verified,8} | " +
+            $"{usage?.Input}/{usage?.Output} | {turn.Diagnostics?.DurationMs}");
         Expect(turn.Diagnostics?.Limit == limit && fixture.Requests.Count == Math.Min(4, limit) &&
             calls is [{ Call.Name: "apply_patch" }, ..] &&
             calls.Length == fixture.Requests.Count - 1 && calls.All(c => c.Result.Status == ToolStatus.Completed) &&

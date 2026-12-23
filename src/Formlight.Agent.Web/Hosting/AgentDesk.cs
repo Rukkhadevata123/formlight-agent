@@ -12,7 +12,56 @@ public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, s
     string? Model, bool Active, string? Error = null, int Revision = 0);
 
 /// <summary>Current turn with transient model text.</summary>
-public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer);
+public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer,
+    bool FinishRequested, RequestActivity? Activity)
+{
+    internal string Stage => Activity?.Phase switch
+    {
+        _ when Cancelling => "正在停止",
+        RequestPhase.Writing when Turn.Result.Diagnostics?.Requests.LastOrDefault()?.Input?.Compaction is not null
+            => "正在压缩上下文",
+        var phase => Label(phase)
+    };
+
+    internal string? BudgetHint
+    {
+        get
+        {
+            if (Cancelling || Activity is not { } stage)
+                return null;
+            if (FinishRequested)
+            {
+                return stage.Phase switch
+                {
+                    RequestPhase.Executing => "当前工具完成后总结",
+                    RequestPhase.Waiting or RequestPhase.Reasoning or RequestPhase.Arguments => "等当前响应结束后收尾",
+                    _ => "已请求收尾，不再启动新工具"
+                };
+            }
+            if (!CanSteer)
+                return "本次只做总结";
+            var left = stage.Limit - stage.Number;
+            return left <= 3 ? $"剩余 {left} 次请求，含总结" : null;
+        }
+    }
+
+    internal static string Label(RequestPhase? phase)
+    {
+        return phase switch
+        {
+            RequestPhase.Waiting => "等待模型",
+            RequestPhase.Reasoning => "模型推理中",
+            RequestPhase.Writing => "正在回答",
+            RequestPhase.Arguments => "接收工具参数",
+            RequestPhase.Draining => "等待响应流关闭",
+            RequestPhase.Validating => "校验响应",
+            RequestPhase.Executing => "执行工具",
+            RequestPhase.Saving => "保存检查点",
+            RequestPhase.Cancelling => "等待取消清理",
+            _ => "准备输入"
+        };
+    }
+}
 
 internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
     Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false, TurnInputs? Inputs = null);
@@ -151,7 +200,8 @@ internal sealed class AgentDesk : IAsyncDisposable
         lock (_gate)
         {
             return _active.TryGetValue(id, out var run)
-                ? new(run.Turn.Snapshot, run.Draft.ToString(), run.Cancelling, run.Turn.CanSteer) : null;
+                ? new(run.Turn.Snapshot, run.Draft.ToString(), run.Cancelling, run.Turn.CanSteer,
+                    run.Turn.FinishRequested, run.Activity) : null;
         }
     }
 
@@ -233,6 +283,17 @@ internal sealed class AgentDesk : IAsyncDisposable
                     return false;
                 run.Cancelling = true;
             }
+        }
+        Updates.Signal();
+        return true;
+    }
+
+    internal bool FinishEarly(Guid conversation, Guid expected)
+    {
+        lock (_gate)
+        {
+            if (!_active.TryGetValue(conversation, out var run) || !run.Turn.FinishEarly(expected))
+                return false;
         }
         Updates.Signal();
         return true;
@@ -346,7 +407,12 @@ internal sealed class AgentDesk : IAsyncDisposable
             await using (lease)
             await using (session)
             {
-                await run.Agent.RunAsync(_shutdown.Token, Progress, StopReason.HostShutdown);
+                await run.Agent.RunAsync(_shutdown.Token, Progress, StopReason.HostShutdown, activity =>
+                {
+                    lock (_gate)
+                        run.Activity = activity;
+                    Updates.Signal();
+                });
             }
         }
         catch (Exception error)
@@ -422,5 +488,6 @@ internal sealed class AgentDesk : IAsyncDisposable
         internal StringBuilder Draft { get; } = new();
         internal Task Completion { get; set; } = Task.CompletedTask;
         internal bool Cancelling { get; set; }
+        internal RequestActivity? Activity { get; set; }
     }
 }

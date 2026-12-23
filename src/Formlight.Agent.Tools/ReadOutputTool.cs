@@ -20,13 +20,28 @@ public static partial class WorkspaceTools
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
+            if (!arguments.TryGetProperty("output_id", out var id) || id.ValueKind != JsonValueKind.String ||
+                !id.TryGetGuid(out var guid) || guid == Guid.Empty)
+            {
+                throw new ToolArgumentException("output_id", "Copy the exact UUID from a previous outputId in this turn.");
+            }
+            if (!arguments.TryGetProperty("field", out var field) || field.ValueKind != JsonValueKind.String ||
+                field.GetString() is not ("stdout" or "stderr" or "content" or "diff" or "changes"))
+            {
+                throw new ToolArgumentException("field", "Use stdout, stderr, content, diff or changes.");
+            }
+
             var query = arguments.Deserialize<OutputQuery>(Arguments)!;
-            if (query.OutputId == Guid.Empty || query.Field is not ("stdout" or "stderr" or "content" or "diff" or "changes")
-                || query.Length is < 1 or > 8192 || query.Offset < 0 || !WorkspaceText.ValidLines(query.StartLine ?? 1, query.EndLine)
-                || query.Hunk <= 0 || query.Hunk.HasValue && query.File is null ||
+            if (query.Length is < 1 or > 8192)
+                throw new ToolArgumentException("length", "Use 1..8192 UTF-16 units.");
+            if (query.Offset < 0)
+                throw new ToolArgumentException("offset", "Use a non-negative offset or nextOffset from the previous page.");
+            if (!WorkspaceText.ValidLines(query.StartLine ?? 1, query.EndLine))
+                throw new ToolArgumentException("start_line/end_line", "Use positive inclusive line numbers in ascending order.");
+            if (query.Hunk <= 0 || query.Hunk.HasValue && query.File is null ||
                 query.File is not null && (query.Field != "diff" || query.StartLine.HasValue || query.EndLine.HasValue))
             {
-                throw new JsonException("Invalid output field or range. Use lines or a diff file/hunk, optionally with an absolute offset.");
+                throw new ToolArgumentException("file/hunk", "Use a diff file with optional positive hunk, without line numbers.");
             }
             if (query.File is not null)
                 ValidatePath(query.File);

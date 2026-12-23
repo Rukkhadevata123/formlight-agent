@@ -6,6 +6,9 @@ namespace Formlight.Agent.Core;
 /// <summary>Facts supplied by tools, independent of their wire formats and of the model's claims.</summary>
 public abstract record ToolObservation
 {
+    /// <summary>Safe rejection signature. Provider IDs and invalid values do not establish progress.</summary>
+    public sealed record Invalid(string Tool, string Field) : ToolObservation;
+
     /// <summary>A file range and the observed result, excluding the unique dispatch ID.</summary>
     public sealed record Read(string Path, int Start, int? End, int ResultHash) : ToolObservation;
 
@@ -66,12 +69,18 @@ internal sealed class TurnProgress(int repeatLimit)
         if (batch.IsEmpty)
             return;
         var repeated = true;
+        var rejected = batch.Any(e => e.Result.Status == ToolStatus.InvalidArguments);
         foreach (var (_, result) in batch)
         {
             if (result.Status == ToolStatus.Skipped)
                 _skipped++;
             switch (result.Observation)
             {
+                case ToolObservation.Invalid error:
+                    repeated &= !_seen.Add(error);
+                    break;
+                case null when rejected && result.Status == ToolStatus.Skipped:
+                    break;
                 case ToolObservation.Read read:
                     repeated &= !_seen.Add(read);
                     break;

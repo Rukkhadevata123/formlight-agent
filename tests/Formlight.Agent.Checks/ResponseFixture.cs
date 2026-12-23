@@ -9,6 +9,7 @@ namespace Formlight.Agent.Checks;
 internal sealed class ResponseFixture(params string[] streams) : HttpMessageHandler
 {
     internal List<JsonElement> Requests { get; } = [];
+    internal Func<HttpContent>? StreamingContent { get; init; }
     internal Func<JsonElement, string>? Respond { get; init; }
     internal Func<string, string>? DirectoryPage { get; init; }
     internal Func<int, CancellationToken, Task>? BeforeResponse { get; init; }
@@ -36,12 +37,12 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
             index = Requests.Count;
             Requests.Add(payload);
         }
-        Expect(Respond is not null || index < streams.Length, "Unexpected request or retry.");
+        Expect(StreamingContent is not null || Respond is not null || index < streams.Length, "Unexpected request or retry.");
         if (BeforeResponse is not null)
             await BeforeResponse(index, token);
         return new HttpResponseMessage(Status)
         {
-            Content = new StringContent(Respond?.Invoke(payload) ?? streams[index], Encoding.UTF8,
+            Content = StreamingContent?.Invoke() ?? new StringContent(Respond?.Invoke(payload) ?? streams[index], Encoding.UTF8,
                 Status == HttpStatusCode.OK ? "text/event-stream" : "application/json")
         };
     }

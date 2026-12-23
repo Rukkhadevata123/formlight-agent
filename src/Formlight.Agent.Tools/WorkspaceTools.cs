@@ -136,7 +136,7 @@ public static partial class WorkspaceTools
             var input = arguments.Deserialize<ReadArguments>(Arguments)!;
             ValidatePath(input.Path);
             return !WorkspaceText.ValidLines(input.StartLine, input.EndLine)
-                ? throw new JsonException("Expected positive line numbers with end_line >= start_line.")
+                ? throw new ToolArgumentException("start_line/end_line", "Use positive line numbers with end_line >= start_line.")
                 : (_, token) => read(input.Path, input.StartLine, input.EndLine, token);
         }
     }
@@ -249,6 +249,11 @@ public static partial class WorkspaceTools
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
+            if (arguments.TryGetProperty("preview_id", out var id) &&
+                (id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var guid) || guid == Guid.Empty))
+            {
+                throw new ToolArgumentException("preview_id", "Copy the UUID from the most recent successful preview in this turn.");
+            }
             var input = arguments.Deserialize<CommitArguments>(Arguments)!;
             return patches.Commit(context.TurnId, input.PreviewId);
         }
@@ -305,7 +310,7 @@ public static partial class WorkspaceTools
         if (string.IsNullOrWhiteSpace(command) || command.Contains('\0') || Encoding.UTF8.GetByteCount(command) > 65536)
             throw new JsonException("Expected a non-empty command up to 65536 UTF-8 bytes without NUL.");
         if (timeoutSeconds is < 1 or > 600)
-            throw new JsonException("timeout_seconds must be between 1 and 600.");
+            throw new ToolArgumentException("timeout_seconds", "Use 1..600 seconds.");
         ValidatePath(workdir);
     }
 
@@ -345,7 +350,7 @@ public static partial class WorkspaceTools
         {
             var query = arguments.Deserialize<JobQuery>(Arguments)!;
             return query.StdoutCursor < 0 || query.StderrCursor < 0 || query.JobId == Guid.Empty
-                ? throw new JsonException("Expected a valid job and non-negative cursors.")
+                ? throw new ToolArgumentException("job_id/stdout_cursor/stderr_cursor", "Use a valid job UUID and non-negative cursors.")
                 : (_, _) => Task.FromResult(jobs.Query(query));
         }
     }

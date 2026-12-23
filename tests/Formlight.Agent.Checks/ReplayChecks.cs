@@ -83,8 +83,15 @@ internal static class ReplayChecks
         {
             var reader = new RecordingReader();
             ModelEvent[] batch = [.. Call("first-call", First), .. tail, new ResponseCompleted()];
-            var model = new RecordingModel(batch);
+            var model = new RecordingModel(batch, [new TextDelta("No operations."), new ResponseCompleted()]);
             var turn = await new AgentLoop(model, [reader]).RunAsync("question");
+            if (tail[0] is CallStarted { Id: "bad-range" })
+            {
+                Expect(turn.Status == TurnStatus.Completed && turn.Steps[0].Exchanges is
+                    [{ Result.Status: ToolStatus.Skipped }, { Result.Status: ToolStatus.InvalidArguments }] && reader.Started.Count == 0,
+                    "Bad range dispatched a prefix or failed to return correction feedback.");
+                continue;
+            }
             Expect(turn is { Status: TurnStatus.InvalidResponse, RequestNumber: 1 } &&
                 !string.IsNullOrWhiteSpace(turn.Error), "Expected a rejection with a request number and reason.");
             Expect(turn.Steps.IsEmpty && reader.Started.Count == 0, "Dispatched the valid prefix of an invalid batch.");

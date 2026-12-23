@@ -105,6 +105,7 @@ public sealed class ResponsesModelClient : IModelClient
         }
         yield return input.Measurement ?? throw new InvalidDataException(
             $"Estimated input exceeds {_maxInputTokens} tokens. Shorten the request or tool output.");
+        yield return new RequestSending();
         await using var stream = await _client.CreateResponseStreamingAsync(input.Options, token);
         var state = new ResponsesStream();
         var published = new PublishedReasoning(_apiKey);
@@ -135,11 +136,14 @@ public sealed class ResponsesModelClient : IModelClient
             }
             if (update is StreamingResponseCompletedUpdate completed)
             {
-                var result = completed.Response;
+                var result = completed.Response ?? throw new InvalidDataException("Missing completed response.");
+                var usage = Usage(result.Usage);
+                if (usage is not null)
+                    yield return new UsageReported(usage);
                 state.Verify(result);
                 if (!state.HasText && result.GetOutputText() is { Length: > 0 } text)
                     yield return new TextDelta(text);
-                yield return new ResponseCompleted(Usage(result.Usage),
+                yield return new ResponseCompleted(usage,
                     plan is null ? input.Continue(result) : null, published.Report(result));
                 continue;
             }

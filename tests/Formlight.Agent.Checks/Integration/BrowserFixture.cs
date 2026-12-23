@@ -27,6 +27,7 @@ internal static class BrowserFixture
             {
                 Credential = "browser-fixture",
                 DirectoryPage = _ => """{"data":[{"id":"demo-model"},{"id":"alternate","input_modalities":["text","image"],"context_window":1048576,"max_output_tokens":128000}]}""",
+                BeforeResponse = (_, token) => File.Exists("hold-review") ? Task.Delay(Timeout.Infinite, token) : Task.CompletedTask,
                 Respond = Respond
             }, deadline.Token);
     }
@@ -74,7 +75,7 @@ internal static class BrowserFixture
                 var range = new { path = "review.txt", start_line = observed + 1, end_line = observed + 1 };
                 return ToolStream($"guide-{observed}", "read_file", JsonSerializer.Serialize(range));
             }
-            var pending = Function("held", "bash", """{"command":"while [ ! -e finish-ready ]; do sleep 0.1; done; printf known-result"}""");
+            var pending = Function("held", "bash", """{"command":"while [ ! -e finish-ready ]; do sleep 0.1; done; cat finish-ready"}""");
             var unused = Function("unused", "read_file", """{"path":"guide.txt"}""");
             return Start(0, "held", "bash") + Finish(0, pending) + Start(1, "unused") + Finish(1, unused) + Completed(pending, unused);
         }
@@ -180,7 +181,7 @@ internal static class BrowserFixture
         }
         else
         {
-            var shell = Function("build", "bash", """{"command":"printf x >> count; while [ ! -e release ]; do sleep 0.15; done; printf verified"}""");
+            var shell = Function("build", "bash", """{"command":"printf x >> count; while [ ! -e release ]; do sleep 0.15; done; cat release"}""");
             var read = Function("guide", "read_file", """{"path":"guide.txt"}""");
             stream = Start(0, "build", "bash") + Finish(0, shell) + Start(1, "guide") + Finish(1, read) + Completed(shell, read);
         }

@@ -6,7 +6,7 @@ namespace Formlight.Agent.Checks;
 
 internal static class ProviderChecks
 {
-    internal static async Task SharedCatalog()
+    internal static async Task SharedCatalog(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
@@ -27,7 +27,7 @@ internal static class ProviderChecks
             }
             catch (InvalidDataException) { }
         }
-        foreach (var (general, edit) in new[] { (1, 6), (33, 6), (6, 1), (6, 33) })
+        foreach (var (general, edit) in new[] { (1, 6), (49, 6), (6, 1), (6, 49) })
         {
             try
             {
@@ -38,10 +38,10 @@ internal static class ProviderChecks
         }
         // A CLI listing may still be reading the previous version while a Web tab saves new limits.
         using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-            catalog.SetLimits(other, 180_000, 32_000, new(1200, 420, 90), 9, 32);
+            catalog.SetLimits(other, 180_000, 32_000, new(1200, 420, 90), 9, 48);
         var saved = new ProviderCatalog(path).Choices().Single(p => p.Id == "second");
         Expect(saved.Timeouts == new Core.TimeLimits(1200, 420, 90) &&
-            saved.RequestLimit(false) == 9 && saved.RequestLimit(true) == 32, "Per-provider limits were not saved.");
+            saved.RequestLimit(false) == 9 && saved.RequestLimit(true) == 48, "Per-provider limits were not saved.");
         other = catalog.Choices().Single(p => p.Id == "second");
         catalog.Update(other, false);
         catalog.Save("second", other.Address, other.Model, "new-secret", true, true);
@@ -75,7 +75,7 @@ internal static class ProviderChecks
             var cli = new AskCommand(http);
             string[] select = second ? [] : ["--provider", "first"];
             var exit = await cli.RunAsync(["ask", "--root", files.First, "--settings", path, .. select, "Read guide"],
-                output, trace, CancellationToken.None);
+                output, trace, token);
             Expect(exit == 0 && stub.Requests.Count == 2, $"Model failed: {trace}");
             Expect(trace.ToString().Contains($"Request limit {(second ? 9 : 6)}", StringComparison.Ordinal),
                 "Ask must use the general request budget even after credential rotation.");
@@ -88,7 +88,7 @@ internal static class ProviderChecks
                 input[3].GetProperty("call_id").GetString() == "lookup" &&
                 input[3].GetProperty("output").GetString()!.Contains("guide", StringComparison.Ordinal),
                 "Lost the selected provider, opaque continuation or tool result.");
-            Expect(await cli.RunAsync(["providers", "--settings", path], output, trace, CancellationToken.None) == 0 &&
+            Expect(await cli.RunAsync(["providers", "--settings", path], output, trace, token) == 0 &&
                 !output.ToString().Contains("-secret", StringComparison.Ordinal), "CLI exposed credentials.");
         }
         var history = new Core.ConversationStore(Path.Combine(files.Home, "conversations"));
@@ -96,7 +96,7 @@ internal static class ProviderChecks
         using (var http = new HttpClient(new ResponseFixture(Answer("Still first.")) { Credential = "first-secret" }))
         {
             var exit = await new AskCommand(http).RunAsync(["ask", "--root", files.First, "--settings", path,
-                "--resume", resume.ConversationId.ToString(), "Continue"], TextWriter.Null, TextWriter.Null, CancellationToken.None);
+                "--resume", resume.ConversationId.ToString(), "Continue"], TextWriter.Null, TextWriter.Null, token);
             Expect(exit == 0 && history.Recent(resume.ConversationId).First().Model == resume.Model,
                 "Resume silently switched to a different provider.");
         }

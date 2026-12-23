@@ -160,8 +160,17 @@ internal sealed partial class GitChecks(CancellationToken token)
         Expect(tracked.Exit == 0 && scope.Included.Contains("long.txt") && tracked.Log.Contains("Omitted: long.txt", StringComparison.Ordinal) &&
             !staged.Requests.Single().GetRawText().Contains("UNSENT_TAIL", StringComparison.Ordinal),
             "Stripping Git metadata lost the truncation notice.");
-        var write = await RunAsync(files, new(ToolStream("forbidden", "bash", """{"command":"touch unexpected"}""")), "review");
-        Expect(write.Exit == 1 && !File.Exists(Path.Combine(repo, "unexpected")), "Review dispatched a side effect.");
+        File.AppendAllText(Path.Combine(repo, "long.txt"), "working\n");
+        var panel = await RunAsync(files, new(Answer("Done")), "ask", "Check large changes");
+        var changes = new AgentHome(files.Settings).Store.Latest().Single(t => t.Prompt == "Check large changes").Result.Changes;
+        Expect(panel.Exit == 0 && changes?.Warning is { } warning && warning.Contains("暂存区", StringComparison.Ordinal)
+            && warning.Contains("工作区", StringComparison.Ordinal) && !changes.Staged.Contains("UNSENT_TAIL", StringComparison.Ordinal),
+            "Missing layer-specific truncation warning.");
+        var forbidden = new ResponseFixture(ToolStream("forbidden", "bash", """{"command":"touch unexpected"}"""));
+        var write = await RunAsync(files, forbidden, "review");
+        ExpectReviewTools(forbidden.Requests.Single());
+        Expect(write.Exit == 1 && write.Log.Contains("InvalidResponse", StringComparison.Ordinal) &&
+            !File.Exists(Path.Combine(repo, "unexpected")), "Review did not reject an unauthorized call.");
     }
 
     internal async Task ReviewPathScope()

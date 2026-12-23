@@ -2,19 +2,17 @@ using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Tools.Local;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
 internal static class OutputChecks
 {
-    internal static async Task PartialPreview()
+    internal static async Task PartialPreview(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var changes = string.Concat(Enumerable.Range(1, 44).Select(n => $"*** Add File: 条目 {n}.txt\n+note {n}\n"));
         var patch = $"*** Begin Patch\n{changes}*** End Patch";
         var preview = Guid.Empty;
@@ -57,19 +55,18 @@ internal static class OutputChecks
             }
         };
         using var http = new HttpClient(service);
-        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
-        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 4).RunAsync("Inspect.");
+        var client = Client(http);
+        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 4).RunAsync("Inspect.", token);
         Expect(result is { Status: TurnStatus.Completed, Evidence.Commits: 1 } &&
             result.VisibleDiff(preview, 2).Length == 2 && result.VisibleDiff(preview, 3).Length == 3,
             $"A matching revision or same-batch page counted as prior full review on request {index}: {result.Error}");
     }
 
-    internal static async Task PageLimits()
+    internal static async Task PageLimits(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         const string path = "输出 data.txt";
         var original = "a😈\r\n" + string.Concat(Enumerable.Repeat("计数😈", 5000));
         File.WriteAllText(Path.Combine(files.First, path), original);
@@ -122,23 +119,22 @@ internal static class OutputChecks
             }
         };
         using var http = new HttpClient(service);
-        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture", maxInputTokens: 24_000);
-        var turn = await new AgentLoop(client, WorkspaceTools.Create(session), 6).RunAsync("Page.");
+        var client = Client(http, maxInputTokens: 24_000);
+        var turn = await new AgentLoop(client, WorkspaceTools.Create(session), 6).RunAsync("Page.", token);
         Expect(turn.Status == TurnStatus.Completed && index == 5 && turn.Steps[3].Exchanges[0].Result.Status == ToolStatus.Failed &&
             turn.Diagnostics!.Requests[1].Input is { ToolOutputs: < 10_000 } evidence &&
             evidence.Parts.Any(p => p.Note?.Contains("执行端已截断", StringComparison.Ordinal) == true),
             $"Unexpected page result on request {index}: {turn.Error}");
-        var limited = await session.BashAsync("printf '%0140000d' 1");
+        var limited = await session.BashAsync("printf '%0140000d' 1", cancellationToken: token);
         Expect(limited is { CaptureIncomplete: true, Data: { OutputTruncated: true, Stdout.Length: 131072 } },
             "A capped local capture looked complete.");
     }
 
-    internal static async Task RecoverLog()
+    internal static async Task RecoverLog(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         const string command = """printf '%020000d\n' 1; echo "sample.cs:7: error CS0103 $(cat secret.txt) 😈"; printf '%020000d' 2; echo warning >&2; exit 1""";
         var invocation = JsonSerializer.Serialize(new { command, verify = true });
         File.WriteAllText(Path.Combine(files.First, "secret.txt"), "dummy-fixture");
@@ -175,20 +171,20 @@ internal static class OutputChecks
             }
         };
         using var http = new HttpClient(service);
-        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
+        var client = Client(http);
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         using var turn = store.Begin(session.Target, "Find the error.", editing: true);
         var tools = WorkspaceTools.Create(session, true, new OutputRedactor("dummy-fixture").Json);
-        var result = await new AgentLoop(client, tools, 4).RunAsync(turn);
+        var result = await new AgentLoop(client, tools, 4).RunAsync(turn, token);
         var saved = store.Latest().Single().Result;
         Expect(result.Status == TurnStatus.Completed && saved.Evidence?.Failed == 1 &&
             saved.Steps[0].Exchanges[0].Result.Content.Contains("CS0103", StringComparison.Ordinal) &&
             !JsonSerializer.Serialize(saved).Contains("dummy-fixture", StringComparison.Ordinal), $"Lost log: {result.Error}");
-        await using var other = await host.OpenAsync("beta", "main");
+        await using var other = await host.OpenAsync("beta", "main", cancellationToken: token);
         foreach (var selected in new[] { tools, WorkspaceTools.Create(other) })
         {
             var model = new RecordingModel([.. Call("stale", page, "read_output"), new ResponseCompleted()], [new ResponseCompleted()]);
-            var stale = await new AgentLoop(model, selected).RunAsync("Try another turn.");
+            var stale = await new AgentLoop(model, selected).RunAsync("Try another turn.", token);
             Expect(stale.Steps[0].Exchanges[0].Result.Status == ToolStatus.Failed, "Output escaped its original turn.");
         }
     }

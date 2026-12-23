@@ -29,7 +29,7 @@ internal static class JobFailureChecks
             wait
             """;
         var model = new ResponseFixture(JobChecks.StartJob(command, null), ResponseFixture.Answer("Submitted."));
-        await using var desk = DeskFixture.Open(options, model);
+        await using var desk = DeskFixture.Open(options, model, token);
         var job = await JobChecks.SubmittedAsync(desk, "local", token);
         while (!File.Exists(Path.Combine(root, "ready")))
             await Task.Delay(25, token);
@@ -57,7 +57,7 @@ internal static class JobFailureChecks
             finally { File.WriteAllText(Path.Combine(root, "go"), ""); }
             await child.WaitForExitAsync(token);
         }
-        await using var desk = DeskFixture.Open(options, new ResponseFixture());
+        await using var desk = DeskFixture.Open(options, new ResponseFixture(), token);
         var id = desk.Threads().Single().Id;
         var exchange = desk.Read(id, 1).Single().Result.Steps[0].Exchanges.Single();
         var original = JsonElement.Parse(exchange.Result.Content).GetProperty("data").GetProperty("jobId").GetGuid();

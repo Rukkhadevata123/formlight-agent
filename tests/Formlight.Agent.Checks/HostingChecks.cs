@@ -8,7 +8,7 @@ namespace Formlight.Agent.Checks;
 
 internal static class HostingChecks
 {
-    internal static async Task TurnOwnership()
+    internal static async Task TurnOwnership(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
@@ -22,15 +22,15 @@ internal static class HostingChecks
             "Missing providers must not silently switch to a default.");
 
         var catalog = await home.CreateCatalogAsync([new(new("local"), [new(new("main"), files.First)])],
-            providers.ProtectedPaths(), CancellationToken.None);
+            providers.ProtectedPaths(), token);
         await using var host = new LocalWorkspaceHost(catalog);
-        await using var session = await host.OpenAsync("local", "main");
+        await using var session = await host.OpenAsync("local", "main", cancellationToken: token);
         var model = new RecordingModel([new TextDelta("Done."), new ResponseCompleted()]);
         var provider = (model, new OutputRedactor("dummy-fixture"), 2);
         var request = new TurnRequest("Inspect", false, choice, null, null, null);
         try
         {
-            using var rejected = await AgentRun.CreateAsync(home, providers, session, request, provider, default,
+            using var rejected = await AgentRun.CreateAsync(home, providers, session, request, provider, token,
                 (_, _) => throw new IOException("Injected job binding failure."));
             throw new InvalidOperationException("Expected a binding failure.");
         }
@@ -40,22 +40,22 @@ internal static class HostingChecks
         Expect(previous.Result.Status == TurnStatus.Interrupted && model.Requests.Count == 0,
             "A failed binding ran the model or lost the recovery checkpoint.");
         var resume = request with { ConversationId = previous.ConversationId, ExpectedTurn = previous.TurnId };
-        using (var run = await AgentRun.CreateAsync(home, providers, session, resume, provider, default))
+        using (var run = await AgentRun.CreateAsync(home, providers, session, resume, provider, token))
         {
-            var result = await run.RunAsync(CancellationToken.None);
+            var result = await run.RunAsync(token);
             Expect(result.Status == TurnStatus.Completed && run.Turn.Snapshot.Sequence == 2 &&
                 model.Requests.Single().Tools.Select(tool => tool.Name).SequenceEqual(["read_file", "bash", "read_output"]),
                 "A resumed foreground turn lost its identity or received host-only tools.");
         }
         File.WriteAllText(Path.Combine(files.First, "probe"), "still open");
-        Expect((await session.ReadFileAsync("probe")).Data?.Content == "still open", "The turn closed a borrowed session.");
+        Expect((await session.ReadFileAsync("probe", cancellationToken: token)).Data?.Content == "still open", "The turn closed a borrowed session.");
 
         // History remains accessible while the provider registry needs repair.
         File.WriteAllText(settings, "invalid");
         using var http = new HttpClient(new ResponseFixture());
         using var output = new StringWriter();
         var exit = await new AskCommand(http).RunAsync(["history", "--settings", settings], output,
-            TextWriter.Null, CancellationToken.None);
+            TextWriter.Null, token);
         Expect(exit == 0 && output.ToString().Contains(previous.ConversationId.ToString(), StringComparison.Ordinal),
             "Reading history required a working model configuration.");
     }

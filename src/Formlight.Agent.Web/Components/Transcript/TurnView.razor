@@ -88,7 +88,7 @@
             else if (Active is null)
             {
                 <small>@(note.RequestNumber > Record.Result.RequestNumber ? "未发送" : "请求未完成")
-                    <button class="restore" @onclick="() => Restore.InvokeAsync(note.Text)">放回输入框</button>
+                    <button class="restore" disabled="@Locked" @onclick="() => Restore.InvokeAsync((Record, note.Text))">放回输入框</button>
                 </small>
             }
         </div>
@@ -126,7 +126,13 @@
                 <MessageText Text="@partial.Text"/>
             }
         }
-        @if (StopMessage is { } message)
+        @if (Details.UnsentSuccessor)
+        {
+            <div class="correction unsent"><small>排队消息未发送给模型
+                <button class="restore" disabled="@Locked" @onclick="() => Restore.InvokeAsync((Record, Record.Prompt))">放回输入框</button>
+            </small></div>
+        }
+        else if (StopMessage is { } message)
         {
             <p role="@(Record.Result.StopReason == StopReason.User ? "status" : "alert")">@message</p>
         }
@@ -177,7 +183,7 @@
             @foreach (var item in Record.FollowUps)
             {
                 <div class="correction unsent">@item.Text<small>下一轮未发送
-                    <button class="restore" @onclick="() => Restore.InvokeAsync(item.Text)">放回输入框</button>
+                    <button class="restore" disabled="@Locked" @onclick="() => Restore.InvokeAsync((Record, item.Text))">放回输入框</button>
                 </small></div>
             }
         }
@@ -246,6 +252,6 @@
     [Parameter] public ActiveView? Active { get; set; }
     [Parameter] public EventCallback<Guid> Inspect { get; set; }
     [Parameter] public bool QueueStarted { get; set; }
-    [Parameter] public EventCallback<string> Restore { get; set; }
+    [Parameter] public EventCallback<(TurnRecord Turn, string Text)> Restore { get; set; }
     [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
 }

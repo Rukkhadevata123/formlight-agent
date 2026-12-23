@@ -70,6 +70,10 @@ internal sealed class GitChangeTracker(LocalGit? git, IWorkspaceSession session,
                 warnings.Add("HEAD 已变化，前后基准不同。");
             if (partial)
                 warnings.Add("部分路径未列出，可能涉及冲突、子模块、私有路径或数量上限。");
+            if (!unstable && staged.Truncated)
+                warnings.Add("暂存区差异过长，仅显示前段。");
+            if (!unstable && working.Truncated)
+                warnings.Add("工作区差异过长，仅显示前段。");
             if (staged.Restricted || working.Restricted)
                 warnings.Add("已省略无法核实路径的 Git 差异。");
             if (stability == GitStability.Unverified)

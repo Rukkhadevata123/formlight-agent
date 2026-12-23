@@ -16,6 +16,10 @@ public sealed class TurnDetails
     internal RequestDiagnostics? LastRequest => Record.Result.Diagnostics?.Requests.LastOrDefault();
     internal (int Number, TokenUsage Usage)? LastReport => Tokens.Latest;
     internal TokenUsage? LastUsage => LastReport?.Usage;
+    // The first request is checkpointed before transport starts. Later failures must not offer an unsent prompt.
+    internal bool UnsentSuccessor => Record.FromQueue &&
+        Record.Result is { Status: TurnStatus.Interrupted, RequestNumber: 0 };
+
     internal string RequestCount => Record.Result.Diagnostics is { } metrics
         ? $"{Record.Result.RequestNumber}/{metrics.Limit}" : Record.Result.RequestNumber.ToString();
 

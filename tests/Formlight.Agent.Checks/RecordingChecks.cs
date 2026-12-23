@@ -7,13 +7,13 @@ namespace Formlight.Agent.Checks;
 
 internal static class RecordingChecks
 {
-    internal static async Task RecordAndReplay()
+    internal static async Task RecordAndReplay(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
         File.WriteAllText(Path.Combine(files.First, "guide.txt"), "session_id: keep-me-private");
         var path = files.Settings;
-        await DeskFixture.ConfigureAsync(path, default);
+        await DeskFixture.ConfigureAsync(path, token);
         var service = new ResponseFixture(Answer("Previous answer."), ToolStream("external-call-id", "read_file",
             """{"path":"guide.txt"}"""), Start(0, "partial-call") + Fragment(0, "partial-call", """{"path":"partial-argument"""));
         using var http = new HttpClient(service);
@@ -23,7 +23,7 @@ internal static class RecordingChecks
         string[] options = ["--settings", path, "--root", files.First];
         Task<int> Run(params string[] args)
         {
-            return cli.RunAsync(args, output, error, default);
+            return cli.RunAsync(args, output, error, token);
         }
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         Expect(await Run(["ask", .. options, "First"]) == 0, "First turn failed.");

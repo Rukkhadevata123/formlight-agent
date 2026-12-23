@@ -1,26 +1,18 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Formlight.Agent.Core;
-using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Tools.Local;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
 internal static class ReliabilityChecks
 {
-    private static ResponsesModelClient Client(HttpClient http)
-    {
-        return new(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
-    }
-
-    internal static async Task CorrectOutputId()
+    internal static async Task CorrectOutputId(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var write = Function("prefix", "bash", """{"command":"echo sentinel > forbidden"}""");
         var bad = Function("bad", "read_output", """{"output_id":"not-a-real-id","field":"content"}""");
         var index = 0;
@@ -52,18 +44,17 @@ internal static class ReliabilityChecks
             }
         };
         using var http = new HttpClient(fixture);
-        var result = await new AgentLoop(Client(http), WorkspaceTools.Create(session), 6, record: true).RunAsync("Read.");
+        var result = await new AgentLoop(Client(http), WorkspaceTools.Create(session), 6, record: true).RunAsync("Read.", token);
         Expect(result.Status == TurnStatus.Completed && index == 4 && !File.Exists(Path.Combine(files.First, "forbidden")) &&
             result.Steps[1].Exchanges[0].Result.Status == ToolStatus.Skipped && result.TotalUsage() == (92L, 28L) &&
             result.Recording!.Requests[1].Replay(result.Steps[1]) == "Matched", $"Failed correction: {result.Error}");
     }
 
-    internal static async Task RejectedBatchSummary()
+    internal static async Task RejectedBatchSummary(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var store = new ConversationStore(files.History);
         var write = Function("prefix", "bash", """{"command":"echo UNSENT_BASH > forbidden"}""");
         var patch = Function("preview", "apply_patch", """{"patch":"*** Begin Patch\n*** Add File: never\n+UNSENT_PATCH\n*** End Patch"}""");
@@ -88,7 +79,7 @@ internal static class ReliabilityChecks
                             Expect(turn.Steer(turn.Snapshot.TurnId, "/compact"), "Could not request compaction.");
                     };
                 }
-                var result = await loop.RunAsync(turn);
+                var result = await loop.RunAsync(turn, token);
                 Expect(result.Status == TurnStatus.Completed && result.Diagnostics!.Requests[0].Dispatched == 0,
                     "Rejected batch interrupted the turn or executed.");
             }
@@ -103,7 +94,7 @@ internal static class ReliabilityChecks
             if (!compact)
             {
                 using var later = store.Begin(session.Target, "Next turn", resume: id);
-                await loop.RunAsync(later);
+                await loop.RunAsync(later, token);
             }
             Expect(fixture.Requests.Count == 4 && fixture.Requests[2].GetProperty("instructions").GetString()!
                 .Contains("conversation checkpoint", StringComparison.Ordinal) == compact, "Missing summary, history or compaction request.");
@@ -139,12 +130,11 @@ internal static class ReliabilityChecks
             "A contradictory completion replaced the original charge.");
     }
 
-    internal static async Task RepeatedRejection()
+    internal static async Task RepeatedRejection(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var tools = WorkspaceTools.Create(session, true);
         foreach (var limit in new[] { 6, 24, 32 })
         {
@@ -162,7 +152,7 @@ internal static class ReliabilityChecks
                 }
             };
             using var http = new HttpClient(fixture);
-            var result = await new AgentLoop(Client(http), tools, limit).RunAsync("Stop.");
+            var result = await new AgentLoop(Client(http), tools, limit).RunAsync("Stop.", token);
             Expect(result is { Status: TurnStatus.Completed, RequestNumber: 4, Evidence.Stalled: true } &&
                 result.TotalUsage() == (92L, 28L) && result.Diagnostics!.Requests.Take(3).All(r =>
                     r is { BatchAccepted: false, Dispatched: 0, TransportStarted: true, ResponseReceived: true }),
@@ -209,57 +199,45 @@ internal static class ReliabilityChecks
         }
     }
 
-    internal static async Task LateSteering()
+    internal static async Task LateSteering(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         using var turn = new ConversationStore(files.History).Begin(new("p", "main", null, null, "local"), "Review.");
         var id = turn.Snapshot.TurnId;
         var reader = new RecordingReader();
-        var clock = new DeadlineChecks.ManualClock();
-        var model = new RecordingModel
-        {
-            Respond = request =>
-            {
-                if (request.Number == 19)
-                    Expect(request.Instructions is [{ RequestNumber: 19, Text: "Correct" }], "Steering missed the next request.");
-                if (request.Number == 22)
-                    return [new RequestSending(), new ReasoningProgress(), .. Call("late", """{"path":"first"}"""), new ResponseCompleted()];
-                if (request.Number == 23)
-                {
-                    Expect(request.RemainingRequests == 0, "Finish failed to reserve the next request.");
-                    return [new TextDelta("Done."), new ResponseCompleted()];
-                }
-                if (request.Number == 18)
-                {
-                    Expect(turn.Steer(id, "Correct"), "Steering refused.");
-                    return [.. Enumerable.Range(0, 11).SelectMany(i => Call(i.ToString(), """{"path":"first"}""")), new ResponseCompleted()];
-                }
-                return Operation("read_file", $$"""{"path":"file-{{request.Number}}"}""");
-            }
-        };
-        var loop = new AgentLoop(model, [reader], 24, clock: clock);
+        var clock = new ManualClock();
+        const string stale = """{"path":"first"}""";
+        var model = new RecordingModel(
+            [.. Call("a", stale), .. Call("b", stale), new ResponseCompleted()],
+            Operation("read_file", """{"path":"last"}"""),
+            [new RequestSending(), new ReasoningProgress(), .. Call("late", stale), new ResponseCompleted()],
+            [new TextDelta("Done."), new ResponseCompleted()]);
+        var loop = new AgentLoop(model, [reader], maxRequests: 5, clock: clock);
         loop.Activity += item =>
         {
-            if (item is { Number: 22, Phase: RequestPhase.Waiting })
-                clock.Advance(157);
-            if (item is { Number: 22, Phase: RequestPhase.Reasoning })
+            if (item is { Number: 1, Phase: RequestPhase.Arguments })
+                Expect(turn.Steer(id, "Correct"), "Correction refused.");
+            if (item.Phase == RequestPhase.Waiting)
+                clock.Advance(5);
+            if (item.Phase == RequestPhase.Reasoning)
             {
-                clock.Advance(10);
-                Expect(item.ElapsedMs == 10000 && item.SinceEventMs == 10000 && turn.FinishEarly(id),
+                clock.Advance(1);
+                Expect(item.ElapsedMs == 1000 && item.SinceEventMs == 1000 && turn.FinishEarly(id),
                     "No live progress or finish lost during reasoning.");
             }
         };
-        var result = await loop.RunAsync(turn);
-        Expect(result is { Status: TurnStatus.Completed, RequestNumber: 23, Evidence.Skipped: 12 } &&
-            reader.Started.Count == 20 && result.Steps[17].Exchanges.All(e => e.Result.Status == ToolStatus.Skipped),
-            "Steering or finish failed to block the remaining calls.");
+
+        var result = await loop.RunAsync(turn, token);
+        Expect(result is { Status: TurnStatus.Completed, Evidence.Skipped: 3 } && reader.Started is ["last"] &&
+            model.Requests[1].Instructions is [{ RequestNumber: 2, Text: "Correct" }] &&
+            model.Requests[^1].RemainingRequests == 0, "Stale work ran or the correction or final summary was lost.");
     }
 
-    internal static async Task StreamDrain()
+    internal static async Task StreamDrain(CancellationToken token)
     {
         foreach (var complete in new[] { false, true })
         {
-            using var stop = new CancellationTokenSource();
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
             var stream = new HeldStream(complete ? Answer("Visible.") : "");
             var fixture = new ResponseFixture
             {

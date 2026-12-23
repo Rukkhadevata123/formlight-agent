@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Formlight.Agent.Tools.Local;
 using Formlight.Execution;
 
 namespace Formlight.Agent.Checks.Fixtures;
@@ -13,11 +14,15 @@ internal sealed class WorkspaceFixture : IDisposable
     internal string Second => Path.Combine(Home, "工作区乙");
     internal string History => Path.Combine(Home, "history");
 
-    internal async Task PrepareAsync(CancellationToken token)
+    internal void PrepareFiles()
     {
         Seed(First, "甲");
         Seed(Second, "乙");
+    }
 
+    internal async Task PrepareAsync(CancellationToken token)
+    {
+        PrepareFiles();
         var git = new ProcessStartInfo("git")
         {
             ArgumentList = { "init", "-q", "-b", "sample", First },
@@ -29,6 +34,12 @@ internal sealed class WorkspaceFixture : IDisposable
         token.ThrowIfCancellationRequested();
         if (status.ExitCode != 0)
             throw new InvalidOperationException("Failed to initialize sample branch.");
+    }
+
+    internal async Task<LocalWorkspaceHost> OpenHostAsync(CancellationToken token)
+    {
+        PrepareFiles();
+        return new LocalWorkspaceHost(await CatalogAsync(token));
     }
 
     internal Task<WorkspaceCatalog> CatalogAsync(CancellationToken token)

@@ -1,6 +1,7 @@
 global using Formlight.Agent.Checks.Fixtures;
 global using static Formlight.Agent.Checks.Fixtures.CheckAssert;
 global using static Formlight.Agent.Checks.Fixtures.ReplayFixture;
+using System.Diagnostics;
 using Formlight.Agent.Checks;
 using Formlight.Agent.Checks.Integration;
 
@@ -59,132 +60,177 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         await LocalChecks.FolioAsync(Path.GetFullPath(args[1]), deadline.Token);
     return 0;
 }
-if (args.Length != 0)
+
+(string Name, Check[] Cases)[] groups =
+[
+    ("git", [
+        new(nameof(GitChecks.ConcurrentReviewAdmission), token => new GitChecks(token).ConcurrentReviewAdmission()),
+        new(nameof(GitChecks.ShutdownDuringAdmission), token => new GitChecks(token).ShutdownDuringAdmission()),
+        new(nameof(GitChecks.CancelDuringGitInspection), token => new GitChecks(token).CancelDuringGitInspection()),
+        new(nameof(GitChecks.ReviewComparisons), token => new GitChecks(token).ReviewComparisons()),
+        new(nameof(GitChecks.ReviewBoundaries), token => new GitChecks(token).ReviewBoundaries()),
+        new(nameof(GitChecks.ReviewPathScope), token => new GitChecks(token).ReviewPathScope()),
+        new(nameof(GitChecks.ReviewReplacement), token => new GitChecks(token).ReviewReplacement()),
+        new(nameof(GitChecks.ReviewUnverifiedWorktree), token => new GitChecks(token).ReviewUnverifiedWorktree()),
+        new(nameof(GitChecks.GitAttribution), token => new GitChecks(token).GitAttribution())
+    ]),
+    ("history", [
+        new(RecoveryChecks.ReadCheckpoints),
+        new(RecoveryChecks.FailedAdmission),
+        new(RecoveryChecks.FailedPublication),
+        new(RecoveryChecks.IsolatedNotes),
+        new(RecoveryChecks.LatestConstraint),
+        new(ConversationFeatureChecks.AsideIsolation),
+        new(ConversationFeatureChecks.BranchAndQuote),
+        new(ConversationFeatureChecks.ConversationCli),
+        new(ConversationFeatureChecks.ExplicitMemory),
+        new(ConversationChecks.Steering),
+        new(ConversationChecks.FinalRequestSteering),
+        new(ConversationChecks.CancelledDraft),
+        new(ConversationChecks.PendingMessages),
+        new(ConversationChecks.UnconfirmedCancellation),
+        new(ConversationChecks.ReadDuringCheckpoint),
+        new(ConversationChecks.BoundedHistory),
+        new(ConversationChecks.RestartAfterWrite)
+    ]),
+    ("web", [
+        new(MarkdownChecks.Markdown),
+        new(PresentationChecks.UsageCoverage),
+        new(PresentationChecks.DraftDelivery),
+        new(PresentationChecks.EarlierHistory),
+        new(DeskChecks.QueuedMessages),
+        new(DeskChecks.PausedQueue)
+    ]),
+    ("models", [
+        new(ProviderChecks.SharedCatalog),
+        new(HarnessChecks.HarnessLayers),
+        new(HarnessChecks.HarnessAdmission),
+        new(HarnessChecks.CompactionSettings),
+        new(HarnessChecks.ExpandedHistory),
+        new(SelectionChecks.ModelSelection),
+        new(ModelChecks.Discovery),
+        new(ModelChecks.PresetsAndCosts),
+        new(SelectionChecks.WorkspaceSelection)
+    ]),
+    ("loop", [
+        new(ReliabilityChecks.RepeatedRejection),
+        new(ReliabilityChecks.FinishAtBoundary),
+        new(ReliabilityChecks.LateSteering),
+        new(ReliabilityChecks.StreamDrain),
+        new(ReliabilityChecks.RejectedBatchSummary),
+        new(ReliabilityChecks.CorrectOutputId),
+        new(ReliabilityChecks.RejectedUsage),
+        new(ReliabilityChecks.HistoryPages),
+        new(ProgressChecks.RepeatedReads),
+        new(DeadlineChecks.Deadlines),
+        new(DeadlineChecks.ProviderTimeout),
+        new(ReplayChecks.CompleteCall),
+        new(ReplayChecks.InterruptedCall),
+        new(ReplayChecks.InvalidBatch),
+        new(ReplayChecks.CancelledCall),
+        new(ReplayChecks.MixedBatch),
+        new(ReplayChecks.RequestLimit),
+        new(ReplayChecks.CliExamples)
+    ]),
+    ("tools", [
+        new(HostingChecks.TurnOwnership),
+        new(OutputChecks.RecoverLog),
+        new(OutputChecks.PageLimits),
+        new(OutputChecks.PartialPreview),
+        new(EditingChecks.PatchHistory)
+    ]),
+    ("context", [
+        new(AttachmentChecks.SourceBoundaries),
+        new(AttachmentChecks.AttachmentAdmission),
+        new(AttachmentChecks.AttachmentRequests),
+        new(AttachmentChecks.AttachmentCompaction),
+        new(GuidanceChecks.ProjectGuidance),
+        new(GuidanceChecks.SkillBoundaries),
+        new(GuidanceChecks.GuidanceBudget),
+        new(GuidanceChecks.SkillPages),
+        new(CompactionChecks.Manual),
+        new(CompactionChecks.Automatic),
+        new(CompactionChecks.Interruptions),
+        new(CompactionChecks.Overflow),
+        new(CompactionChecks.RetainedBatch)
+    ]),
+    ("protocol", [
+        new(ResponsesChecks.ResponsesRoundTrip),
+        new(RecordingChecks.RecordAndReplay),
+        new(ResponsesChecks.RequestMeasurements),
+        new(ResponsesChecks.ChangedDiffIsEvidence),
+        new(ResponsesChecks.LargePatchSummary),
+        new(ResponsesChecks.FinalRequestIsAnswerOnly),
+        new(ResponsesChecks.IncompleteAnswer),
+        new(ResponsesChecks.ResponsesBounds),
+        new(ResponsesChecks.ResponsesStopBeforeDispatch)
+    ])
+];
+
+if (args is ["--list"])
 {
-    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--local | --evaluate | --jobs | --long-build | --geometry [BUILD_DIR] | --folio PATH | --minimcp PATH | --minimcp-legacy PATH]");
+    foreach (var (group, cases) in groups)
+        Console.WriteLine($"{group}: {string.Join(" ", cases.Select(c => c.Name))}");
+    return 0;
+}
+
+var selected = groups.SelectMany(g => g.Cases);
+if (args is ["--check" or "--group", _, ..])
+{
+    var names = args[1..].ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var byGroup = args[0] == "--group";
+    var known = byGroup ? groups.Select(g => g.Name) : selected.Select(c => c.Name);
+    var unknown = names.Except(known, names.Comparer).ToArray();
+    if (unknown.Length > 0)
+    {
+        Console.Error.WriteLine($"Unknown {args[0]}: {string.Join(", ", unknown)}. Use --list.");
+        return 2;
+    }
+    selected = byGroup ? groups.Where(g => names.Contains(g.Name)).SelectMany(g => g.Cases)
+        : selected.Where(c => names.Contains(c.Name));
+}
+else if (args.Length != 0)
+{
+    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--list | --check NAME... | --group GROUP... | --local | --evaluate | --jobs | --long-build | --geometry [BUILD_DIR] | --folio PATH | --minimcp PATH | --minimcp-legacy PATH]");
     return 2;
 }
 
-(string Name, Func<GitChecks, Task> Run)[] gitChecks =
-[
-    (nameof(GitChecks.ConcurrentReviewAdmission), git => git.ConcurrentReviewAdmission()),
-    (nameof(GitChecks.ShutdownDuringAdmission), git => git.ShutdownDuringAdmission()),
-    (nameof(GitChecks.CancelDuringGitInspection), git => git.CancelDuringGitInspection()),
-    (nameof(GitChecks.ReviewComparisons), git => git.ReviewComparisons()),
-    (nameof(GitChecks.ReviewBoundaries), git => git.ReviewBoundaries()),
-    (nameof(GitChecks.ReviewPathScope), git => git.ReviewPathScope()),
-    (nameof(GitChecks.ReviewReplacement), git => git.ReviewReplacement()),
-    (nameof(GitChecks.ReviewUnverifiedWorktree), git => git.ReviewUnverifiedWorktree()),
-    (nameof(GitChecks.GitAttribution), git => git.GitAttribution())
-];
-
-(string Name, Func<Task> Run)[] checks =
-[
-    (nameof(RecoveryChecks.ReadCheckpoints), RecoveryChecks.ReadCheckpoints),
-    (nameof(RecoveryChecks.FailedAdmission), RecoveryChecks.FailedAdmission),
-    (nameof(RecoveryChecks.FailedPublication), RecoveryChecks.FailedPublication),
-    (nameof(RecoveryChecks.IsolatedNotes), RecoveryChecks.IsolatedNotes),
-    (nameof(RecoveryChecks.LatestConstraint), RecoveryChecks.LatestConstraint),
-    (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
-    (nameof(PresentationChecks.UsageCoverage), PresentationChecks.UsageCoverage),
-    (nameof(PresentationChecks.DraftDelivery), PresentationChecks.DraftDelivery),
-    (nameof(PresentationChecks.EarlierHistory), PresentationChecks.EarlierHistory),
-    (nameof(ReliabilityChecks.RepeatedRejection), ReliabilityChecks.RepeatedRejection),
-    (nameof(ReliabilityChecks.FinishAtBoundary), ReliabilityChecks.FinishAtBoundary),
-    (nameof(ReliabilityChecks.LateSteering), ReliabilityChecks.LateSteering),
-    (nameof(ReliabilityChecks.StreamDrain), ReliabilityChecks.StreamDrain),
-    (nameof(ReliabilityChecks.RejectedBatchSummary), ReliabilityChecks.RejectedBatchSummary),
-    (nameof(ReliabilityChecks.CorrectOutputId), ReliabilityChecks.CorrectOutputId),
-    (nameof(ReliabilityChecks.RejectedUsage), ReliabilityChecks.RejectedUsage),
-    (nameof(ReliabilityChecks.HistoryPages), ReliabilityChecks.HistoryPages),
-    (nameof(ConversationFeatureChecks.AsideIsolation), ConversationFeatureChecks.AsideIsolation),
-    (nameof(ConversationFeatureChecks.BranchAndQuote), ConversationFeatureChecks.BranchAndQuote),
-    (nameof(ConversationFeatureChecks.ConversationCli), ConversationFeatureChecks.ConversationCli),
-    (nameof(ConversationFeatureChecks.ExplicitMemory), ConversationFeatureChecks.ExplicitMemory),
-    (nameof(AttachmentChecks.SourceBoundaries), AttachmentChecks.SourceBoundaries),
-    (nameof(AttachmentChecks.AttachmentAdmission), AttachmentChecks.AttachmentAdmission),
-    (nameof(AttachmentChecks.AttachmentRequests), AttachmentChecks.AttachmentRequests),
-    (nameof(AttachmentChecks.AttachmentCompaction), AttachmentChecks.AttachmentCompaction),
-    (nameof(ProviderChecks.SharedCatalog), ProviderChecks.SharedCatalog),
-    (nameof(HarnessChecks.HarnessLayers), HarnessChecks.HarnessLayers),
-    (nameof(HarnessChecks.HarnessAdmission), HarnessChecks.HarnessAdmission),
-    (nameof(HarnessChecks.CompactionSettings), HarnessChecks.CompactionSettings),
-    (nameof(HarnessChecks.ExpandedHistory), HarnessChecks.ExpandedHistory),
-    (nameof(SelectionChecks.ModelSelection), SelectionChecks.ModelSelection),
-    (nameof(ModelChecks.Discovery), ModelChecks.Discovery),
-    (nameof(ModelChecks.PresetsAndCosts), ModelChecks.PresetsAndCosts),
-    (nameof(SelectionChecks.WorkspaceSelection), SelectionChecks.WorkspaceSelection),
-    (nameof(HostingChecks.TurnOwnership), HostingChecks.TurnOwnership),
-    (nameof(GuidanceChecks.ProjectGuidance), GuidanceChecks.ProjectGuidance),
-    (nameof(GuidanceChecks.SkillBoundaries), GuidanceChecks.SkillBoundaries),
-    (nameof(GuidanceChecks.GuidanceBudget), GuidanceChecks.GuidanceBudget),
-    (nameof(GuidanceChecks.SkillPages), GuidanceChecks.SkillPages),
-    (nameof(ConversationChecks.Steering), ConversationChecks.Steering),
-    (nameof(ProgressChecks.RepeatedReads), ProgressChecks.RepeatedReads),
-    (nameof(ConversationChecks.FinalRequestSteering), ConversationChecks.FinalRequestSteering),
-    (nameof(ConversationChecks.CancelledDraft), ConversationChecks.CancelledDraft),
-    (nameof(DeadlineChecks.Deadlines), DeadlineChecks.Deadlines),
-    (nameof(DeadlineChecks.ProviderTimeout), DeadlineChecks.ProviderTimeout),
-    (nameof(ConversationChecks.PendingMessages), ConversationChecks.PendingMessages),
-    (nameof(ConversationChecks.UnconfirmedCancellation), ConversationChecks.UnconfirmedCancellation),
-    (nameof(DeskChecks.QueuedMessages), DeskChecks.QueuedMessages),
-    (nameof(DeskChecks.PausedQueue), DeskChecks.PausedQueue),
-    (nameof(ConversationChecks.ReadDuringCheckpoint), ConversationChecks.ReadDuringCheckpoint),
-    (nameof(ConversationChecks.BoundedHistory), ConversationChecks.BoundedHistory),
-    (nameof(ConversationChecks.RestartAfterWrite), ConversationChecks.RestartAfterWrite),
-    (nameof(ReplayChecks.CompleteCall), ReplayChecks.CompleteCall),
-    (nameof(ReplayChecks.InterruptedCall), ReplayChecks.InterruptedCall),
-    (nameof(ReplayChecks.InvalidBatch), ReplayChecks.InvalidBatch),
-    (nameof(ReplayChecks.CancelledCall), ReplayChecks.CancelledCall),
-    (nameof(ReplayChecks.MixedBatch), ReplayChecks.MixedBatch),
-    (nameof(ReplayChecks.RequestLimit), ReplayChecks.RequestLimit),
-    (nameof(ReplayChecks.CliExamples), ReplayChecks.CliExamples),
-    (nameof(ResponsesChecks.ResponsesRoundTrip), ResponsesChecks.ResponsesRoundTrip),
-    (nameof(RecordingChecks.RecordAndReplay), RecordingChecks.RecordAndReplay),
-    (nameof(ResponsesChecks.RequestMeasurements), ResponsesChecks.RequestMeasurements),
-    (nameof(ResponsesChecks.ChangedDiffIsEvidence), ResponsesChecks.ChangedDiffIsEvidence),
-    (nameof(ResponsesChecks.LargePatchSummary), ResponsesChecks.LargePatchSummary),
-    (nameof(OutputChecks.RecoverLog), OutputChecks.RecoverLog),
-    (nameof(OutputChecks.PageLimits), OutputChecks.PageLimits),
-    (nameof(OutputChecks.PartialPreview), OutputChecks.PartialPreview),
-    (nameof(EditingChecks.PatchHistory), EditingChecks.PatchHistory),
-    (nameof(CompactionChecks.Manual), CompactionChecks.Manual),
-    (nameof(CompactionChecks.Automatic), CompactionChecks.Automatic),
-    (nameof(CompactionChecks.Interruptions), CompactionChecks.Interruptions),
-    (nameof(CompactionChecks.Overflow), CompactionChecks.Overflow),
-    (nameof(CompactionChecks.RetainedBatch), CompactionChecks.RetainedBatch),
-    (nameof(ResponsesChecks.FinalRequestIsAnswerOnly), ResponsesChecks.FinalRequestIsAnswerOnly),
-    (nameof(ResponsesChecks.IncompleteAnswer), ResponsesChecks.IncompleteAnswer),
-    (nameof(ResponsesChecks.ResponsesBounds), ResponsesChecks.ResponsesBounds),
-    (nameof(ResponsesChecks.ResponsesStopBeforeDispatch), ResponsesChecks.ResponsesStopBeforeDispatch)
-];
-
-foreach (var (name, run) in gitChecks)
+var count = 0;
+foreach (var check in selected)
 {
-    // Real Git and CLI processes must see cancellation and finish cleanup before their fixture disappears.
-    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-    if (!await CheckAsync(name, () => run(new GitChecks(deadline.Token))))
-        return 1;
-}
-foreach (var (name, run) in checks)
-{
-    if (!await CheckAsync(name, () => run().WaitAsync(TimeSpan.FromSeconds(10))))
-        return 1;
-}
-Console.WriteLine($"{gitChecks.Length + checks.Length} checks passed.");
-return 0;
-
-static async Task<bool> CheckAsync(string name, Func<Task> run)
-{
+    var started = Stopwatch.GetTimestamp();
     try
     {
-        await run();
-        Console.WriteLine($"PASS {name}");
-        return true;
+        await check.RunAsync();
+        Console.WriteLine($"PASS {check.Name} ({Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms)");
+        count++;
     }
     catch (Exception error)
     {
-        Console.Error.WriteLine($"FAIL {name} — {error}");
-        return false;
+        Console.Error.WriteLine($"FAIL {check.Name} ({Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms) — {error}");
+        return 1;
+    }
+}
+Console.WriteLine($"{count} checks passed.");
+return 0;
+
+// The case owns its resources. Always await its finally blocks, even after the deadline.
+internal sealed record Check(string Name, Func<CancellationToken, Task> Run)
+{
+    internal Check(Func<CancellationToken, Task> run) : this(run.Method.Name, run) { }
+    internal Check(Func<Task> run) : this(run.Method.Name, _ => run()) { }
+
+    internal async Task RunAsync()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try
+        {
+            await Run(deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException error) when (deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{Name} exceeded 30 seconds.", error);
+        }
     }
 }

@@ -13,7 +13,8 @@
     <form @onsubmit="() => Save(false)" @onsubmit:preventDefault>
         <div class="limit-fields">
             <label>名称<input required name="preset-name" maxlength="48" disabled="@(_selected is not null)" @bind="_name" placeholder="如深入审查"/></label>
-            <label>每轮请求<input type="number" name="preset-requests" min="2" max="32" @bind="_requests" placeholder="继承问答或编辑上限"/></label>
+            <label>每轮请求<input type="number" name="preset-requests" min="@ProviderCatalog.MinRequestLimit" max="@ProviderCatalog.MaxRequestLimit"
+                                        @bind="_requests" placeholder="继承问答或编辑上限"/></label>
         </div>
         <div class="default-level">
             <ChoiceMenu Css="preset-effort" Label="预设思考等级" Items="Levels" Selected="@_effort"

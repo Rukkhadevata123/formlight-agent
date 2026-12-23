@@ -6,7 +6,7 @@ namespace Formlight.Agent.Checks.Fixtures;
 
 internal static class DeskFixture
 {
-    internal static Task<WebOptions> ConfigureLocalAsync(WorkspaceFixture files, CancellationToken token = default)
+    internal static Task<WebOptions> ConfigureLocalAsync(WorkspaceFixture files, CancellationToken token)
     {
         Directory.CreateDirectory(files.First);
         return ConfigureAsync(files.Settings, token, "--root", files.First);
@@ -19,16 +19,15 @@ internal static class DeskFixture
         return options;
     }
 
-    internal static AgentDesk Open(WebOptions options, HttpMessageHandler transport)
+    internal static AgentDesk Open(WebOptions options, HttpMessageHandler transport, CancellationToken token)
     {
-        return new AgentDesk(options, transport, new Lifetime(), NullLogger<AgentDesk>.Instance);
+        return new AgentDesk(options, transport, new Lifetime(token), NullLogger<AgentDesk>.Instance);
     }
 
     // WatchAsync subscribes before yielding the current version. The condition may already be true.
     internal static async Task WaitAsync(AgentDesk desk, Func<bool> condition, CancellationToken token)
     {
-        using var timeout = token.CanBeCanceled ? null : new CancellationTokenSource(TimeSpan.FromSeconds(7));
-        await foreach (var _ in desk.Updates.WatchAsync(timeout?.Token ?? token))
+        await foreach (var _ in desk.Updates.WatchAsync(token))
         {
             if (condition())
                 return;
@@ -41,7 +40,7 @@ internal static class DeskFixture
         return WaitAsync(desk, () => desk.Current(id) is null, token);
     }
 
-    internal sealed class Lifetime(CancellationToken stopping = default) : IHostApplicationLifetime
+    internal sealed class Lifetime(CancellationToken stopping) : IHostApplicationLifetime
     {
         public CancellationToken ApplicationStarted => default;
         public CancellationToken ApplicationStopping => stopping;

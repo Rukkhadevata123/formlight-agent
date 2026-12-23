@@ -11,12 +11,12 @@ internal static class HarnessChecks
 {
     private const string Preference = "PREFER-EXACT-TEST-NAMES";
 
-    internal static async Task HarnessLayers()
+    internal static async Task HarnessLayers(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
+        files.PrepareFiles();
         var path = files.Settings;
-        var options = await ConfigureAsync(path, default, "--root", files.First, "--workspace", "other", files.Second);
+        var options = await ConfigureAsync(path, token, "--root", files.First, "--workspace", "other", files.Second);
         var catalog = options.Providers;
         var first = options.Workspaces.Find("local")!;
         var other = options.Workspaces.Find("other")!;
@@ -74,12 +74,12 @@ internal static class HarnessChecks
         catch (JsonException) { }
     }
 
-    internal static async Task HarnessAdmission()
+    internal static async Task HarnessAdmission(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
         var path = files.Settings;
-        var options = await ConfigureAsync(path, default, "--root", files.First);
+        var options = await ConfigureAsync(path, token, "--root", files.First);
         var root = options.Workspaces.Find("local")!;
         var catalog = options.Providers;
         var sample = string.Concat(Enumerable.Repeat(" alpha", 420));
@@ -106,10 +106,10 @@ internal static class HarnessChecks
                 return Task.CompletedTask;
             }
         };
-        await using var desk = Open(options, service);
+        await using var desk = Open(options, service, token);
         var choice = catalog.Choices().Single();
         var id = await desk.StartAsync(new("Inspect", "local", choice, false, null, null, false));
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         var turn = desk.Read(id, 1).Single();
         Expect(turn.Result is { Status: TurnStatus.Completed, Evidence: { Stalled: true, RepeatLimit: 1 } } &&
             service.Requests.Count == 3 && !service.Requests[2].TryGetProperty("tools", out _) &&
@@ -119,7 +119,7 @@ internal static class HarnessChecks
         Expect(ordinary.GetProperty("contextTruncated").GetBoolean(), "Item limit was ignored.");
 
         await desk.StartAsync(new("Read the skill", "local", choice, false, id, turn.TurnId, false));
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         var body = service.Requests[3].GetRawText();
         var priority = JsonElement.Parse(LastOutput(service.Requests[4].GetProperty("input")));
         Expect(priority.GetProperty("contextTruncated").GetBoolean() &&
@@ -134,7 +134,7 @@ internal static class HarnessChecks
         using var http = new HttpClient(cli);
         using var trace = new StringWriter();
         var code = await new AskCommand(http).RunAsync(["ask", "--settings", path, "--root", files.First, "Inspect"],
-            TextWriter.Null, trace, default);
+            TextWriter.Null, trace, token);
         var cliTurn = options.Home.Store.Latest().Single(t => t.ConversationId != id);
         Expect(code == 0 && trace.ToString().Contains("repeatLimit=4 (project)", StringComparison.Ordinal) &&
             cliTurn.Settings.SequenceEqual(second.Settings), "CLI and Web disagreed about the same directory.");
@@ -163,8 +163,7 @@ internal static class HarnessChecks
             using var turn = store.Begin(binding, prompt, resume: id, policy: policy with { AutoCompact = mode == "auto" });
             var service = new ResponseFixture(Answer("Checkpoint"), Answer("Done"));
             using var http = new HttpClient(service);
-            var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture",
-                maxInputTokens: 4096, maxOutputTokens: 1024);
+            var client = Client(http, maxInputTokens: 4096, maxOutputTokens: 1024);
             var result = await new AgentLoop(client, [], record: true).RunAsync(turn);
             if (mode == "overflow")
             {
@@ -208,7 +207,7 @@ internal static class HarnessChecks
         using (var summary = store.Begin(binding, "/compact", resume: id, policy: policy))
         {
             using var http = new HttpClient(new ResponseFixture(Answer("Summary.")));
-            var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
+            var client = Client(http);
             var result = await new AgentLoop(client, []).RunAsync(summary);
             Expect(result.Steps[0].Compaction!.RecentExchange.Length > 7000, "Expanded recent exchange ignored.");
         }

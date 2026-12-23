@@ -55,7 +55,7 @@ public sealed partial class ProviderCatalog
     /// <summary>Reserve at least one tool batch and one summary.</summary>
     public const int MinRequestLimit = 2;
     /// <summary>Bound the number of model calls in one turn, including the summary.</summary>
-    public const int MaxRequestLimit = 32;
+    public const int MaxRequestLimit = 48;
 
     private sealed record Profile(string Protocol, Uri Endpoint, string Model, int MaxRequests = DefaultRequests,
         int? MaxEditRequests = null,

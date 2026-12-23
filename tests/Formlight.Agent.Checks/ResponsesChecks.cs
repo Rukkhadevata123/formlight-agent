@@ -4,7 +4,6 @@ using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Tools.Local;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
@@ -233,12 +232,11 @@ internal static class ResponsesChecks
         }
     }
 
-    internal static async Task ChangedDiffIsEvidence()
+    internal static async Task ChangedDiffIsEvidence(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(CancellationToken.None);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(CancellationToken.None));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var path = Path.Combine(files.First, "changed.txt");
         File.WriteAllText(path, "before\n");
         var index = 0;
@@ -260,8 +258,8 @@ internal static class ResponsesChecks
             }
         };
         using var http = new HttpClient(fixture);
-        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
-        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 3).RunAsync("Inspect");
+        var client = Client(http);
+        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 3).RunAsync("Inspect", token);
         Expect(result.Status == TurnStatus.Completed && File.Exists(path) && File.ReadAllText(path) == "after\n" &&
             result.Steps[1].Exchanges.Single().Result.Status == ToolStatus.Failed,
             "An earlier preview deleted a subsequent edit.");
@@ -270,22 +268,21 @@ internal static class ResponsesChecks
             "The conflict must reach the model as uncommitted evidence.");
     }
 
-    internal static async Task LargePatchSummary()
+    internal static async Task LargePatchSummary(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         const string file = "large-change.txt";
         var line = string.Concat(Enumerable.Repeat("abc123 + large body ", 6000));
         var patch = $"*** Begin Patch\n*** Add File: {file}\n+{line}\n*** End Patch";
         var fixture = new ResponseFixture(ToolStream("preview", "apply_patch", JsonSerializer.Serialize(new { patch })),
             Answer("Preview only."));
         using var http = new HttpClient(fixture);
-        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture", maxInputTokens: 4096);
+        var client = Client(http, maxInputTokens: 4096);
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         using var turn = store.Begin(session.Target, "Preview.", editing: true);
-        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 2, record: true).RunAsync(turn);
+        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 2, record: true).RunAsync(turn, token);
         Expect(result.Status == TurnStatus.Completed && fixture.Requests.Count == 2, $"Summary over budget: {result.Error}");
         var summary = fixture.Requests[1].GetProperty("input").GetRawText();
         var saved = store.Latest().Single().Result.Steps[0].Exchanges.Single();
@@ -374,7 +371,7 @@ internal static class ResponsesChecks
         var answer = new string('x', 300_000);
         var large = new ResponseFixture(Answer(answer));
         using var largeHttp = new HttpClient(large);
-        var defaultClient = new ResponsesModelClient(largeHttp, new Uri("https://provider.invalid/api"), "dummy-fixture", "fixture");
+        var defaultClient = Client(largeHttp);
         var accepted = await new AgentLoop(defaultClient, []).RunAsync(new string('x', 96 * 1024 + 1));
         Expect(accepted.Status == TurnStatus.Completed && accepted.Steps.Single().Text == answer &&
             large.Requests.Single().GetProperty("max_output_tokens").GetInt32() == 128_000,
@@ -386,8 +383,7 @@ internal static class ResponsesChecks
             "Oversized context reached the model endpoint.");
         var near = new ResponseFixture(Answer("Enough evidence."));
         using var nearHttp = new HttpClient(near);
-        var constrained = new ResponsesModelClient(nearHttp, new("https://provider.invalid/api"), "dummy-fixture", "fixture",
-            maxInputTokens: 4096);
+        var constrained = Client(nearHttp, maxInputTokens: 4096);
         var close = await new AgentLoop(constrained, []).RunAsync(string.Concat(Enumerable.Repeat(" a", 3700)));
         Expect(close is { Status: TurnStatus.Completed, Diagnostics.Requests: [{ Input.EstimatedTokens: <= 4096 }] } &&
             Guidance(near.Requests.Single()).Contains("Limit tool output", StringComparison.Ordinal),
@@ -403,16 +399,14 @@ internal static class ResponsesChecks
         };
         var continued = new ResponseFixture(Start(1, "a") + Finish(1, call) + Completed(privateItem, call));
         using var continuedHttp = new HttpClient(continued);
-        var client = new ResponsesModelClient(continuedHttp, new Uri("https://provider.invalid/api"), "dummy-fixture",
-            "fixture", maxInputTokens: 4096);
+        var client = Client(continuedHttp, maxInputTokens: 4096);
         var reader = new RecordingReader();
         var interrupted = await new AgentLoop(client, [reader]).RunAsync("Check first.");
         Expect(interrupted.Status == TurnStatus.InvalidResponse && interrupted.RequestNumber == 2 &&
             interrupted.Error!.Contains("4096 tokens", StringComparison.Ordinal) && reader.Started is ["first"] &&
             continued.Requests.Count == 1, "Continuation escaped the input budget or replayed a tool.");
 
-        var small = new ResponsesModelClient(http, new Uri("https://provider.invalid/api"), "dummy-fixture", "fixture",
-            maxInputTokens: 5);
+        var small = Client(http, maxInputTokens: 5);
         var tooSmall = await new AgentLoop(small, [new RecordingReader()]).RunAsync("ok");
         Expect(tooSmall.Status == TurnStatus.InvalidResponse && fixture.Requests.Count == 0,
             "Input budget ignored instructions and schemas.");

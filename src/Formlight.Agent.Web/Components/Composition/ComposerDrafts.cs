@@ -31,6 +31,21 @@ internal sealed record ComposerDraft(DraftText Message, DraftAttachments Attachm
 {
     internal static ComposerDraft Empty { get; } = new(DraftText.Empty, DraftAttachments.Empty);
 
+    internal ComposerDraft Append(string text)
+    {
+        return this with { Message = new(Message.Length == 0 ? text : $"{Message.Text}\n\n{text}") };
+    }
+
+    internal ComposerDraft? Restore(string text, ReviewTarget? review, bool editing = false)
+    {
+        var mode = review is not null ? DraftMode.Review : editing ? DraftMode.Edit : DraftMode.Ask;
+        if (Message.Length != 0 || !Attachments.IsEmpty)
+            return Mode == mode && Target == review && !Message.Aside && !Message.Compact ? Append(text) : null;
+
+        var scope = review?.Commit is not null ? "commit" : review?.Branch is not null ? "base" : "working";
+        return new(new(text), DraftAttachments.Empty, mode, scope, review?.Commit ?? review?.Branch ?? "");
+    }
+
     internal ReviewTarget? Target => Mode != DraftMode.Review ? null : Scope switch
     {
         "commit" => new(Commit: Reference.Trim()),

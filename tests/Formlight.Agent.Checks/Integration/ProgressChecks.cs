@@ -1,25 +1,22 @@
 using Formlight.Agent.Core;
-using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Tools.Local;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks.Integration;
 
 internal static class ProgressChecks
 {
-    internal static async Task RepeatedReads()
+    internal static async Task RepeatedReads(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var store = new ConversationStore(files.History);
         foreach (var correct in new[] { false, true })
         {
             using var turn = store.Begin(session.Target, "Inspect guide.txt");
             var id = turn.Snapshot.TurnId;
-            var clock = new DeadlineChecks.ManualClock();
+            var clock = new ManualClock();
             var index = 0;
             var fixture = new ResponseFixture
             {
@@ -58,7 +55,7 @@ internal static class ProgressChecks
                 }
             };
             using var http = new HttpClient(fixture);
-            var model = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "test");
+            var model = Client(http, model: "test");
             var loop = new AgentLoop(model, WorkspaceTools.Create(session), 8, new(45), clock);
             loop.Progress += (number, _) =>
             {
@@ -68,7 +65,7 @@ internal static class ProgressChecks
                     Expect(turn.Steer(id, "Read notes"), "Correction arrived too late.");
                 }
             };
-            var result = await loop.RunAsync(turn);
+            var result = await loop.RunAsync(turn, token);
             Expect(result.Status == TurnStatus.Completed && result.RequestNumber == (correct ? 5 : 4) &&
                 result.Evidence?.Stalled == !correct, "Unexpected stop after repeated reads.");
             foreach (var (n, body) in fixture.Requests.Index())
@@ -87,8 +84,7 @@ internal static class ProgressChecks
     internal static async Task FailedChecksAsync(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(token);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(token));
+        await using var host = await files.OpenHostAsync(token);
         await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var call = 0;
         var fixture = new ResponseFixture
@@ -110,7 +106,7 @@ internal static class ProgressChecks
             }
         };
         using var http = new HttpClient(fixture);
-        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "test");
+        var client = Client(http, model: "test");
         using var turn = new ConversationStore(files.History).Begin(session.Target, "Run the check.", editing: true);
         var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 12).RunAsync(turn, token);
         Expect(result is { RequestNumber: 5, Status: TurnStatus.Completed, Evidence: { Stalled: true, Failed: 1, Passed: 0 } } &&

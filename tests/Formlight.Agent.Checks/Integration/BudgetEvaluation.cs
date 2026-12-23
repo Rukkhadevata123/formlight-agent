@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
-using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
 using static Formlight.Agent.Checks.Fixtures.DeskFixture;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
@@ -50,7 +49,7 @@ internal static class BudgetEvaluation
             }
         };
         using var http = new HttpClient(fixture);
-        var model = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
+        var model = Client(http);
         var result = await new AgentLoop(model, [reader], limit).RunAsync("Review all findings.", token);
         var expected = Math.Min(required, limit - 2);
         var diagnostics = result.Diagnostics!;
@@ -159,7 +158,7 @@ internal static class BudgetEvaluation
                     JsonSerializer.Serialize(new { path = "guide.txt", start_line = line, end_line = line }));
             }
         };
-        await using var desk = Open(options, web);
+        await using var desk = Open(options, web, token);
         foreach (var (editing, expected) in new[] { (true, 9), (false, 4) })
         {
             line = 0;

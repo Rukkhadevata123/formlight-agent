@@ -8,11 +8,11 @@ namespace Formlight.Agent.Checks;
 
 internal static class ModelChecks
 {
-    internal static async Task Discovery()
+    internal static async Task Discovery(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         var path = files.Settings;
-        var catalog = (await ConfigureAsync(path, default)).Providers;
+        var catalog = (await ConfigureAsync(path, token)).Providers;
         var primary = catalog.Choices().Single();
         catalog.ConfigureModel(primary, "small", "", null);
         catalog.ConfigureModel(primary, "manual", "", null);
@@ -33,7 +33,7 @@ internal static class ModelChecks
             }
         };
         using var http = new HttpClient(service);
-        var listing = await catalog.RefreshAsync(primary, http, default);
+        var listing = await catalog.RefreshAsync(primary, http, token);
         var large = catalog.SelectProvider("fixture", null)!;
         Expect(large is
         {
@@ -48,7 +48,7 @@ internal static class ModelChecks
         stage++;
         try
         {
-            await catalog.RefreshAsync(large, http, default);
+            await catalog.RefreshAsync(large, http, token);
             throw new InvalidOperationException("Accepted a broken refresh.");
         }
         catch (InvalidDataException e)
@@ -57,35 +57,35 @@ internal static class ModelChecks
                 new ProviderCatalog(path).CachedDirectory("fixture")?.Models.Count == 3, "Offline cache lost or key leaked.");
         }
         stage++;
-        await catalog.RefreshAsync(large, http, default);
+        await catalog.RefreshAsync(large, http, token);
         var current = new ProviderCatalog(path);
         var unavailable = current.SelectProvider("fixture", null)!;
         Expect(unavailable.Problem is not null && current.SelectProvider("fixture", null, "manual")?.Problem is null,
             "An unlisted manual model was retired or a removed model was silently replaced.");
         try
         {
-            await current.ConnectAsync(unavailable, http, false, default);
+            await current.ConnectAsync(unavailable, http, false, token);
             throw new InvalidOperationException("Removed model admitted.");
         }
         catch (InvalidDataException) { }
         Expect(service.Requests.Count == 0, "Discovery submitted a prompt.");
     }
 
-    internal static async Task PresetsAndCosts()
+    internal static async Task PresetsAndCosts(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
         var path = files.Settings;
-        var options = await ConfigureAsync(path, default, "--root", files.First);
+        var options = await ConfigureAsync(path, token, "--root", files.First);
         var catalog = options.Providers;
         var rates = new TokenRates("USD", 2, 10, 1);
         catalog.ConfigureModel(catalog.Choices().Single(), "test", "low,high", "low",
             settings: new(new(1048576, 128000, "text", true, true), new(64000, 8000), rates));
         var model = catalog.Choices().Single();
         Expect(model.MaxInputTokens == 56000, "Custom window ignored.");
-        catalog.SetPreset(model, "审查", new("high", 1048576, 128000, 11));
+        catalog.SetPreset(model, "审查", new("high", 1048576, 128000, 48));
         var review = new ProviderCatalog(path).SelectProvider("fixture", null, "test", "审查")!;
-        Expect(review.MaxInputTokens == 920576 && review.MaxOutputTokens == 128000 && review.RequestLimit(true) == 11 &&
+        Expect(review.MaxInputTokens == 920576 && review.MaxOutputTokens == 128000 && review.RequestLimit(true) == 48 &&
             catalog.SelectProvider(null, review.Label) == review && catalog.SelectProvider(null, null, "test", "unknown") is null,
             "Preset selection did not round-trip.");
         var priced = UsageAnswer(new
@@ -104,13 +104,13 @@ internal static class ModelChecks
             cost_currency = "CNY"
         });
         var service = new ResponseFixture(priced, reported, Answer("Unknown"));
-        await using var desk = Open(options, service);
+        await using var desk = Open(options, service, token);
         var id = await desk.StartAsync(new("Inspect", "local", review, true, null, null, false));
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         var first = desk.Read(id, 1).Single();
         Expect(first.Result is
         {
-            Diagnostics: { Limit: 11, Requests: [{ Input.InputLimit: 920576 }] },
+            Diagnostics: { Limit: 48, Requests: [{ Input.InputLimit: 920576 }] },
             Steps: [{ Usage.Cost: { Total: 0.00245m, Cache: 0.0003m, Reported: false } }]
         },
             $"Unexpected estimated cost: {first.Result.Steps.FirstOrDefault()?.Usage?.Cost}");
@@ -118,8 +118,8 @@ internal static class ModelChecks
         using var http = new HttpClient(cliService);
         using var trace = new StringWriter();
         var code = await new AskCommand(http).RunAsync(["edit", "--settings", path, "--root", files.First, "--provider",
-            "fixture", "--model", "test", "--preset", "审查", "Inspect"], TextWriter.Null, trace, default);
-        Expect(code == 0 && trace.ToString().Contains("Request limit 11", StringComparison.Ordinal) &&
+            "fixture", "--model", "test", "--preset", "审查", "Inspect"], TextWriter.Null, trace, token);
+        Expect(code == 0 && trace.ToString().Contains("Request limit 48", StringComparison.Ordinal) &&
             trace.ToString().Contains("USD", StringComparison.Ordinal), $"CLI preset or price lost: {trace}");
         foreach (var body in new[] { cliService.Requests.Single(), service.Requests.Single() })
         {
@@ -141,7 +141,7 @@ internal static class ModelChecks
             "Incomplete cache counters or rates counted as free.");
         catalog.SetPreset(review, "审查", null);
         Expect(catalog.SelectProvider(null, review.Label) is null, "Preset removal silently chose another model.");
-        foreach (var invalid in new ModelPreset[] { new(Window: 1048577), new(Output: 0), new(Requests: 33), new("bogus") })
+        foreach (var invalid in new ModelPreset[] { new(Window: 1048577), new(Output: 0), new(Requests: 49), new("bogus") })
         {
             try
             {
@@ -153,7 +153,7 @@ internal static class ModelChecks
         catalog.ConfigureModel(model, "limited", "", null, settings: new(new(Tools: false)));
         try
         {
-            await catalog.ConnectAsync(catalog.SelectProvider("fixture", null, "limited")!, http, false, default);
+            await catalog.ConnectAsync(catalog.SelectProvider("fixture", null, "limited")!, http, false, token);
             throw new InvalidOperationException("Explicit lack of tool support was ignored.");
         }
         catch (InvalidDataException) { }
@@ -161,7 +161,7 @@ internal static class ModelChecks
         async Task<TurnRecord> ContinueAsync(TurnRecord previous)
         {
             await desk.StartAsync(new("Next", "local", review, false, id, previous.TurnId, false));
-            await FinishedAsync(desk, id, default);
+            await FinishedAsync(desk, id, token);
             return desk.Read(id, 1).Single();
         }
     }

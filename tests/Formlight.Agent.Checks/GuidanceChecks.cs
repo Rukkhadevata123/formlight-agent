@@ -44,9 +44,9 @@ internal static class GuidanceChecks
     }
 
     private static Task<(TurnRecord Record, string Trace)> Ask(string settings, string root,
-        ResponseFixture fixture, Guid? resume = null, string question = "Inspect this build.")
+        ResponseFixture fixture, CancellationToken token, Guid? resume = null, string question = "Inspect this build.")
     {
-        return Ask(settings, ["--root", root], fixture, default, resume, question);
+        return Ask(settings, ["--root", root], fixture, token, resume, question);
     }
 
     private static async Task<(TurnRecord Record, string Trace)> Ask(string settings, string[] workspace,
@@ -123,24 +123,24 @@ internal static class GuidanceChecks
         return turn;
     }
 
-    internal static async Task ProjectGuidance()
+    internal static async Task ProjectGuidance(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
+        files.PrepareFiles();
         var settings = Profile(files);
-        var turn = await ProjectAsync(files, settings, ["--root", files.First], default);
+        var turn = await ProjectAsync(files, settings, ["--root", files.First], token);
         var other = new ResponseFixture(ToolStream("skill", "read_skill", Open), Answer("Done."));
-        await Ask(settings, files.Second, other);
+        await Ask(settings, files.Second, other, token);
         Expect(other.Requests[1].GetRawText().Contains("second-msbuild", StringComparison.Ordinal) &&
             LastOutput(other.Requests[1].GetProperty("input")).Contains("SECOND-BODY", StringComparison.Ordinal) &&
             !other.Requests[1].GetRawText().Contains("ninja", StringComparison.Ordinal), "Workspace switch reused a skill.");
         var follow = new ResponseFixture(Answer("Resumed."));
-        await Ask(settings, files.First, follow, turn.ConversationId);
+        await Ask(settings, files.First, follow, token, turn.ConversationId);
         var body = follow.Requests.Single().GetRawText();
         Expect(body.Contains("reloaded-ninja", StringComparison.Ordinal) && !body.Contains("first-ninja", StringComparison.Ordinal) &&
             !body.Contains("FIRST-", StringComparison.Ordinal), "Stale skill content in resumed request.");
         var compact = new ResponseFixture(Answer("Checkpoint."));
-        await Ask(settings, files.First, compact, turn.ConversationId, "/compact");
+        await Ask(settings, files.First, compact, token, turn.ConversationId, "/compact");
         Expect(!compact.Requests.Single().GetRawText().Contains("ninja", StringComparison.Ordinal) &&
             !compact.Requests.Single().GetRawText().Contains("global-test-rule", StringComparison.Ordinal),
             "A checkpoint loaded guidance.");
@@ -152,7 +152,7 @@ internal static class GuidanceChecks
             "--minimcp-config", config], token);
     }
 
-    internal static async Task SkillBoundaries()
+    internal static async Task SkillBoundaries(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
@@ -185,7 +185,7 @@ internal static class GuidanceChecks
             ToolStream("skill", "read_skill", Open), batch,
             ToolStream("nested", "read_skill", """{"name":"build","file":"nested/SKILL.md"}"""),
             ToolStream("other", "read_skill", """{"name":"nested","file":"private.md"}"""), Answer("Done."));
-        var (turn, _) = await Ask(settings, files.First, service);
+        var (turn, _) = await Ask(settings, files.First, service, token);
         Expect(service.Requests[0].GetRawText().Contains("global/lazy", StringComparison.Ordinal) &&
             !service.Requests[0].GetRawText().Contains("DO-NOT-LOAD", StringComparison.Ordinal),
             "A malformed unselected body affected front matter discovery.");
@@ -204,11 +204,11 @@ internal static class GuidanceChecks
                 return Task.CompletedTask;
             }
         };
-        await Ask(settings, files.First, replaced, turn.ConversationId);
+        await Ask(settings, files.First, replaced, token, turn.ConversationId);
         Expect(!replaced.Requests.Last().GetRawText().Contains("FORBIDDEN", StringComparison.Ordinal), "Replaced skill read.");
     }
 
-    internal static async Task SkillPages()
+    internal static async Task SkillPages(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
@@ -234,18 +234,18 @@ internal static class GuidanceChecks
                 return Answer("Verified.");
             }
         };
-        var (turn, _) = await Ask(settings, files.First, service);
+        var (turn, _) = await Ask(settings, files.First, service, token);
         var parts = turn.Result.Diagnostics!.Requests[2].Input!.Parts.Where(p => p.Origin == "global/build/SKILL.md").ToArray();
         Expect(parts.Length == 2 && parts[0].Note is not null &&
             turn.Result.Recording!.Requests.SelectMany(r => r.Excerpts).All(e => !e.Text.Contains("UNIQUE-PAGE", StringComparison.Ordinal)),
             "Skill paging lost the source or copied a reference into recording.");
         var next = new ResponseFixture(Answer("Resumed."));
-        await Ask(settings, files.First, next, turn.ConversationId);
+        await Ask(settings, files.First, next, token, turn.ConversationId);
         Expect(!next.Requests.Single().GetRawText().Contains("UNIQUE-PAGE", StringComparison.Ordinal),
             "A skill page escaped its turn.");
     }
 
-    internal static async Task GuidanceBudget()
+    internal static async Task GuidanceBudget(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
@@ -254,7 +254,7 @@ internal static class GuidanceChecks
         for (var i = 0; i < 40; i++)
             Skill(Path.Combine(files.First, ".agents"), $"check-{i:00}", new string('x', 600), "OMITTED-BODY");
         var service = new ResponseFixture(ToolStream("missing", "read_skill", """{"name":"check-39"}"""), Answer("OK"));
-        var (turn, _) = await Ask(settings, files.First, service);
+        var (turn, _) = await Ask(settings, files.First, service, token);
         var sent = turn.Result.Diagnostics!.Requests[0].Input!;
         var index = sent.Parts.Single(p => p.Origin == "skill index");
         Expect(index.Tokens is > 0 and < 450 && index.Note!.Contains("省略", StringComparison.Ordinal) &&

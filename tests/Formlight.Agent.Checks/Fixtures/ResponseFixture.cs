@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Formlight.Agent.Models;
 
 namespace Formlight.Agent.Checks.Fixtures;
 
@@ -18,14 +19,14 @@ internal sealed class ResponseGate(int index = 0)
         return _release.Task.WaitAsync(token);
     }
 
-    internal Task WaitAsync(CancellationToken token = default)
+    internal Task WaitAsync(CancellationToken token)
     {
         return _ready.Task.WaitAsync(TimeSpan.FromSeconds(6), token);
     }
 
     internal void Release()
     {
-        _release.SetResult();
+        _release.TrySetResult();
     }
 }
 
@@ -69,6 +70,12 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
             Content = StreamingContent?.Invoke() ?? new StringContent(Respond?.Invoke(payload) ?? streams[index], Encoding.UTF8,
                 Status == HttpStatusCode.OK ? "text/event-stream" : "application/json")
         };
+    }
+
+    internal static ResponsesModelClient Client(HttpClient http, int maxInputTokens = TokenLimits.DefaultInput,
+        int maxOutputTokens = TokenLimits.MaxOutput, string model = "fixture")
+    {
+        return new(http, new("https://provider.invalid/api"), "dummy-fixture", model, maxOutputTokens, maxInputTokens: maxInputTokens);
     }
 
     internal static string Guidance(JsonElement request)

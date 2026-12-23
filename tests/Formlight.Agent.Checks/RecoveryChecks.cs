@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
+using Formlight.Agent.Web.Components.Transcript;
 using Formlight.Agent.Web.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using static Formlight.Agent.Checks.Fixtures.DeskFixture;
@@ -12,15 +13,17 @@ internal static class RecoveryChecks
 {
     private static readonly WorkspaceBinding Target = new("sample", "main", "test", null, "local", "folder");
 
-    internal static async Task FailedAdmission()
+    internal static async Task FailedAdmission(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        var options = await ConfigureLocalAsync(files);
+        var options = await ConfigureLocalAsync(files, token);
         var choice = options.Providers.Choices().Single();
-        var transport = new ResponseFixture(Answer("Ready"), Answer("Continued"));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        var token = timeout.Token;
-        await using var desk = new AgentDesk(options, transport, new Lifetime(), NullLogger<AgentDesk>.Instance,
+        var gate = new ResponseGate(index: 2);
+        var transport = new ResponseFixture(Answer("Ready"), Answer("Continued"), Answer("Queue"))
+        {
+            BeforeResponse = gate.BeforeResponse
+        };
+        await using var desk = new AgentDesk(options, transport, new Lifetime(token), NullLogger<AgentDesk>.Instance,
             (turn, _, _) => turn.Prompt == "fail" ? throw new IOException("binding failure") : null);
         Guid? id = null;
         Guid? expected = null;
@@ -48,6 +51,16 @@ internal static class RecoveryChecks
             expected = latest.TurnId;
         }
         Expect(transport.Requests.Count == 2, "Failed admissions reached the provider.");
+
+        var thread = await desk.StartAsync(new("queue", "local", choice, false, id, expected, false));
+        await gate.WaitAsync(token);
+        Expect(desk.Queue(thread, desk.Current(thread)!.Turn.TurnId, "fail"), "Could not queue successor.");
+        gate.Release();
+        await FinishedAsync(desk, thread, token);
+        var successor = options.Home.Store.Latest().Single();
+        Expect(successor is { Sequence: 6, Prompt: "fail" } && new TurnDetails(successor).UnsentSuccessor &&
+            desk.Threads().Single().LastTurn == successor.TurnId && transport.Requests.Count == 3,
+            "Lost unsent successor after binding failed or sent it twice.");
     }
 
     internal static async Task ReadCheckpoints()

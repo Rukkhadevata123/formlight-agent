@@ -63,7 +63,16 @@ internal static class PresentationChecks
             "An older submission cleared a newer draft or left a sent attachment.");
         drafts.Sent(key, drafts[key]);
         Expect(drafts[key] == ComposerDraft.Empty, "Successful review leaked its settings into the next turn.");
+        var branch = new ReviewTarget(Branch: "main");
+        var restored = drafts[key].Restore("check", branch)!;
+        Expect(restored.Target == branch && restored.Restore("again", branch)?.Message.Text == "check\n\nagain" &&
+            restored.Restore("unrelated", null) is null && submitted.Restore("branch", branch) is null &&
+            drafts[key].Restore("commit", submitted.Target)?.Target == submitted.Target,
+            "Recovered a review into a different scope or changed the comparison.");
         drafts[key] = submitted with { Mode = DraftMode.Edit };
+        Expect(drafts[key].Restore("review", branch) is null && drafts[key].Restore("ask", null) is null &&
+            ComposerDraft.Empty.Restore("edit", null, editing: true)?.Mode == DraftMode.Edit,
+            "Restore changed the intended tool permissions.");
         Expect(drafts[key].Target is null, "An edit retained review tools.");
         drafts.Clear(key);
         Expect(drafts[key].Message == DraftText.Empty && Utf16Text.Shorten("a🌅b", 2) == "a…" &&
@@ -77,20 +86,20 @@ internal static class PresentationChecks
         }
     }
 
-    internal static async Task EarlierHistory()
+    internal static async Task EarlierHistory(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        var options = await ConfigureLocalAsync(files);
+        var options = await ConfigureLocalAsync(files, token);
         var choice = options.Providers.Choices().Single();
         var fixture = new ResponseFixture(ResponseFixture.Answer("one"), ResponseFixture.Answer("two"), ResponseFixture.Answer("three"));
-        await using var desk = Open(options, fixture);
+        await using var desk = Open(options, fixture, token);
         var id = await desk.StartAsync(new("first", "local", choice, false, null, null, false, Record: true));
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         var first = desk.Threads().Single();
         foreach (var text in new[] { "second", "third" })
         {
             await desk.StartAsync(new(text, "local", choice, false, id, desk.Threads().Single().LastTurn, false));
-            await FinishedAsync(desk, id, default);
+            await FinishedAsync(desk, id, token);
         }
         var current = desk.Threads().Single();
         Expect(desk.ReadEarlier(first, 3, 2) is null && desk.ReadEarlier(current, 3, 1) is [{ Sequence: 2 }] &&

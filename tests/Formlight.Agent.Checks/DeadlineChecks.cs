@@ -7,13 +7,13 @@ namespace Formlight.Agent.Checks;
 
 internal static class DeadlineChecks
 {
-    internal static async Task ProviderTimeout()
+    internal static async Task ProviderTimeout(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
         Directory.CreateDirectory(files.Second);
         var path = files.Settings;
-        var options = await ConfigureAsync(path, default, "--root", files.First);
+        var options = await ConfigureAsync(path, token, "--root", files.First);
         var original = options.Providers.Choices().Single();
         options.Providers.SetLimits(original, original.MaxInputTokens, original.MaxOutputTokens, new(30, 20, 1),
             original.MaxRequests, original.MaxEditRequests);
@@ -23,7 +23,7 @@ internal static class DeadlineChecks
             return new ResponseFixture("unreachable") { BeforeResponse = (_, token) => Task.Delay(Timeout.Infinite, token) };
         }
         var web = Stall();
-        await using var desk = Open(options, web);
+        await using var desk = Open(options, web, token);
         var id = await desk.StartAsync(new("ask", "local", configured, false, null, null, false));
         var turn = desk.Current(id)!.Turn;
         Expect(desk.Queue(id, turn.TurnId, "wait"), "Could not queue during a model request.");
@@ -31,24 +31,24 @@ internal static class DeadlineChecks
         using var http = new HttpClient(cli);
         using var error = new StringWriter();
         var code = await new AskCommand(http).RunAsync(["ask", "--settings", path, "--root", files.Second, "ask"],
-            TextWriter.Null, error, default);
-        await FinishedAsync(desk, id, default);
+            TextWriter.Null, error, token);
+        await FinishedAsync(desk, id, token);
         Expect(code == 1 && error.ToString().Contains("StreamIdle (1s)", StringComparison.Ordinal) &&
             web.Requests.Count == 1 && cli.Requests.Count == 1 && desk.Read(id, 2) is
             [{ Result.StopReason: StopReason.StreamIdle, Result.TimeoutSeconds: 1, FollowUps: [{ Text: "wait" }] }],
             "Web and CLI did not enforce the same idle budget, or replayed after a stall.");
     }
 
-    internal static async Task Deadlines()
+    internal static async Task Deadlines(CancellationToken token)
     {
-        await CheckAsync(new(), null);
-        await CheckAsync(new(200, 500, 100), StopReason.TurnTimeout);
-        await CheckAsync(new(500, 200, 100), StopReason.RequestTimeout);
-        await CheckAsync(new(500, 500, 100), StopReason.StreamIdle);
-        await CheckAsync(new(), StopReason.HostShutdown);
-        await CheckAsync(new(), StopReason.User);
-        await CheckAsync(new(), StopReason.TransportTimeout);
-        await CheckAsync(new(120, 115, 100), StopReason.StreamIdle);
+        await CheckAsync(token, new(), null);
+        await CheckAsync(token, new(200, 500, 100), StopReason.TurnTimeout);
+        await CheckAsync(token, new(500, 200, 100), StopReason.RequestTimeout);
+        await CheckAsync(token, new(500, 500, 100), StopReason.StreamIdle);
+        await CheckAsync(token, new(), StopReason.HostShutdown);
+        await CheckAsync(token, new(), StopReason.User);
+        await CheckAsync(token, new(), StopReason.TransportTimeout);
+        await CheckAsync(token, new(120, 115, 100), StopReason.StreamIdle);
         await InspectionDeadlineAsync(shutdown: true);
         await InspectionDeadlineAsync(shutdown: false);
     }
@@ -82,11 +82,11 @@ internal static class DeadlineChecks
         }, "An expired optional inspection replaced the answer or dropped the queue.");
     }
 
-    private static async Task CheckAsync(TimeLimits limits, StopReason? expected)
+    private static async Task CheckAsync(CancellationToken token, TimeLimits limits, StopReason? expected)
     {
         using var files = new WorkspaceFixture();
         var store = new ConversationStore(files.History);
-        using var stop = new CancellationTokenSource();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var turn = store.Begin(new("sample", "main", null, null, "test"), "Inspect.");
         var clock = new ManualClock();
         var model = new Stream(clock, stop, expected);
@@ -151,66 +151,6 @@ internal static class DeadlineChecks
             if (scenario is not null)
                 await Task.Delay(Timeout.Infinite, cancellationToken);
             yield return new ResponseCompleted();
-        }
-    }
-
-    // The script advances only one-shot timers, synchronously between stream events.
-    internal sealed class ManualClock : TimeProvider
-    {
-        private readonly List<Alarm> _alarms = [];
-        private TimeSpan _now;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp()
-        {
-            return _now.Ticks;
-        }
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            var timer = new Alarm(this, callback, state);
-            timer.Change(dueTime, period);
-            _alarms.Add(timer);
-            return timer;
-        }
-
-        internal void Advance(int seconds)
-        {
-            _now += TimeSpan.FromSeconds(seconds);
-            foreach (var alarm in _alarms.ToArray())
-                alarm.Fire(_now);
-        }
-
-        private sealed class Alarm(ManualClock clock, TimerCallback callback, object? state) : ITimer
-        {
-            private TimeSpan? _due;
-
-            public bool Change(TimeSpan dueTime, TimeSpan period)
-            {
-                Expect(period == Timeout.InfiniteTimeSpan, "Expected a one-shot timer.");
-                _due = dueTime == Timeout.InfiniteTimeSpan ? null : clock._now + dueTime;
-                return true;
-            }
-
-            internal void Fire(TimeSpan now)
-            {
-                if (_due <= now)
-                {
-                    _due = null;
-                    callback(state);
-                }
-            }
-
-            public void Dispose()
-            {
-                _due = null;
-            }
-
-            public ValueTask DisposeAsync()
-            {
-                Dispose();
-                return ValueTask.CompletedTask;
-            }
         }
     }
 }

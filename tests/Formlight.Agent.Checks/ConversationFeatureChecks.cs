@@ -9,11 +9,11 @@ namespace Formlight.Agent.Checks;
 
 internal static class ConversationFeatureChecks
 {
-    internal static async Task AsideIsolation()
+    internal static async Task AsideIsolation(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         var path = files.Settings;
-        var options = await ConfigureLocalAsync(files);
+        var options = await ConfigureLocalAsync(files, token);
         var choice = options.Providers.Choices().Single();
         var gate = new ResponseGate();
         var charged = UsageAnswer(new
@@ -28,15 +28,15 @@ internal static class ConversationFeatureChecks
         {
             BeforeResponse = gate.BeforeResponse
         };
-        await using var desk = Open(options, transport);
+        await using var desk = Open(options, transport, token);
         var id = await desk.StartAsync(new("MAIN-QUESTION", "local", choice, true, null, null, false));
-        await gate.WaitAsync();
+        await gate.WaitAsync(token);
         var turn = desk.Current(id)!.Turn.TurnId;
         Expect(SideQuestion.Parse(" /btw  为什么 ") == "为什么" && SideQuestion.Parse("/btwice") is null &&
             !desk.Queue(id, turn, "/btw private") && !desk.Interrupt(id, turn, "/btw private") &&
             desk.Queue(id, turn, "QUEUED"), "Aside parsing or queue setup failed.");
         var before = JsonSerializer.Serialize(desk.Read(id, 1));
-        var reply = await desk.AskAsideAsync(id, turn, choice, "SIDE-QUESTION", null, default);
+        var reply = await desk.AskAsideAsync(id, turn, choice, "SIDE-QUESTION", null, token);
         var wire = transport.Requests[1].GetRawText();
         var users = transport.Requests[1].GetProperty("input").EnumerateArray()
             .Where(part => part.TryGetProperty("role", out var role) && role.ValueEquals("user"))
@@ -50,7 +50,7 @@ internal static class ConversationFeatureChecks
             !wire.Contains("QUEUED", StringComparison.Ordinal) && JsonSerializer.Serialize(desk.Read(id, 1)) == before &&
             desk.Current(id)!.Turn.FollowUps.Length == 1, "Aside modified or leaked the running turn.");
         gate.Release();
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         Expect(desk.Read(id, 3) is [{ Answer: "MAIN-ANSWER", Instructions.IsEmpty: true },
         { FromQueue: true, Prompt: "QUEUED", PriorCosts: { Missing: 1, Totals.IsEmpty: true } }] && transport.Requests.Count == 3 &&
             !transport.Requests[2].GetRawText().Contains("SIDE-", StringComparison.Ordinal), "Aside entered main usage or history.");
@@ -59,17 +59,17 @@ internal static class ConversationFeatureChecks
         using var output = new StringWriter();
         using var trace = new StringWriter();
         var exit = await new AskCommand(http).RunAsync(["ask", "--settings", path, "--resume", id.ToString(),
-            "/btw Explain."], output, trace, default);
+            "/btw Explain."], output, trace, token);
         Expect(exit == 0 && output.ToString().Trim() == "CLI-ASIDE" &&
             trace.ToString().Contains("Aside cost unknown", StringComparison.Ordinal) &&
             options.Home.Store.Recent(id).Count() == 2, "CLI aside was not separate.");
     }
 
-    internal static async Task BranchAndQuote()
+    internal static async Task BranchAndQuote(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         var path = files.Settings;
-        var options = await ConfigureLocalAsync(files);
+        var options = await ConfigureLocalAsync(files, token);
         var choice = options.Providers.Choices().Single();
         var store = options.Home.Store;
         const string patch = """{"patch":"*** Begin Patch\n*** Add File: fork.txt\n+pending\n*** End Patch\n"}""";
@@ -86,9 +86,9 @@ internal static class ConversationFeatureChecks
                 _ => throw new InvalidOperationException("Unexpected request.")
             }
         };
-        await using var desk = Open(options, transport);
+        await using var desk = Open(options, transport, token);
         var id = await desk.StartAsync(new("ORIGINAL-FIRST", "local", choice, true, null, null, false, Record: true));
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         var first = store.At(id, 1);
         var preview = first.Result.Steps[0].Exchanges.Single().Result.OutputId!.Value.ToString();
         var quote = ConversationQuote.Select(first, true, 6, 15);
@@ -99,7 +99,7 @@ internal static class ConversationFeatureChecks
         Reject(() => store.VerifyQuote(quote, id));
         Reject(() => store.Fork(first.Location with { TurnId = Guid.NewGuid() }));
         await desk.StartAsync(new("ORIGINAL-NEXT", "local", choice, false, id, first.TurnId, false));
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         var original = JsonSerializer.Serialize(desk.Read(id, 2));
         var branch = desk.Fork(first.Location);
         var inherited = store.At(branch, 1);
@@ -111,7 +111,7 @@ internal static class ConversationFeatureChecks
             } &&
             !JsonSerializer.Serialize(inherited).Contains(preview, StringComparison.Ordinal), "Fork inherited live state.");
         await desk.StartAsync(new("continue", "local", choice, false, branch, inherited.TurnId, false));
-        await FinishedAsync(desk, branch, default);
+        await FinishedAsync(desk, branch, token);
         var continued = transport.Requests[3].GetRawText();
         Expect(continued.Contains("ORIGINAL-FIRST", StringComparison.Ordinal) && continued.Contains("ONLY-THIS", StringComparison.Ordinal) &&
             !continued.Contains("ORIGINAL-NEXT", StringComparison.Ordinal) && !continued.Contains(preview, StringComparison.Ordinal) &&
@@ -120,7 +120,7 @@ internal static class ConversationFeatureChecks
 
         var cited = await desk.StartAsync(new("explain", "local", choice, false, null, null, false, Record: true,
             Inputs: new() { Quotes = [quote] }));
-        await FinishedAsync(desk, cited, default);
+        await FinishedAsync(desk, cited, token);
         var request = transport.Requests[4].GetRawText();
         Expect(request.Contains("ONLY-THIS", StringComparison.Ordinal) && !request.Contains("right", StringComparison.Ordinal) &&
             !request.Contains("ORIGINAL-FIRST", StringComparison.Ordinal) &&
@@ -131,17 +131,17 @@ internal static class ConversationFeatureChecks
         Expect(new AgentHome(path).Store.At(branch, 1).Answer == inherited.Answer, "Fork depended on deleted source.");
     }
 
-    internal static async Task ExplicitMemory()
+    internal static async Task ExplicitMemory(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
+        files.PrepareFiles();
         var path = files.Settings;
-        var options = await ConfigureAsync(path, default, "--root", files.First, "--workspace", "other", files.Second);
+        var options = await ConfigureAsync(path, token, "--root", files.First, "--workspace", "other", files.Second);
         var choice = options.Providers.Choices().Single();
         var transport = new ResponseFixture(Answer("Seed"), Answer("Here"), Answer("Shared"), Answer("Other"));
-        await using var desk = Open(options, transport);
+        await using var desk = Open(options, transport, token);
         var id = await desk.StartAsync(new("remember nothing automatically", "local", choice, false, null, null, false));
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         var store = options.Home.Store;
         var first = store.At(id, 1);
         Expect(store.Memories(id, first.Target).Length == 0, "Memory created without a user action.");
@@ -154,7 +154,7 @@ internal static class ConversationFeatureChecks
             store.Memories(null, first.Target with { DirectoryId = "replacement" }).Length == 0,
             "Memory did not survive reload or followed a replaced directory.");
         await desk.StartAsync(new("check", "local", choice, false, id, first.TurnId, false, Record: true));
-        await FinishedAsync(desk, id, default);
+        await FinishedAsync(desk, id, token);
         var recorded = store.At(id, 2);
         Expect(transport.Requests[1].GetRawText().Contains("LOCAL-FACT", StringComparison.Ordinal) &&
             recorded.Result.Diagnostics!.Requests[0].Input!.Parts.Count(p => p.Source == InputSource.Memory) == 2 &&
@@ -162,7 +162,7 @@ internal static class ConversationFeatureChecks
         foreach (var project in new[] { "local", "other" })
         {
             var next = await desk.StartAsync(new("new", project, choice, false, null, null, false));
-            await FinishedAsync(desk, next, default);
+            await FinishedAsync(desk, next, token);
             var request = transport.Requests[^1].GetRawText();
             Expect(!request.Contains("LOCAL-FACT", StringComparison.Ordinal) &&
                 request.Contains("DIRECTORY-FACT", StringComparison.Ordinal) == (project == "local"), "Wrong memory scope.");
@@ -178,11 +178,11 @@ internal static class ConversationFeatureChecks
         Expect(store.Memories(fork, first.Target).Length == 0, "Deleted source left a workspace memory behind.");
     }
 
-    internal static async Task ConversationCli()
+    internal static async Task ConversationCli(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         var path = files.Settings;
-        var options = await ConfigureLocalAsync(files);
+        var options = await ConfigureLocalAsync(files, token);
         var service = new ResponseFixture(Answer("leftRIGHT"), Answer("quoted"));
         using var http = new HttpClient(service);
         var cli = new AskCommand(http);
@@ -190,7 +190,7 @@ internal static class ConversationFeatureChecks
         async Task<string> Run(params string[] args)
         {
             using var output = new StringWriter();
-            var code = await cli.RunAsync(args, output, trace, default);
+            var code = await cli.RunAsync(args, output, trace, token);
             Expect(code == 0, $"Unexpected CLI rejection: {trace}");
             return output.ToString().Trim();
         }

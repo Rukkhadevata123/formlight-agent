@@ -97,9 +97,9 @@ internal static class ReplayChecks
         }
     }
 
-    internal static async Task CancelledCall()
+    internal static async Task CancelledCall(CancellationToken token)
     {
-        using var stop = new CancellationTokenSource();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var reader = new RecordingReader();
         ModelEvent[] batch =
         [

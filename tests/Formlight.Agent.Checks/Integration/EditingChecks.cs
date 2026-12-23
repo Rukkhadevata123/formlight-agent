@@ -415,18 +415,17 @@ internal static class EditingChecks
         Console.WriteLine("PASS edit and ask via Responses, credential handling, context limits and offline history");
     }
 
-    internal static async Task PatchHistory()
+    internal static async Task PatchHistory(CancellationToken token)
     {
-        await CheckPatchHistory(readAfterCommit: false);
-        await CheckPatchHistory(readAfterCommit: true);
+        await CheckPatchHistory(token, readAfterCommit: false);
+        await CheckPatchHistory(token, readAfterCommit: true);
     }
 
-    private static async Task CheckPatchHistory(bool readAfterCommit)
+    private static async Task CheckPatchHistory(CancellationToken token, bool readAfterCommit)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         var longPath = new string('x', 128) + "-last-file.txt";
         var filesToAdd = string.Concat(Enumerable.Range(1, 6).Select(i => $"*** Add File: note{i}.txt\n+test\n"));
@@ -447,22 +446,22 @@ internal static class EditingChecks
         using (var turn = store.Begin(session.Target, "Edit.", editing: true))
         {
             id = turn.Snapshot.ConversationId;
-            var result = await new AgentLoop(model, WorkspaceTools.Create(session, true)).RunAsync(turn);
+            var result = await new AgentLoop(model, WorkspaceTools.Create(session, true)).RunAsync(turn, token);
             Expect(result.Status == TurnStatus.Completed && File.Exists(Path.Combine(files.First, "Sample.cs")), "Edit failed.");
         }
         if (readAfterCommit)
         {
             using var compact = store.Begin(session.Target, "/compact", resume: id);
             using var http = new HttpClient(new ResponseFixture(Answer("Check the build.")));
-            var client = new Models.ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
-            var state = await new AgentLoop(client, []).RunAsync(compact);
+            var client = Client(http);
+            var state = await new AgentLoop(client, []).RunAsync(compact, token);
             var facts = state.Steps.Single().Compaction!.Facts;
             Expect(facts.Contains(longPath, StringComparison.Ordinal) && facts.Contains("\"exitCode\":17", StringComparison.Ordinal) &&
                 facts.Contains("1 failed", StringComparison.Ordinal), "Missing last path or failed verification after unrelated reads.");
         }
         using var next = store.Begin(session.Target, "What changed?", resume: id);
         var follow = new RecordingModel([new TextDelta("OK"), new ResponseCompleted()]);
-        await new AgentLoop(follow, []).RunAsync(next);
+        await new AgentLoop(follow, []).RunAsync(next, token);
         var prior = follow.Requests.Single().Context.Recent;
         Expect(!prior.Contains("apply_patch", StringComparison.Ordinal) && !prior.Contains("preview_id", StringComparison.Ordinal) &&
             prior.Contains("Sample.cs", StringComparison.Ordinal) && prior.Contains("Committed", StringComparison.Ordinal) &&

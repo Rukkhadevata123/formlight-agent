@@ -83,7 +83,7 @@ internal static class JobChecks
             }
         };
         JobRecord first;
-        await using (var desk = DeskFixture.Open(options, responses))
+        await using (var desk = DeskFixture.Open(options, responses, token))
         {
             first = await SubmittedAsync(desk, "first", token);
             JobRecord Read(JobRecord job)
@@ -141,7 +141,7 @@ internal static class JobChecks
                 StringComparison.Ordinal), "Next turn did not receive the job result.");
         }
 
-        await using var restarted = DeskFixture.Open(options, new ResponseFixture());
+        await using var restarted = DeskFixture.Open(options, new ResponseFixture(), token);
         var recovered = restarted.Jobs.Read(first.ConversationId, first.OperationId)!;
         var dll = Path.Combine(files.First, Artifact);
         var expected = File.ReadAllBytes(dll);

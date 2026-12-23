@@ -235,9 +235,15 @@ public partial class Home
         try
         {
             if (Desk.Withdraw(id, item.Turn, item.Message) is { } text)
-                Restore(text);
+            {
+                var key = (_project, ConversationId);
+                Drafts[key] = Drafts[key].Append(text);
+                _error = null;
+            }
             else
+            {
                 _error = "这条消息已进入请求或已被撤回，请核对对话。";
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -245,19 +251,32 @@ public partial class Home
         }
     }
 
-    private void Restore(string text)
+    private void Restore((TurnRecord Turn, string Text) item)
     {
-        _error = null;
+        if (_active is not null || item.Turn.ConversationId != ConversationId)
+            return;
         var key = (_project, ConversationId);
-        var draft = Drafts[key];
-        var previous = draft.Message.Text;
-        Drafts[key] = draft with { Message = new(previous.Length == 0 ? text : $"{previous}\n\n{text}") };
+        var compact = ContextCheckpoint.Focus(item.Text) is not null;
+        var review = compact ? null : item.Turn.Review?.Target;
+        if (Drafts[key].Restore(item.Text, review, !compact && item.Turn.Editing) is not { } restored)
+        {
+            _error = "当前草稿的模式或审查范围不同。请先复制或发送草稿，再清空输入框恢复消息。";
+            return;
+        }
+        Drafts[key] = restored;
+        _error = null;
     }
 
     private async Task Submit(Composer.Message message)
     {
         _error = null;
         var key = (_project, ConversationId);
+        var root = Checkout?.Root;
+        bool Current()
+        {
+            return !_leaving.IsCancellationRequested && key == (_project, ConversationId);
+        }
+
         try
         {
             if (SideQuestion.Parse(message.Prompt) is { } aside)
@@ -292,20 +311,26 @@ public partial class Home
             var id = await Desk.StartAsync(new(message.Prompt, _project, choice, message.Editing,
                 ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record, message.Inputs));
             Drafts.Sent(key, submitted);
-            if (_leaving.IsCancellationRequested || key != (_project, ConversationId))
+            if (!Current())
                 return;
             if (ConversationId != id)
                 Navigation.NavigateTo($"/{id}");
             else
                 Refresh();
         }
-        catch (InvalidDataException e) { _error = e.Message; }
-        catch (WorkspaceBusyException) { _error = $"目录已被占用 · {Checkout?.Root}。释放后重新发送，或另选工作区。"; }
-        catch (WorkspaceException) { _error = "无法使用此目录，请核对路径与目录身份后重新选择。"; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException
+        catch (Exception error) when (error is InvalidDataException or WorkspaceException or IOException or UnauthorizedAccessException
             or System.Security.Cryptography.CryptographicException or ArgumentException or FormatException)
         {
-            _error = "无法开始本轮，请核对提供方密钥、工作区和历史目录。";
+            if (Current())
+            {
+                _error = error switch
+                {
+                    InvalidDataException => error.Message,
+                    WorkspaceBusyException => $"目录已被占用 · {root}。释放后重新发送，或另选工作区。",
+                    WorkspaceException => "无法使用此目录，请核对路径与目录身份后重新选择。",
+                    _ => "无法开始本轮，请核对提供方密钥、工作区和历史目录。"
+                };
+            }
         }
     }
 

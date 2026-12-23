@@ -132,7 +132,7 @@ internal static class GeometryChecks
         Verify(reference);
 
         var web = new ResponseFixture { Respond = body => Reply(body.GetProperty("input")) };
-        await using var desk = DeskFixture.Open(options, web);
+        await using var desk = DeskFixture.Open(options, web, token);
         var id = await desk.StartAsync(new(Question, "local", desk.Providers.Choices().Single(), false, null, null, false));
         await DeskFixture.FinishedAsync(desk, id, token);
         var records = new ConversationStore(options.Conversations).Latest().ToArray();

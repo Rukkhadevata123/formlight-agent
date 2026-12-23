@@ -1,8 +1,6 @@
 using System.Text.Json;
 using Formlight.Agent.Core;
-using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Tools.Local;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
@@ -10,11 +8,6 @@ namespace Formlight.Agent.Checks;
 internal static class CompactionChecks
 {
     private static readonly WorkspaceBinding Target = new("test", "main", null, null, "local", "root");
-
-    private static ResponsesModelClient Client(HttpClient http, int input = 8192)
-    {
-        return new(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture", maxInputTokens: input);
-    }
 
     private static async Task<Guid> Seed(ConversationStore store, Guid? conversation = null, string? answer = null)
     {
@@ -42,7 +35,7 @@ internal static class CompactionChecks
         var original = File.ReadAllBytes(Path.Combine(files.History, id.ToString("N"), "00000001.json"));
         var service = new ResponseFixture(Answer("Summary one."), Answer("Summary two."), Answer("Continued."));
         using var http = new HttpClient(service);
-        var loop = new AgentLoop(Client(http), [new RecordingReader()], 4, record: true);
+        var loop = new AgentLoop(Client(http, 8192), [new RecordingReader()], 4, record: true);
         for (var i = 0; i < 2; i++)
         {
             using var manual = store.Begin(Target, "/compact Keep tests and paths", resume: id);
@@ -127,7 +120,7 @@ internal static class CompactionChecks
             }
         };
         using var http = new HttpClient(service);
-        var loop = new AgentLoop(Client(http), [reader]);
+        var loop = new AgentLoop(Client(http, 8192), [reader]);
         foreach (var expected in new[] { TurnStatus.Completed, TurnStatus.InvalidResponse, TurnStatus.Interrupted, TurnStatus.Cancelled })
         {
             using var turn = store.Begin(Target, "/compact", resume: id);
@@ -159,12 +152,11 @@ internal static class CompactionChecks
             "An oversized rebuilt input reached the provider or caused another compression.");
     }
 
-    internal static async Task RetainedBatch()
+    internal static async Task RetainedBatch(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
-        await using var session = await host.OpenAsync("alpha", "main");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var store = new ConversationStore(files.History);
         using var turn = store.Begin(session.Target, "Edit.", editing: true);
         var decl = "*** Begin Patch\n*** Add File: edited.txt\n+fixed\n*** End Patch";
@@ -204,7 +196,7 @@ internal static class CompactionChecks
                 requested = turn.Steer(turn.Snapshot.TurnId, "/compact Keep edited.txt");
             }
         };
-        var result = await loop.RunAsync(turn);
+        var result = await loop.RunAsync(turn, token);
         Expect(result is { Status: TurnStatus.Completed, RequestNumber: 5, Evidence.Commits: 1 } &&
             result.Steps[2].Compaction is { ThroughStep: 1, Manual: true } && IsCheckpoint(service.Requests[2]) &&
             File.ReadAllText(Path.Combine(files.First, "edited.txt")) == "fixed\n", $"Lost a live preview: {result.Error}");

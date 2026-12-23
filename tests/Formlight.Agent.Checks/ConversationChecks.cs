@@ -45,7 +45,7 @@ internal static class ConversationChecks
             "Accepted late input or lost the correction.");
     }
 
-    internal static async Task ReadDuringCheckpoint()
+    internal static async Task ReadDuringCheckpoint(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         var store = new ConversationStore(files.History);
@@ -56,7 +56,7 @@ internal static class ConversationChecks
         using var view = store.Recent(id).GetEnumerator();
         Expect(view.MoveNext() && view.Current.Result.RequestNumber == 0, "Missing initial snapshot.");
         var model = new RecordingModel([new TextDelta("Done."), new ResponseCompleted()]);
-        var result = await new AgentLoop(model, []).RunAsync(current);
+        var result = await new AgentLoop(model, []).RunAsync(current, token);
         using var original = JsonDocument.Parse(reader);
         Expect(original.RootElement.GetProperty("result").GetProperty("requestNumber").GetInt32() == 0 &&
             view.Current.Result.RequestNumber == 0 && result.Status == TurnStatus.Completed &&
@@ -64,23 +64,37 @@ internal static class ConversationChecks
 
         using var live = store.Begin(Target, "Updating");
         var key = live.Snapshot;
-        var updates = Task.Run(() =>
+        var queued = new ResponseGate();
+        var updates = Task.Run(async () =>
         {
             for (var i = 0; i < 16; ++i)
             {
                 Expect(live.Queue(key.TurnId, "note"), "Could not save a message.");
+                await queued.BeforeResponse(i, token);
                 Expect(live.Withdraw(key.TurnId, live.Snapshot.FollowUps.Single().Id) == "note", "Could not withdraw.");
             }
-        });
-        do
+        }, token);
+        try
         {
-            var latest = store.Recent(key.ConversationId).First();
-            var direct = store.At(key.ConversationId, key.Sequence);
-            Expect(latest.TurnId == key.TurnId && latest.FollowUps.Length <= 1 &&
-                direct.TurnId == key.TurnId && direct.FollowUps.Length <= 1, "Unexpected concurrent snapshot.");
-            await Task.Yield();
-        } while (!updates.IsCompleted);
-        await updates;
+            await queued.WaitAsync(token);
+            var snapshot = store.Recent(key.ConversationId).First();
+            Expect(snapshot.FollowUps is [{ Text: "note" }], "The queued checkpoint was invisible.");
+            queued.Release();
+            do
+            {
+                var latest = store.Recent(key.ConversationId).First();
+                var direct = store.At(key.ConversationId, key.Sequence);
+                Expect(latest.TurnId == key.TurnId && latest.FollowUps.Length <= 1 &&
+                    direct.TurnId == key.TurnId && direct.FollowUps.Length <= 1, "Unexpected concurrent snapshot.");
+                await Task.Yield();
+            } while (!updates.IsCompleted);
+        }
+        finally
+        {
+            queued.Release();
+            await updates;
+        }
+        Expect(store.At(key.ConversationId, key.Sequence).FollowUps.IsEmpty, "Withdrawal was not persisted.");
     }
 
     internal static async Task FinalRequestSteering()
@@ -266,11 +280,10 @@ internal static class ConversationChecks
         }
     }
 
-    internal static async Task RestartAfterWrite()
+    internal static async Task RestartAfterWrite(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        await files.ExpectCrashAsync("--crash-probe", 45, timeout.Token);
+        await files.ExpectCrashAsync("--crash-probe", 45, token);
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         var record = store.Latest().Single();
         Expect(record.NeedsReview && record.Result.Status == TurnStatus.Interrupted && record.FollowUps is [{ Text: "never-auto-send" }] &&
@@ -298,7 +311,7 @@ internal static class ConversationChecks
 
         using var next = store.Begin(Target, "I verified the file. Report only.", resume: id, reviewedTurn: record.TurnId);
         var model = new RecordingModel([new TextDelta("Confirmed."), new ResponseCompleted()]);
-        var result = await new AgentLoop(model, []).RunAsync(next);
+        var result = await new AgentLoop(model, []).RunAsync(next, token);
         var request = model.Requests.Single();
         Expect(result.Status == TurnStatus.Completed && request.History.IsEmpty && request.Continuation is null &&
             request.Context.Recent.Contains("Uncertain", StringComparison.Ordinal) &&
@@ -309,8 +322,8 @@ internal static class ConversationChecks
         using var summary = store.Begin(Target, "/compact", resume: id);
         var service = new ResponseFixture(Answer("No work pending."));
         using var http = new HttpClient(service);
-        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "test");
-        var compacted = await new AgentLoop(client, []).RunAsync(summary);
+        var client = Client(http, model: "test");
+        var compacted = await new AgentLoop(client, []).RunAsync(summary, token);
         Expect(compacted.Steps.Single().Compaction!.Facts.Contains("Uncertain", StringComparison.Ordinal) &&
             !service.Requests.Single().GetRawText().Contains("never-auto-send", StringComparison.Ordinal) &&
             File.ReadAllText(Path.Combine(files.Home, "once.txt")) == "x", "Summary lost or replayed an uncertain write.");

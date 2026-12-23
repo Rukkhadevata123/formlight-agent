@@ -138,6 +138,29 @@ nav > small { display: block; margin: 1rem .9rem; }
 .inspector section:last-child { border: 0; }
 .inspector h2 { font-weight: 600; display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 12px; }
 .inspector small { margin-left: auto; font-weight: 400; }
+.git-panel, .review-coverage { font-size: 12px; overflow-wrap: anywhere; color: var(--soft); }
+.git-panel h2, .review-coverage summary { color: var(--ink); }
+.git-panel p, .review-coverage p { margin: 8px 0; color: var(--quiet); }
+.git-head, .git-panel code, .review-coverage code { font-family: var(--mono); }
+.git-files { max-height: 260px; overflow: auto; }
+.git-file { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.git-file > div { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.git-file small { font-size: 12px; }
+.git-verified { color: var(--green); }
+.git-panel summary { cursor: pointer; padding: 6px 0; }
+.git-panel summary::after, .review-coverage summary::after { content: " ＋"; color: var(--accent); }
+.git-panel details[open] summary::after, .review-coverage[open] summary::after { content: " －"; }
+.git-panel .diff { font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow: auto; max-height: 320px; padding-block: 8px; background: var(--panel); }
+.git-panel .diff > span { width: auto; padding-inline: 7px; overflow-wrap: anywhere; }
+.request-panel .git-panel h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.request-panel .git-panel small { margin-left: auto; }
+.review-coverage { padding: 9px 12px; margin: 0 0 14px; border: 1px solid var(--line); border-radius: 10px; line-height: 1.8; }
+.review-coverage summary { cursor: pointer; font-weight: 600; }
+.review-coverage .icon { width: 14px; margin-inline: 4px; vertical-align: middle; }
+.review-options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.review-options .picker { font-size: 13px; color: var(--accent); background: var(--blush); }
+.review-options small { font-size: 12px; color: var(--quiet); }
+.review-options input { min-width: 100px; flex: 1; padding: 6px 9px; font-size: 13px; }
 .inspector .icon { width: 16px; color: var(--quiet); }
 .activity-list { max-height: 30dvh; overflow: auto; }
 .activity, .file-row { display: flex; align-items: center; justify-content: start; width: 100%; padding: 7px 3px; gap: 8px; font-size: 13px; }
@@ -636,6 +659,12 @@ textarea:focus { outline: none; }
     .toolbar .picker.model-picker { min-width: 37px; }
     .toolbar:has(.effort) .picker { padding-inline: 3px; }
     .toolbar .picker.effort { max-width: 26%; }
+}
+@container (max-width: 440px) {
+    .toolbar:has(.effort) { flex-wrap: wrap; }
+    .toolbar:has(.effort) .modes { order: -1; width: 100%; }
+    .toolbar:has(.effort) .modes button { justify-content: center; flex: 1; }
+    .toolbar .picker.model-picker { min-width: 50px; flex: 1; }
 }
 @media (max-height: 570px) {
     .welcome .coast { display: none; }

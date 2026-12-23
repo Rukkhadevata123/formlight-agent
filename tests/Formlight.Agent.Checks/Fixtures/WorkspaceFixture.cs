@@ -79,6 +79,16 @@ internal sealed class WorkspaceFixture : IDisposable
 
     public void Dispose()
     {
+        // Loose Git objects in a real commit are read-only on Windows.
+        var objects = Path.Combine(First, ".git", "objects");
+        if (OperatingSystem.IsWindows() && Directory.Exists(objects))
+        {
+            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var file in Directory.EnumerateFiles(objects, "*", options))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+        }
         _home.Delete(recursive: true);
     }
 }

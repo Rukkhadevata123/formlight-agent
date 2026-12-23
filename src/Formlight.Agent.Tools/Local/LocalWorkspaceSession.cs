@@ -3,11 +3,12 @@ using Formlight.Agent.Core;
 using Formlight.Execution;
 using Formlight.Execution.Patching;
 using Formlight.Execution.Processes;
+using Formlight.Execution.Recovery;
 
 namespace Formlight.Agent.Tools.Local;
 
-internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession session, WorkspaceBinding target, ProjectWorkspace workspace)
-    : IWorkspaceSession
+internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession session, WorkspaceBinding target, ProjectWorkspace workspace,
+    LocalRecoverySession recovery) : IWorkspaceSession
 {
     private readonly Lazy<Task> _close = new(session.CloseAsync);
     private readonly Lock _captureBudget = new();
@@ -15,6 +16,15 @@ internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession se
 
     public WorkspaceBinding Target => target;
     public ProjectWorkspace LocalWorkspace => workspace;
+
+    public async Task<string[]> VerifiedPathsAsync(Guid changeId, CancellationToken token)
+    {
+        var preview = (await recovery.ReadAsync(changeId, token)).Preview;
+        var unavailable = preview.ChangeId != changeId || preview.RecordRunId != preview.RunId ||
+            preview.RecordState != "Committed" || !preview.Blockers.IsEmpty || !preview.Conflicts.IsEmpty;
+        return unavailable ? [] : [.. preview.Changes.SelectMany(c => c.Summary.MoveTo is { } other
+            ? new[] { c.Summary.Path, other } : [c.Summary.Path])];
+    }
 
     public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default)

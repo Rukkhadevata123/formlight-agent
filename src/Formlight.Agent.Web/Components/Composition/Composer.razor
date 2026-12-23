@@ -18,7 +18,7 @@
             }
         </div>
     }
-    @if (Review && !Draft.Aside)
+    @if (NeedsConfirmation && !Draft.Aside)
     {
         <label class="warning"><input type="checkbox" @bind="Confirmed" />上次调用的结果未知。我已核实文件和操作记录，可以继续。</label>
     }
@@ -58,6 +58,20 @@
         </div>
     }
     <InputFile hidden class="image-input" multiple accept="image/png,image/jpeg,image/webp" OnChange="LoadImages" disabled="@Busy" />
+    @if (_review && Active is null && !Draft.Aside)
+    {
+        <div class="review-options">
+            <ChoiceMenu Css="review-picker" Label="审查范围" IconName="branch" Items="Scopes"
+                        Selected="@_scope" Caption="@Scopes.Single(s => s.Value == _scope).Text"
+                        Changed="ChangeScope"/>
+            @if (_scope != "working")
+            {
+                <input aria-label="审查基准" maxlength="256" placeholder="@(_scope == "commit" ? "提交哈希或 HEAD" : "分支名，如 main")"
+                       @bind="_reference" @bind:event="oninput" />
+            }
+            <small>@(_scope == "working" ? "只读 · 含未跟踪文本" : "只读 · 已提交差异")</small>
+        </div>
+    }
     <textarea rows="2" maxlength="@AgentDesk.MaxPromptCharacters" aria-label="消息" placeholder="@Placeholder" @bind="Prompt" @bind:event="oninput"></textarea>
     @if (Draft.Aside)
     {
@@ -109,8 +123,9 @@
                 </button>
             </div>
             <div class="modes">
-                <button disabled="@(Draft.Aside)" aria-pressed="@(!_editing ? "true" : "false")" @onclick="() => _editing = false"><Icon Name="chat" />问答</button>
-                <button disabled="@(Draft.Aside)" aria-pressed="@(_editing ? "true" : "false")" @onclick="() => _editing = true"><Icon Name="edit" />编辑</button>
+                <button disabled="@(Draft.Aside)" aria-pressed="@(!_editing && !_review ? "true" : "false")" @onclick="() => SelectMode(false)"><Icon Name="chat" />问答</button>
+                <button disabled="@(Draft.Aside || Draft.Compact)" class="review-mode" aria-pressed="@(_review ? "true" : "false")" @onclick="StartReview"><Icon Name="search" />审查</button>
+                <button disabled="@(Draft.Aside)" aria-pressed="@(_editing ? "true" : "false")" @onclick="() => SelectMode(true)"><Icon Name="edit" />编辑</button>
             </div>
             @if (Providers.Count == 0)
             {
@@ -145,7 +160,7 @@
                         title="本轮完成后按顺序合并发送，沿用当前模式和模型 (Alt+Enter)" @onclick="() => _queue = true">下一轮</button>
             </div>
             <button class="start-aside aside-shortcut" disabled="@Busy" title="临时追问，不改变主任务" @onclick="StartAside">/btw</button>
-            <small class="delivery-hint">@(Active.Cancelling ? "正在停止…" : _queue ? $"合并发送 · {(Active.Turn.Editing ? "编辑" : "问答")}" : Active.CanSteer ? "Alt+Enter 排到下一轮" : "本轮正在收尾")</small>
+            <small class="delivery-hint">@(Active.Cancelling ? "正在停止…" : _queue ? $"合并发送 · {(Active.Turn.Review is not null ? "审查" : Active.Turn.Editing ? "编辑" : "问答")}" : Active.CanSteer ? "Alt+Enter 排到下一轮" : "本轮正在收尾")</small>
             <button hidden class="queue-shortcut" disabled="@Delivery(true).Blocked" @onclick="() => Send(true)"></button>
             @if (Active.CanSteer)
             {
@@ -190,19 +205,55 @@
     [Parameter] public EventCallback<Message> Submitted { get; set; }
 
     public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue, bool Record, TurnInputs Inputs);
+    private static readonly ChoiceMenu.Choice[] Scopes =
+    [
+        new("working", "未提交改动", "暂存区、工作区和未跟踪文本"),
+        new("commit", "指定提交", "与第一父提交比较"),
+        new("base", "相对分支", "从共同祖先到 HEAD")
+    ];
+    private bool _review;
+    private string _scope = "working";
+    private string _reference = "";
+    private ReviewTarget? Target => !_review || Active is not null ? null : _scope switch
+    {
+        "commit" => new(Commit: _reference.Trim()),
+        "base" => new(Branch: _reference.Trim()),
+        _ => new()
+    };
+
+    private void ChangeScope(string value)
+    {
+        _scope = value;
+        _reference = "";
+    }
+
+    private void SelectMode(bool editing)
+    {
+        _review = false;
+        _editing = editing;
+    }
+
+    private void StartReview()
+    {
+        _editing = false;
+        _review = true;
+        if (Draft.Length == 0)
+            Prompt = "请审查所选差异，优先核对引入的回归。";
+    }
+
     private bool _record;
     private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
     private ProviderChoice? _previous;
     private string _effort = "";
     private string Prompt { get => Drafts[DraftKey]; set => Drafts[DraftKey] = value; }
-    private bool Review => ReviewTurn.HasValue;
+    private bool NeedsConfirmation => ReviewTurn.HasValue;
     private Guid? _confirmedTurn;
-    private bool Confirmed { get => Review && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
+    private bool Confirmed { get => NeedsConfirmation && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
     private bool _editing, _sending, _queue;
     private string Placeholder => Active is not null ?
         _queue ? "本轮完成后发送，沿用当前模式和模型…" :
         Active.CanSteer ? "补充指令，正在执行的工具会先完成…" : "本轮正在收尾，可选择「下一轮」…" :
-        _editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";
+        _review ? "希望重点核对哪些行为或风险…" : _editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";
 
     protected override void OnParametersSet()
     {
@@ -233,9 +284,11 @@
 
     private DeliveryState Delivery(bool queue)
     {
+        var incomplete = _review && !Draft.Aside && Active is null &&
+            (Draft.Compact || _scope != "working" && string.IsNullOrWhiteSpace(_reference));
         return DeliveryState.Evaluate(Draft, Active, queue, hasConversation: DraftKey.Conversation.HasValue,
-            busy: Busy, attachmentBlocked: _attachmentError is not null || Blocked is not null,
-            reviewRequired: Review && !Confirmed);
+            busy: Busy, attachmentBlocked: incomplete || _attachmentError is not null || Blocked is not null,
+            reviewRequired: NeedsConfirmation && !Confirmed);
     }
 
     private async Task Send(bool queue)
@@ -257,7 +310,7 @@
         try
         {
             await Submitted.InvokeAsync(new Message(Prompt.Trim(), _editing, Confirmed, Active?.Turn.TurnId,
-                _effort.Length == 0 ? null : _effort, queue, _record && Active is null, Attachments.Inputs));
+                _effort.Length == 0 ? null : _effort, queue, _record && Active is null, Attachments.Inputs with { Review = Target }));
             _record = false;
             if (Prompt.Length == 0)
                 _queue = false;
@@ -272,11 +325,14 @@
 
     private void Suggest(int index)
     {
+        _review = index == 2;
+        _editing = false;
+        ChangeScope("working");
         Prompt = index switch
         {
             0 => "请梳理这个仓库的目录结构和核心模块，指出程序入口和测试命令。",
             1 => "从程序入口开始，追踪一次典型请求的调用链，给出关键文件和行号。",
-            _ => "请审查当前未提交的改动，优先指出可能的回归和缺少的测试。"
+            _ => "请审查所选差异，优先指出可能的回归和缺少的测试。"
         };
     }
 }

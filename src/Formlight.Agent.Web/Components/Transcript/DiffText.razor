@@ -1,0 +1,25 @@
+<pre class="diff">@foreach (var line in _lines)
+    {<span class="@Color(line)">@line@("\n")</span>}</pre>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    private string? _previous;
+    private string[] _lines = [];
+
+    protected override void OnParametersSet()
+    {
+        if (_previous == Text)
+            return;
+        _previous = Text;
+        _lines = Text.TrimEnd('\n').Split('\n');
+    }
+
+    private static string? Color(string line) => line switch
+    {
+        ['+', '+', '+', ..] or ['-', '-', '-', ..] => null,
+        ['+', ..] => "added",
+        ['-', ..] => "removed",
+        ['@', '@', ..] => "hunk",
+        _ => null
+    };
+}

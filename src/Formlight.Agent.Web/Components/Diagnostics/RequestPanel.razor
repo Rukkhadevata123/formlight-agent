@@ -80,6 +80,10 @@
             </section>
         }
     }
+    @if (Result.Changes is { } changes && (!changes.Files.IsEmpty || changes.Warning is not null))
+    {
+        <GitPanel @key="Details.Record.TurnId" Changes="changes" />
+    }
     @if (!Details.Record.Settings.IsEmpty)
     {
         <HarnessReport Items="Details.Record.Settings" Title="本轮生效配置" />

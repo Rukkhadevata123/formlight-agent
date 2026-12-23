@@ -33,6 +33,9 @@ public sealed record ModelRequest(
     int Number, string Prompt, ImmutableArray<ToolDefinition> Tools, ImmutableArray<AgentStep> History,
     int RemainingRequests, ModelContinuation? Continuation = null)
 {
+    /// <summary>Read-only review, including when synthesizing a tool-free answer.</summary>
+    public bool Reviewing { get; init; }
+
     /// <summary>A non-persistent question with no execution tools or continuation.</summary>
     public bool Aside { get; init; }
 
@@ -128,6 +131,9 @@ public readonly record struct TurnUsage(int ReportCount, (int Number, TokenUsage
 public sealed record TurnResult(
     TurnStatus Status, int RequestNumber, ImmutableArray<AgentStep> Steps, string? Error = null, PartialAnswer? Partial = null)
 {
+    /// <summary>Bounded local comparison observed after tool execution.</summary>
+    public GitChanges? Changes { get; init; }
+
     /// <summary>Unavailable for historical turns without measurements.</summary>
     public TurnDiagnostics? Diagnostics { get; init; }
 

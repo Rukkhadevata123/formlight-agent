@@ -43,7 +43,7 @@ public static partial class WorkspaceTools
 
     /// <summary>Patch dispatch is opt-in. Output lookups use only the current turn.</summary>
     public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false, Func<string, string>? redact = null,
-        JobTools? jobs = null, SkillReader? skills = null)
+        JobTools? jobs = null, SkillReader? skills = null, bool reviewing = false)
     {
         IAgentTool[] tools =
         [
@@ -52,9 +52,11 @@ public static partial class WorkspaceTools
                 var result = await session.ReadFileAsync(path, start, end, token);
                 return ForModel(result) with { Observation = new ToolObservation.Read(path, start, end, ResultHash(result)) };
             }),
-            new BashTool(session),
+            .. reviewing ? Array.Empty<IAgentTool>() : [new BashTool(session)],
             new ReadOutputTool()
         ];
+        if (reviewing && (includePatch || jobs is not null))
+            throw new ArgumentException("Review does not allow patches or jobs.");
         if (includePatch)
         {
             var preview = new PatchTool(session);
@@ -209,7 +211,15 @@ public static partial class WorkspaceTools
             {
                 return full;
             }
-            full = full with { Observation = new ToolObservation.Patch(Preview: false) };
+            var verified = result.Patch is { RecordVerified: true } receipt && receipt.ChangeId == commit.ChangeId &&
+                receipt.RunId == commit.RunId && receipt.VerifiedState == PatchCommitState.Committed;
+            full = full with
+            {
+                Observation = new ToolObservation.Patch(Preview: false)
+                {
+                    VerifiedChange = verified ? commit.ChangeId : null
+                }
+            };
             if (data.Diff.Length == 0 || data.Diff != previewDiff)
                 return full;
 

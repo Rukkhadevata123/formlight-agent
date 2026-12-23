@@ -50,7 +50,7 @@ internal sealed class ResponsesInput
             StoredOutputEnabled = false,
             MaxOutputTokenCount = plan is null ? outputLimit : policy.SummaryTokens,
             Instructions = request.Aside ? AgentInstructions.Aside : plan is not null ? CompactionPlan.Instructions :
-                AgentInstructions.Fixed(editing, request.Tools.Any(t => t.Name == "start_job"), summary,
+                request.Reviewing ? AgentInstructions.Review : AgentInstructions.Fixed(editing, request.Tools.Any(t => t.Name == "start_job"), summary,
                     request.Tools.Any(t => t.Name == "read_output"))
         };
         var customSummary = plan is not null && policy.CompactPrompt is not null;

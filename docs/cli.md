@@ -10,9 +10,9 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --prov
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --root /path/to/worktree "修复失败的测试，运行相关用例，说明改动和结果。"
 ```
 
-`providers` 只列出[提供方配置](configuration.md)的公开信息。`ask` 和 `edit` 会请求真实模型并消耗额度。问题放在选项之后，作为一个参数传入。省略 `--root` 时使用 CLI 进程的当前工作目录，建议传入绝对路径。问答也能运行 Bash，编辑另有补丁工具。后台任务仅在 Web 提供。
+`providers` 只列出[提供方配置](configuration.md)的公开信息。`ask`、`review` 和 `edit` 会请求真实模型并消耗额度。问题放在选项之后，作为一个参数传入。省略 `--root` 时使用 CLI 进程的当前工作目录，建议传入绝对路径。问答也能运行 Bash，编辑另有补丁工具。后台任务仅在 Web 提供。
 
-两个模式都可以用 [`read_output`](usage.md#补读长日志和差异) 补读本轮已保存的结果。标准错误里的 `source` 指向原回执，随后是字段和本页区间。`truncated=True captureIncomplete=False` 表示本机从输出流补齐了标准回执。编辑时可分别核对提交前发给模型的预演差异范围和执行端版本检查。
+三种模式都可以用 [`read_output`](usage.md#补读长日志和差异) 补读本轮已保存的结果。标准错误里的 `source` 指向原回执，随后是字段和本页区间。`truncated=True captureIncomplete=False` 表示本机从输出流补齐了标准回执。编辑时可分别核对提交前发给模型的预演差异范围和执行端版本检查。
 
 用 `--provider ID --model MODEL_ID` 选择连接下的模型。省略 `--model` 时，显式选择提供方会使用其主模型，续接同一对话时默认沿用上轮模型。`--effort high` 在本轮指定已配置的等级，`--effort omit` 省略服务端推理参数。没有传 `--effort` 时使用模型配置的默认值。`providers` 每个模型返回一项，`primary` 标记主模型，`isDefault` 标记全局默认项。
 
@@ -20,9 +20,21 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --roo
 
 CLI 返回 `0` 表示这一轮收到了完整回答。测试失败时模型也可以正常回答。标准错误中的 `Evidence` 汇总补丁、标记为验证的前台命令及跳过的操作。脚本可通过 `history CONVERSATION_ID` 查看 `result.evidence` 中的 `commits`、`passed`、`failed`、`pending` 和 `skipped`，再核对 `result.steps[].exchanges` 中的命令、结果及实际产物。没有验证记录时，零项失败也不能算作通过。
 
-本机 `ask` 和 `edit` 与 Web 共用[规则和技能目录](usage.md#项目指令与技能)。标准错误按请求列出 `global/AGENTS.md`、`project/AGENTS.md`、`skill index` 及已读资料的来源和估算用量。需要自动化核对时，查看 `history` 的 `result.diagnostics.requests[].input.parts[]` 中的 `origin`、`tokens` 和 `note`。未选中的技能正文不会进入请求。
+本机 `ask`、`review` 和 `edit` 与 Web 共用[规则和技能目录](usage.md#项目指令与技能)。标准错误按请求列出 `global/AGENTS.md`、`project/AGENTS.md`、`skill index` 及已读资料的来源和估算用量。需要自动化核对时，查看 `history` 的 `result.diagnostics.requests[].input.parts[]` 中的 `origin`、`tokens` 和 `note`。未选中的技能正文不会进入请求。
 
 [运行偏好](configuration.md#运行偏好)与 Web 共用。CLI 在标准错误中列出用户和工作区覆盖及预算调整。用 `history` 查看每一轮的 `settings`，其中 `name`、`value`、`source` 和可选的 `adjustment` 分别给出字段、生效值、来源和调整原因。历史只记录是否有额外的摘要要求。
+
+## 只读审查
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- review --root /path/to/project
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- review --root /path/to/project --commit HEAD "重点核对取消和清理"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- review --root /path/to/project --base main "检查这个分支引入的行为变化"
+```
+
+默认包含未提交改动和未跟踪文本。`--commit` 与 `--base` 互斥。可省略问题，范围和工具限制见[只读审查](usage.md#只读审查)。只支持本机 Git 根目录。没有可审查差异时退出码为 `1`，不发送模型请求。`--reviewed` 只用于确认上轮未知的操作结果。
+
+标准输出是按严重程度排列的报告，退出码 `0` 只表示收到了有效报告。标准错误列出实际基准、文件和省略项。`history` 中的 `review` 保存这份范围，问答和编辑的 `result.changes` 保存[轮初与轮末状态](usage.md#核对-git-变更)。`verifiedPatch` 对应复核时仍吻合的本轮补丁编号。脚本处理历史时请保护其中的源码片段。
 
 ## 附加文件与图片
 
@@ -30,7 +42,7 @@ CLI 返回 `0` 表示这一轮收到了完整回答。测试失败时模型也�
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --file "src/应用 入口.cs:12-20" --file README.md --image /path/to/screen.png "对照截图核对启动代码。"
 ```
 
-`ask` 和 `edit` 支持重复传入这些选项。每轮最多 6 段文件、3 张图片。`--file` 使用目标工作区的相对路径，支持全文、单行 `:12` 或行范围 `:12-20`。超出可读范围时整条请求会被拒绝。即使通过 MiniMcp 工作，`--image` 也从运行 CLI 的本机读取，路径相对于进程当前目录或使用绝对路径。CLI 发送原始 PNG，请自行检查图片内容和元数据。每张图最多 4 MiB、单边 4,096 像素、1,200 万像素，模型必须声明 `text,image`。
+`ask`、`review` 和 `edit` 支持重复传入这些选项。每轮最多 6 段文件、3 张图片。`--file` 使用目标工作区的相对路径，支持全文、单行 `:12` 或行范围 `:12-20`。超出可读范围时整条请求会被拒绝。即使通过 MiniMcp 工作，`--image` 也从运行 CLI 的本机读取，路径相对于进程当前目录或使用绝对路径。CLI 发送原始 PNG，请自行检查图片内容和元数据。每张图最多 4 MiB、单边 4,096 像素、1,200 万像素，模型必须声明 `text,image`。
 
 标准错误列出本轮附件说明。可以用 `history` 查看 `attachmentLabels`。续接时如需原图或代码片段，请重新传入相应选项。
 
@@ -70,7 +82,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --resu
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --quote ID:2:answer:1-80 "解释这段回答。"
 ```
 
-`--quote` 可在普通 `ask` 和 `edit` 中重复使用，最多 3 次。将 `answer` 换成 `prompt` 可引用该轮问题。最后两个数字是换行统一为 LF 后的 UTF-16 字符位置，从 1 开始且包含结束位置。省略 `:1-80` 表示全文，超过 4,096 个单元时请指定范围。仅选择其他对话中已完成的问答。
+`--quote` 可在普通 `ask`、`review` 和 `edit` 中重复使用，最多 3 次。将 `answer` 换成 `prompt` 可引用该轮问题。最后两个数字是换行统一为 LF 后的 UTF-16 字符位置，从 1 开始且包含结束位置。省略 `:1-80` 表示全文，超过 4,096 个单元时请指定范围。仅选择其他对话中已完成的问答。
 
 以下本机操作不请求模型，也不修改项目。使用自定义配置时把 `--settings PATH` 放在命令末尾。
 
@@ -114,7 +126,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --pro
 
 ## 退出码与本机打包
 
-`ask` 和 `edit` 的标准输出只写成功轮次的最终回答，诊断、用量和 ID 写入标准错误。退出码 `0` 表示本轮完成，`1` 表示失败、中断或超时，`2` 表示用法错误，`130` 表示用户取消。自动化判断测试是否通过时，还要检查命令本身的退出码和实际产物。
+`ask`、`review` 和 `edit` 的标准输出只写成功轮次的最终回答，诊断、用量和 ID 写入标准错误。退出码 `0` 表示本轮完成，`1` 表示失败、中断或超时，`2` 表示用法错误，`130` 表示用户取消。自动化判断测试是否通过时，还要检查命令本身的退出码和实际产物。
 
 CLI 与 Web 共用[时间预算](configuration.md)。运行期间，标准错误显示请求编号、上限以及等待模型、接收工具参数和执行等阶段。录制回放以原请求为单位列出用量、传输和批次状态。超时或取消时，标准错误会列出已知的停止原因。已保存的未完成回答可用 `history` 查看，自动化脚本仍只在标准输出中收到完整回答。
 

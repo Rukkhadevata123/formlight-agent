@@ -36,6 +36,10 @@
                 }
             </section>
         }
+        @if (Details.Record.Result.Changes is { } changes)
+        {
+            <GitPanel @key="Details.Record.TurnId" Changes="changes" />
+        }
         @if (Details.LastRequest?.Input is { } estimate)
         {
             <section class="context-info">
@@ -88,7 +92,7 @@
             }
             <div class="kv"><span>模型</span><span>@Details.Record.Model</span></div>
             <div class="kv"><span>思考设置</span><span>@(Details.Record.ReasoningEffort ?? "未指定")</span></div>
-            <div class="kv"><span>模式</span><span>@(Details.Record.Editing ? "编辑" : "问答")</span></div>
+            <div class="kv"><span>模式</span><span>@(Details.Record.Review is not null ? "只读审查" : Details.Record.Editing ? "编辑" : "问答")</span></div>
             <div class="kv"><span>模型请求</span><span>@Details.RequestCount 次</span></div>
             @if (Details.Record.Result.Diagnostics?.DurationMs is { } ms)
             {

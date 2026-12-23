@@ -18,6 +18,14 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 
 [Fixtures](../tests/Formlight.Agent.Checks/Fixtures) 中的 `ReplayFixture` 直接提供模型事件，`ResponseFixture` 模拟 HTTP 端点，让真实 SDK 处理请求和流。需要停在某次请求时，用 `ResponseGate` 等待到达并显式放行。工作区夹具提供隔离目录和异常退出子进程。[Integration](../tests/Formlight.Agent.Checks/Integration) 集中放置本机执行、浏览器、后台任务和 MiniMcp 联调代码。默认执行范围以入口登记的用例为准。
 
+[GitChecks](../tests/Formlight.Agent.Checks/Integration/GitChecks.cs) 在临时目录真实创建提交、分支、暂存区和未跟踪文件，模型端点使用固定响应。可据此检查差异选择、工具权限和报告处理。评估模型发现缺陷的能力需要另做真实对照。
+
+| 检查 | 关键断言 |
+| --- | --- |
+| `ReviewComparisons` | 空范围零请求，首提交按空树比较，指定提交和分支忽略工作区噪声。固定的两条发现按风险排列，干净样例不增加问题 |
+| `ReviewBoundaries` | 非 Git、非法基准、受保护路径、未跟踪长文本、密钥过滤、范围外引用以及模型调用 Bash 的拒绝路径 |
+| `GitAttribution` | 实际执行补丁和 Bash。两层同时修改、重命名、既有未跟踪文件、外部续写同一文件，核对持久化状态与回执 |
+
 [PresentationChecks](../tests/Formlight.Agent.Checks/PresentationChecks.cs) 核对有缺报时的计量、追加与排队的输入限制、历史分页和录制删除后的刷新。
 
 [SelectionChecks](../tests/Formlight.Agent.Checks/SelectionChecks.cs) 对照 Web 和 CLI 发到模拟端点的模型 ID 和思考档位，覆盖省略参数、显式关闭、无效选择与删除。工作区检查覆盖空列表启动、目录占用、重试、空闲释放、重启、原路径替换和历史绑定。
@@ -177,7 +185,7 @@ Windows 下安装 Chrome，完成 Release 构建后在仓库根目录运行。�
 pwsh -NoProfile -File ./eng/check-browser.ps1
 ```
 
-[浏览器脚本](../eng/check-browser.ps1)从未登记目录的 Web 开始，覆盖同名目录切换、独立草稿、构建期间另开对话、两页重连后的日志与产物。脚本还检查桌面与窄屏下的几何报告、补丁差异、单轮思考设置和新对话的默认选择。截图可能含临时目录、用户名和命令，分享前先逐张核对。
+[浏览器脚本](../eng/check-browser.ps1)从未登记目录的 Web 开始，覆盖同名目录切换、独立草稿、构建期间另开对话、两页重连后的日志与产物。脚本还检查桌面与窄屏下的几何报告、补丁差异、单轮思考设置和新对话的默认选择。审查样例从空差异开始，用真实 Bash 修改临时仓库，再检查变更面板、范围选择、报告位置、刷新和 360 像素布局。截图可能含临时目录、用户名和命令，分享前先逐张核对。
 
 [请求回放](../tests/Formlight.Agent.Checks/ResponsesChecks.cs)覆盖 SDK 请求参数与回报不同、公开摘要、私有续接项、缓存、缺失用量和中断。浏览器回放还覆盖菜单定位、弹窗关闭动画、字段排序、保存后重载以及窄屏下的请求明细。
 

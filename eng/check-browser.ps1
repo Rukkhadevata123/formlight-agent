@@ -693,6 +693,7 @@ changeField('efforts','none,low,high','input');
     'PASS status presets, reordering, field visibility and persistence after reload'
     $null = Invoke-BrowserCommand $b Page.navigate @{url=(Invoke-Page $a 'location.href')}
     Wait-PageState $b "!!document.querySelector('.effort') && document.querySelector('.send').getBoundingClientRect().right<=innerWidth"
+    Wait-PageState $b "document.querySelector('.send').getBoundingClientRect().right<=document.querySelector('.composer').getBoundingClientRect().right"
     Save-View $b 'effort-mobile'
     Wait-PageState $b "document.querySelector('[data-field=cache]').offsetWidth===0 && !!document.querySelector('[data-field=input]').offsetWidth"
     $null = Invoke-Page $b "document.querySelector('button.effort').click()"
@@ -988,6 +989,47 @@ true
     [IO.File]::WriteAllText((Join-Path $activeRoot 'finish-ready'),'ok')
     Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('已根据回执收尾') && !!document.querySelector('.hljs-keyword') && document.querySelector('.facts')?.innerText.includes('5 次请求')"
     'PASS finish while executing, 360px request phase, reload, skipped work, summary and completed highlighting'
+
+    $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome textarea')"
+    Select-Workspace $a (Join-Path $fixture.FullName 'review-example')
+    $null = Invoke-Page $a "document.querySelector('.suggestions button:last-child').click()"
+    Wait-PageState $a "!!document.querySelector('.review-picker') && !!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.send').click()"
+    Wait-PageState $a "document.querySelector('[role=alert]')?.innerText.includes('没有差异')"
+    $null = Invoke-Page $a "document.querySelector('.modes button:last-child').click()"
+    Wait-PageState $a "!document.querySelector('.review-options')"
+    Send-Prompt $a '在临时项目中，用 Bash 修改 Bounds.cs 的数组下标。'
+    Wait-PageState $a "document.querySelector('.git-file')?.innerText.includes('来源待核对') && !!document.querySelector('.git-panel summary')"
+    $null = Invoke-Page $a "document.querySelector('.git-panel summary').click()"
+    Wait-PageState $a "document.querySelector('.git-panel .added')?.innerText.includes('a[a.Length]') && !!document.querySelector('.git-panel .removed')"
+    Save-View $a 'git-changes'
+    $null = Invoke-Page $a "document.querySelector('.review-mode').click()"
+    Wait-PageState $a "!!document.querySelector('button.review-picker')"
+    $null = Invoke-Page $a "document.querySelector('button.review-picker').click()"
+    Wait-PageState $a "!!document.querySelector('.review-picker:popover-open')"
+    Save-View $a 'review-scope'
+    $null = Invoke-Page $a "document.querySelector('.review-picker [data-value=base]').click()"
+    Wait-PageState $a "!!document.querySelector('.review-options input') && !!document.querySelector('.send:disabled')"
+    $null = Invoke-Page $a "document.querySelector('button.review-picker').click();document.querySelector('.review-picker [data-value=working]').click()"
+    Wait-PageState $a "!document.querySelector('.review-options input') && !!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.send').click()"
+    Wait-PageState $a "document.querySelector('.turn:last-child .prose')?.innerText.includes('[P1]') && !!document.querySelector('.review-coverage')"
+    $null = Invoke-BrowserCommand $a Page.reload
+    Wait-PageState $a "document.querySelector('.turn:last-child .prose')?.innerText.includes('Bounds.cs:1') && !!document.querySelector('.review-coverage')"
+    $null = Invoke-Page $a "document.querySelector('.review-coverage summary').click()"
+    Wait-PageState $a "document.querySelector('.review-coverage')?.innerText.includes('Bounds.cs')"
+    $null = Invoke-Page $a "document.querySelector('.scroll').scrollTop=document.querySelector('.scroll').scrollHeight"
+    Wait-PageState $a "document.querySelector('.jump').hidden"
+    Save-View $a 'review'
+    $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=360;height=780;deviceScaleFactor=1;mobile=$true}
+    $null = Invoke-Page $a "document.querySelector('.review-mode').click()"
+    Wait-PageState $a "document.querySelector('.send').getBoundingClientRect().right<=innerWidth && !!document.querySelector('.review-options') && document.documentElement.scrollWidth===innerWidth"
+    $null = Invoke-Page $a "document.querySelector('.scroll').scrollTop=document.querySelector('.scroll').scrollHeight"
+    Wait-PageState $a "document.querySelector('.jump').hidden"
+    Save-View $a 'review-mobile'
+    'PASS empty review, actual Bash diff, scope selection, read-only review, reload and mobile layout'
 }
 finally {
     foreach ($client in $clients) { $client.Dispose() }
@@ -998,5 +1040,11 @@ finally {
     if ($errors) { $errors.GetAwaiter().GetResult() | Write-Host }
     if ($logs) { $logs.GetAwaiter().GetResult() | Write-Host }
     if ($fixture.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
-        $fixture.Name.StartsWith('formlight-browser-')) { $fixture.Delete($true) }
+        $fixture.Name.StartsWith('formlight-browser-')) {
+        $objects = Join-Path $fixture.FullName 'review-example/.git/objects'
+        if ($IsWindows -and (Test-Path -LiteralPath $objects)) {
+            Get-ChildItem -LiteralPath $objects -File -Force -Recurse | ForEach-Object { $_.IsReadOnly = $false }
+        }
+        $fixture.Delete($true)
+    }
 }

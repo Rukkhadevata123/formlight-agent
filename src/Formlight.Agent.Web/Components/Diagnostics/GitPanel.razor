@@ -1,0 +1,83 @@
+<section class="git-panel">
+    <h2><Icon Name="branch"/>Git 变更 <small>轮末快照</small></h2>
+    @if (Changes.Warning is { } warning)
+    {
+        <p>@warning</p>
+    }
+    @if (Changes.End is not null)
+    {
+        <div class="git-head" title="@($"{Changes.Start} → {Changes.End}")">
+            HEAD · @Short(Changes.Start) @if (Changes.End != Changes.Start) { <span>→ @Short(Changes.End)</span> }
+        </div>
+        @if (Changes.Files.IsEmpty && Changes.Warning is null)
+        {
+            <p>开始和结束时均无未提交改动。</p>
+        }
+        @if (!Changes.Files.IsEmpty)
+        {
+            <p>轮初 → 轮末 · 每组依次为暂存区和工作区</p>
+            <div class="git-files">
+                @foreach (var item in Changes.Files)
+                {
+                    <div class="git-file">
+                        <span>@if (item.Previous is { } old) { <text>@old → </text> }@item.Path</span>
+                        <div><code title="@($"{Describe(item.Before)} → {Describe(item.After)}")">@(item.Before ?? "..") → @(item.After ?? "..")</code>
+                            <small>@Origin(item)</small>
+                        </div>
+                        @if (item.VerifiedPatch is { } patch)
+                        {
+                            <div class="git-verified" title="@patch">文件与本轮补丁一致 · @Short(patch.ToString())</div>
+                        }
+                    </div>
+                }
+            </div>
+            <p>M 修改 · A 新增 · D 删除 · R 重命名 · ?? 未跟踪 · . 无改动</p>
+            @if (Changes.Files.Any(f => f.VerifiedPatch.HasValue))
+            {
+                <p>仅核实文件与补丁回执一致，原有修改和暂存操作仍需单独核对。</p>
+            }
+        }
+        @if (Changes.Staged.Length > 0)
+        {
+            <details><summary @onclick="() => _staged = !_staged">暂存区差异</summary>
+                @if (_staged) { <DiffText Text="@Changes.Staged"/> }
+            </details>
+        }
+        @if (Changes.Working.Length > 0)
+        {
+            <details><summary @onclick="() => _working = !_working">工作区差异</summary>
+                @if (_working) { <DiffText Text="@Changes.Working"/> }
+            </details>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public GitChanges Changes { get; set; } = default!;
+
+    private bool _staged, _working;
+
+    private static string? Short(string? head) => head?.Length > 10 ? head[..8] : head;
+
+    private static string Origin(GitFileChange item) => item switch
+    {
+        { Changed: null } => "待核对",
+        { Changed: false } => "原有改动",
+        { After: null } => "原有改动已消失",
+        { Before: not null } => "原有改动有变化",
+        { VerifiedPatch: not null } => "本轮出现",
+        _ => "来源待核对"
+    };
+
+    private static string Describe(string? state)
+    {
+        if (state is null)
+            return "干净";
+        return state == "??" ? "未跟踪" : $"暂存区{Code(state[0])}，工作区{Code(state[1])}";
+    }
+
+    private static string Code(char code) => code switch
+    {
+        '.' => "无改动", 'M' => "修改", 'A' => "新增", 'D' => "删除", 'R' => "重命名", _ => "变更"
+    };
+}

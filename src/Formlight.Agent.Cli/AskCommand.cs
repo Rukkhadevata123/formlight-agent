@@ -13,6 +13,7 @@ namespace Formlight.Agent.Cli;
 public sealed class AskCommand(HttpClient modelHttp)
 {
     internal const string Usage = "Usage: Formlight.Agent.Cli ask|edit [--root PATH] [options] QUESTION" +
+        "\n       Formlight.Agent.Cli review [--root PATH] [--commit HASH | --base BRANCH] [options] [QUESTION]" +
 #if INCLUDE_MINIMCP
         "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
@@ -90,7 +91,7 @@ public sealed class AskCommand(HttpClient modelHttp)
                 ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
             if (SideQuestion.Parse(input.Question) is { } aside)
             {
-                if (input.Editing || input.Record || input.Files.Length + input.Images.Length + input.Quotes.Length != 0 ||
+                if (input.Review is not null || input.Editing || input.Record || input.Files.Length + input.Images.Length + input.Quotes.Length != 0 ||
                     input.Service is not null || input.Reviewed.HasValue)
                 {
                     throw new InvalidDataException("请使用 ask 单独发送 /btw，不附带文件、引用、录制或执行选项。");
@@ -117,6 +118,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             }
             var inputs = new TurnInputs
             {
+                Review = input.Review,
                 References = [.. input.Files.Select(SourceReference.Parse)],
                 Quotes = [.. input.Quotes.Select(q => ConversationCommands.Quote(home.Store, q))],
                 Images = [.. images]
@@ -127,6 +129,14 @@ public sealed class AskCommand(HttpClient modelHttp)
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
             error.WriteLine($"Model {settings.DisplayName} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
+            if (current.Review is { } review)
+            {
+                error.WriteLine($"Review {review.Description}");
+                foreach (var path in review.Included)
+                    error.WriteLine($"  Included: {path}");
+                foreach (var gap in review.Omitted)
+                    error.WriteLine($"  Omitted: {gap}");
+            }
             foreach (var label in current.AttachmentLabels)
                 error.WriteLine($"  Attachment: {label}");
             foreach (var entry in current.Settings.Where(s => s.Source is "user" or "project" || s.Adjustment is not null))
@@ -141,6 +151,17 @@ public sealed class AskCommand(HttpClient modelHttp)
                 error.WriteLine($"Request {item.Number}/{item.Limit} | {item.Phase}");
             });
             Report(turn, Stopwatch.GetElapsedTime(since), error);
+            if (turn.Changes is { } changes)
+            {
+                if (changes.Warning is not null)
+                    error.WriteLine($"Git: {changes.Warning}");
+                foreach (var file in changes.Files)
+                {
+                    var status = file.Changed switch { true => "changed", false => "existing", _ => "unknown" };
+                    var proof = file.VerifiedPatch is { } idValue ? $" | verified patch {idValue}" : "";
+                    error.WriteLine($"  Git {file.Before ?? ".."} -> {file.After ?? ".."} {file.Path} | {status}{proof}");
+                }
+            }
             ReportCosts(error, "Turn", CostSummary.Include(turn));
             ReportCosts(error, "Conversation", CostSummary.Include(turn, current.PriorCosts));
             if (run.Turn.Snapshot.NeedsReview)

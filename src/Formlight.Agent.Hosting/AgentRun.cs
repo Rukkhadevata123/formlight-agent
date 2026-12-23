@@ -1,5 +1,6 @@
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
+using Formlight.Agent.Hosting.Git;
 using Formlight.Agent.Tools;
 
 namespace Formlight.Agent.Hosting;
@@ -28,6 +29,15 @@ public sealed class AgentRun : IDisposable
         token.ThrowIfCancellationRequested();
         if (SideQuestion.Parse(request.Prompt) is not null)
             throw new InvalidDataException("临时追问应单独发送。");
+        var selection = request.Inputs?.Review;
+        var compact = ContextCheckpoint.Focus(request.Prompt) is not null;
+        if (selection is not null && (request.Editing || compact))
+            throw new InvalidDataException("请单独发送审查请求。");
+        var review = selection is null ? null : await GitReview.PrepareAsync(session, selection,
+            provider.Redact, request.Provider.MaxInputTokens, token);
+        var tracker = review is null && !compact ? new GitChangeTracker(session, provider.Redact) : null;
+        if (tracker is not null)
+            await tracker.StartAsync(token);
         var attachments = request.Inputs is null ? [] :
             await request.Inputs.ResolveAsync(home.Store, request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
@@ -35,20 +45,21 @@ public sealed class AgentRun : IDisposable
         var memory = TurnInputs.Recall(home.Store, request, session.Target, provider.Redact, token);
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
             request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
-            request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)]);
+            request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)], review?.Scope);
         try
         {
             published?.Invoke(turn.Snapshot);
             var guidance = new TurnGuidance(providers, session, provider.Redact, policy);
-            if (ContextCheckpoint.Focus(request.Prompt) is null)
+            if (!compact)
                 await guidance.LoadAsync(token);
             token.ThrowIfCancellationRequested();
-            var jobs = bindJobs?.Invoke(turn.Snapshot, provider.Redact);
-            var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader);
+            var jobs = review is null ? bindJobs?.Invoke(turn.Snapshot, provider.Redact) : null;
+            var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null);
             var loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, request.Provider.Timeouts, record: request.Record)
             {
                 Guidance = [.. guidance.Items],
-                Attachments = [.. memory, .. attachments]
+                InspectChangesAsync = tracker is null ? null : tracker.FinishAsync,
+                Attachments = review is null ? [.. memory, .. attachments] : [.. memory, .. attachments, review.Evidence]
             };
             return new AgentRun(turn, loop);
         }

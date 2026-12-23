@@ -31,6 +31,9 @@ public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, 
     WorkspaceBinding Target, string Prompt, bool Editing, Guid? ReviewedTurn,
     ImmutableArray<TurnInstruction> Instructions, TurnResult Result, string? Model = null, string? ReasoningEffort = null)
 {
+    /// <summary>Admission-time evidence for a read-only review, independent of uncertain-write confirmation.</summary>
+    public ReviewScope? Review { get; init; }
+
     /// <summary>Immutable text inherited from a fork. No live execution or diagnostics belong to it.</summary>
     public InheritedTurn? Inherited { get; init; }
 
@@ -163,7 +166,7 @@ public sealed partial class ConversationStore(string directory)
     public ConversationTurn Begin(WorkspaceBinding target, string prompt, bool editing = false, Guid? resume = null,
         Guid? reviewedTurn = null, bool confirmWorkspace = false, string? model = null, Guid? expectedLastTurn = null,
         string? reasoningEffort = null, bool fromQueue = false, HarnessPolicy? policy = null,
-        ImmutableArray<string> attachmentLabels = default)
+        ImmutableArray<string> attachmentLabels = default, ReviewScope? review = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (resume is null && ContextCheckpoint.Focus(prompt) is not null)
@@ -204,6 +207,7 @@ public sealed partial class ConversationStore(string directory)
                 target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."),
                 model, reasoningEffort)
             {
+                Review = review,
                 FromQueue = fromQueue,
                 Settings = policy.Report,
                 AttachmentLabels = attachmentLabels.IsDefault ? [] : attachmentLabels,

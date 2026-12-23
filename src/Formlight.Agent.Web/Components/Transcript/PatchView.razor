@@ -9,8 +9,7 @@
 }
 @if (ShowDiff)
 {
-    <pre class="diff">@foreach (var line in _lines)
-    {<span class="@Color(line)">@line@("\n")</span>}</pre>
+    <DiffText Text="@Patch.Diff"/>
 }
 @if (Patch.Commit is { } receipt)
 {
@@ -23,22 +22,4 @@
 @code {
     [Parameter, EditorRequired] public PatchApplyResult Patch { get; set; } = default!;
     [Parameter] public bool ShowDiff { get; set; } = true;
-    private string? _previous;
-    private string[] _lines = [];
-
-    protected override void OnParametersSet()
-    {
-        if (!ShowDiff || _previous == Patch.Diff)
-            return;
-        _previous = Patch.Diff;
-        _lines = Patch.Diff.TrimEnd('\n').Split('\n');
-    }
-
-    private static string? Color(string line) => line switch
-    {
-        ['+', '"', ..] => "added",
-        ['-', '"', ..] => "removed",
-        ['@', '@', ..] => "hunk",
-        _ => null
-    };
 }

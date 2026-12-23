@@ -26,8 +26,22 @@
             </button>
         }
         @if (Record.Editing) { <small>编辑</small> }
+        @if (Record.Review is not null) { <small>只读审查</small> }
         <time>@Record.StartedAt.ToLocalTime().ToString("HH:mm")</time>
     </div>
+    @if (Record.Review is { } review)
+    {
+        <details class="review-coverage">
+            <summary><Icon Name="branch"/>@review.Target.Label · 已选 @review.Included.Length 个文件
+                @if (!review.Omitted.IsEmpty) { <span class="accent"> · @review.Omitted.Length 项省略</span> }
+            </summary>
+            <div>基准 <code>@review.Baseline</code></div>
+            <div>目标 <code>@review.Revision</code></div>
+            <p>提供给模型的文件差异</p>
+            @foreach (var file in review.Included) { <div>@file</div> }
+            @foreach (var gap in review.Omitted) { <div class="accent">未覆盖 · @gap</div> }
+        </details>
+    }
     @if (Record.Inherited?.Answer is { } inherited)
     {
         <MessageText Text="@inherited"/>
@@ -81,7 +95,7 @@
     }
     @if (Active is not null)
     {
-        @if (Active.Draft.Length > 0) { <MessageText Text="@Active.Draft" Streaming /> }
+        @if (Active.Draft.Length > 0 && Record.Review is null) { <MessageText Text="@Active.Draft" Streaming /> }
         <div class="progress">
             <i class="busy"></i>
             <span>请求 @Details.RequestCount · @Active.Stage</span>

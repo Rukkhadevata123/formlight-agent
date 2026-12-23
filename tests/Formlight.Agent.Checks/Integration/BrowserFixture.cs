@@ -14,6 +14,7 @@ internal static class BrowserFixture
         File.WriteAllText(Path.Combine(root, "guide.txt"), "The entry point is Program.cs.");
         JobChecks.Project(root);
         GeometryChecks.CopyReport(root);
+        await GitChecks.SeedAsync(Path.Combine(Environment.CurrentDirectory, "review-example"));
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         var second = Directory.CreateDirectory(Path.Combine("other", "demo-project"));
         File.WriteAllText(Path.Combine(second.FullName, "guide.txt"), "A different entry point.");
@@ -30,6 +31,21 @@ internal static class BrowserFixture
     {
         var input = body.GetProperty("input");
         string stream;
+        if (body.GetProperty("instructions").GetString()!.Contains("Git comparison", StringComparison.Ordinal))
+        {
+            Expect(body.GetProperty("tools").EnumerateArray().All(tool =>
+                tool.GetProperty("name").GetString() is "read_file" or "read_output" or "read_skill") &&
+                input.GetRawText().Contains("a[a.Length]", StringComparison.Ordinal), "Missing read-only Git review.");
+            return Answer("""
+                {"findings":[{"severity":"P1","path":"Bounds.cs","line":1,"issue":"读取最后一个元素时越界","evidence":"数组下标从 0 开始。非空数组的最后一个有效下标是 `Length - 1`，改为 `Length` 后，调用会抛出 `IndexOutOfRangeException`。","verify":"用单元素数组 `[42]` 调用 `Last`，断言返回 42。"}],"limitations":"只检查了当前差异，未执行编译或单元测试。"}
+                """);
+        }
+        if (input.GetRawText().Contains("Bounds.cs", StringComparison.Ordinal))
+        {
+            return input.EnumerateArray().Any(i => i.TryGetProperty("call_id", out _))
+                ? Answer("已通过 Bash 更新 `Bounds.cs`。未运行测试。")
+                : ToolStream("git-bash", "bash", """{"command":"echo 'static int Last(int[] a) => a[a.Length];' > Bounds.cs"}""");
+        }
         if (body.GetProperty("instructions").GetString()!.Contains("conversation checkpoint", StringComparison.Ordinal))
         {
             return !body.TryGetProperty("tools", out _) && input.GetRawText().Contains("keep guide.txt", StringComparison.Ordinal)

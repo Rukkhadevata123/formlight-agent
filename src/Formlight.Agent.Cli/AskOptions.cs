@@ -1,3 +1,4 @@
+using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
 
@@ -7,15 +8,17 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
     string? Question, bool Editing, Guid? Conversation, Guid? Reviewed, bool ConfirmWorkspace, string? Provider = null,
     string? Model = null, string? Effort = null, string? Preset = null, bool Record = false)
 {
+    internal ReviewTarget? Review { get; init; }
     internal string[] Files { get; init; } = [];
     internal string[] Quotes { get; init; } = [];
     internal string[] Images { get; init; } = [];
 
     internal static AskOptions? Parse(string[] args)
     {
-        if (args is not ["ask" or "edit" or "history", ..])
+        if (args is not ["ask" or "edit" or "review" or "history", ..])
             return null;
 
+        var review = args[0] == "review";
         var history = args[0] == "history";
         Dictionary<string, string> options = [];
         List<string> files = [], images = [], quotes = [];
@@ -44,7 +47,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
                 confirm = true;
                 continue;
             }
-            if (name != "--settings" && (history || name is not ("--provider" or "--resume" or "--reviewed" or "--root"
+            if (name != "--settings" && !(review && name is "--commit" or "--base") && (history || name is not ("--provider" or "--resume" or "--reviewed" or "--root"
                 or "--project" or "--workspace" or "--minimcp-config" or "--model" or "--effort" or "--preset")))
             {
                 return null;
@@ -63,6 +66,10 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
                 : i + 1 == args.Length && Guid.TryParse(args[i], out var id)
                 ? new("", "", null, null, settings, null, false, id, null, false) : null;
         }
+        if (review && (options.ContainsKey("--commit") && options.ContainsKey("--base") || options.ContainsKey("--minimcp-config")))
+            return null;
+        if (review && i == args.Length)
+            args = [.. args, "请审查所选差异，优先核对引入的回归。"];
         if (i + 1 != args.Length || string.IsNullOrWhiteSpace(args[i]))
             return null;
 
@@ -101,6 +108,11 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
         return new(project ?? "local", workspace ?? "main", service is null ? root ?? Environment.CurrentDirectory : null,
             service, settings, args[i], args[0] == "edit", resume, reviewed, confirm, options.GetValueOrDefault("--provider"),
             options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"), record)
-        { Files = [.. files], Images = [.. images], Quotes = [.. quotes] };
+        {
+            Files = [.. files],
+            Images = [.. images],
+            Quotes = [.. quotes],
+            Review = review ? new(options.GetValueOrDefault("--commit"), options.GetValueOrDefault("--base")) : null
+        };
     }
 }

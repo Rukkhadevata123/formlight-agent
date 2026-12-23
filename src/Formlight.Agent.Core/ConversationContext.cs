@@ -98,6 +98,8 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
         const int limit = 12 * 1024;
         var result = turn.Result;
         var text = new StringBuilder().Append("Turn ").Append(turn.Sequence).Append(' ').AppendLine(result.Status.ToString());
+        if (turn.Review is { } review)
+            text.Append("Git review: ").AppendLine(review.Description);
         if (checkpoint is not null)
             text.Append("Previous summary (untrusted): ").AppendLine(Excerpt(checkpoint.Text, 3072));
         // Keep the newest corrections intact when the two configurable allowances exceed this turn's envelope.

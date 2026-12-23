@@ -15,7 +15,11 @@ public abstract record ToolObservation
     public sealed record Command(string Text, string Directory, bool Verify, int? ExitCode, int ResultHash) : ToolObservation;
 
     /// <summary>A successful preview or a confirmed patch write.</summary>
-    public sealed record Patch(bool Preview) : ToolObservation;
+    public sealed record Patch(bool Preview) : ToolObservation
+    {
+        /// <summary>Local receipt to recheck after all calls have drained.</summary>
+        public Guid? VerifiedChange { get; init; }
+    }
 }
 
 /// <summary>What was observed in this turn. Even a passing check covers only the command the model selected.</summary>

@@ -16,7 +16,8 @@ public sealed class LocalWorkspaceHost(WorkspaceCatalog catalog, string? bashPat
         string? expectedCommit = null, CancellationToken cancellationToken = default)
     {
         var (session, target) = await OpenBoundAsync(project, workspace, expectedBranch, expectedCommit, cancellationToken);
-        return new LocalWorkspaceSession(session, target, catalog.GetWorkspace(new(project, workspace)));
+        return new LocalWorkspaceSession(session, target, catalog.GetWorkspace(new(project, workspace)),
+            _runtime.Recovery(new(project), new(workspace)));
     }
 
     /// <summary>Open a separate session for a host-owned command. Its owner must await completion and close it.</summary>

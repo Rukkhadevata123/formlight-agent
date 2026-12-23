@@ -17,6 +17,9 @@ public sealed class AgentLoop
     /// <summary>Guidance selected before the first request. Never imported from conversation history.</summary>
     public ImmutableArray<GuidanceItem> Guidance { get; init; } = [];
 
+    /// <summary>Host-side comparison after dispatch drains and before publishing the terminal snapshot.</summary>
+    public Func<TurnResult, Task<GitChanges>>? InspectChangesAsync { get; init; }
+
     /// <summary>Request one tool-free answer without taking a conversation lease.</summary>
     public bool Aside { get; init; }
 
@@ -72,6 +75,10 @@ public sealed class AgentLoop
             {
                 result = WithReason(result, turn.Cancellation ?? StopReason.UnknownCancellation);
             }
+            if (snapshot.Review is { } review)
+                result = review.Render(result);
+            if (InspectChangesAsync is not null)
+                result = result with { Changes = await InspectChangesAsync(result) };
             return result;
         }
         finally
@@ -218,6 +225,7 @@ public sealed class AgentLoop
         var remaining = answerOnly ? 0 : _maxRequests - number;
         var request = new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
         {
+            Reviewing = turn?.Snapshot.Review is not null,
             Aside = Aside,
             Context = turn?.Context ?? ConversationContext.Empty,
             Policy = turn?.Policy ?? HarnessPolicy.Default,

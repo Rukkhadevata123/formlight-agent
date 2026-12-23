@@ -67,6 +67,9 @@ if (args.Length != 0)
 
 (string Name, Func<Task> Run)[] checks =
 [
+    (nameof(GitChecks.ReviewComparisons), GitChecks.ReviewComparisons),
+    (nameof(GitChecks.ReviewBoundaries), GitChecks.ReviewBoundaries),
+    (nameof(GitChecks.GitAttribution), GitChecks.GitAttribution),
     (nameof(RecoveryChecks.ReadCheckpoints), RecoveryChecks.ReadCheckpoints),
     (nameof(RecoveryChecks.FailedAdmission), RecoveryChecks.FailedAdmission),
     (nameof(RecoveryChecks.FailedPublication), RecoveryChecks.FailedPublication),

@@ -45,6 +45,9 @@ public sealed class PngInput
 /// <summary>One submitted draft. No automatic attachment for path-like text in ordinary prompts.</summary>
 public sealed record TurnInputs
 {
+    /// <summary>Explicit local Git comparison, scoped to this submission.</summary>
+    public ReviewTarget? Review { get; init; }
+
     /// <summary>Maximum selections per question.</summary>
     public const int FileLimit = 6;
     /// <summary>Maximum images per question.</summary>

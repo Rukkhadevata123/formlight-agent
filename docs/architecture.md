@@ -18,6 +18,7 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 | --- | --- |
 | 一次请求如何结束、计量和分派 | [Core/Loop](../src/Formlight.Agent.Core/Loop) 保存单轮内部状态，公共请求、工具和历史记录类型留在 Core 根目录 |
 | 如何把模型协议映射成事件 | [Models/Responses](../src/Formlight.Agent.Models/Responses) 负责输入组装、预算、压缩和流解析，提供方配置与公开客户端留在 Models 根目录 |
+| Git 差异从哪里来 | [Hosting/Git](../src/Formlight.Agent.Hosting/Git) 解析本机比较基准、准备只读证据、核对轮末变化 |
 | 输入框如何判断能否发送 | [Composition](../src/Formlight.Agent.Web/Components/Composition) 保存当前标签页的草稿，统一计算普通发送、追加、排队和临时追问的限制 |
 | 历史和运行信息如何显示 | [Transcript](../src/Formlight.Agent.Web/Components/Transcript) 展示消息和工具回执，[Diagnostics](../src/Formlight.Agent.Web/Components/Diagnostics) 展示状态与用量，[Settings](../src/Formlight.Agent.Web/Components/Settings) 管理配置 |
 
@@ -28,6 +29,14 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 两个入口共用 [AgentHome](../src/Formlight.Agent.Hosting/AgentHome.cs)，从同一配置目录读取模型选择、对话和恢复路径。宿主先打开工作会话，再构造 [AgentRun](../src/Formlight.Agent.Hosting/AgentRun.cs)。它借用工作会话，自己持有对话的写入权，避免两个请求同时推进同一段对话。会话由外层宿主负责关闭。
 
 [WorkspaceRegistry](../src/Formlight.Agent.Web/Hosting/WorkspaceRegistry.cs) 维护最近目录、物理目录身份和 Git 引用。选中时复核，续接时再对照原对话的绑定。[WorkspaceSlot](../src/Formlight.Agent.Web/Hosting/WorkspaceSlot.cs) 让同一目录中的活动轮次共用一个执行宿主。后台任务在确认接收前独立持有该宿主，最后一个使用者完成清理后释放写入权。配置目录中保存的工作区列表本身不持有锁。
+
+### 只读审查如何固定范围
+
+两个入口把 `ReviewTarget` 放进 [TurnInputs](../src/Formlight.Agent.Hosting/TurnInputs.cs)。[GitReview](../src/Formlight.Agent.Hosting/Git/GitReview.cs) 先解析提交或共同祖先，把差异固定在实际提交 ID 上。未提交范围按暂存、未暂存和未跟踪分开采集，前后快照不一致就中止。没有可用证据时，尚未创建轮次，也不会请求模型。
+
+[LocalGit](../src/Formlight.Agent.Hosting/Git/LocalGit.cs) 使用 Execution 的限长 Git 报告，文件名用 NUL 分隔，路径按字面传入。排除私有路径和链接，未跟踪文本由执行会话读取。差异经过当前凭据过滤后作为本轮源码附件送入模型。历史只保留范围、回答和实际工具回执。模型补读工作区时可能看到较新的版本。
+
+[WorkspaceTools](../src/Formlight.Agent.Tools/WorkspaceTools.cs) 在审查时只注册读取工具。模型续接和最后一次无工具总结都使用[审查指令](../src/Formlight.Agent.Models/Responses/AgentInstructions.cs)。[ReviewScope](../src/Formlight.Agent.Core/GitReview.cs) 在终态落盘前检查报告结构、严重程度、路径是否在输入清单内、行号是否为正，以及证据、验证建议与限制是否齐全。通过后按严重程度生成 Markdown。行号准确性与问题是否成立仍要结合代码复核。
 
 ### 每轮配置如何确定
 
@@ -99,6 +108,12 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 [TurnProgress](../src/Formlight.Agent.Core/Loop/TurnProgress.cs)按工具的实际执行顺序处理回执。它只把计数、状态和退出码用于生成指引。命令、文件内容和编译诊断留在工具结果里。模型根据具体诊断决定如何修复，写入仍需预演、确认和版本检查。每次确认补丁写入后，之前的验证都转为待验证。检查按工作目录和命令原文配对，复测只更新对应项。后台任务另有接收与完成记录。
 
 循环按批判断是否获得新信息。文件读取比较路径、范围和结果，前台命令比较工作目录、命令、验证标记和结果。比较时忽略调用 ID。已标记的验证命令重复返回同一非零退出码时，即使构建日志中的耗时改变，仍按相同失败处理。批中只要有新观察就不计为重复。达到 `repeatLimit` 后，下一次请求只允许总结。默认连续第一批重复会收到换策略提示，第二批重复后停止使用工具。确认写入或收到新的本轮更正会清空重复记录。更正与提前收尾共用轮次锁，已经接收的更正优先，实际达到请求上限时仍只剩总结。
+
+### Git 变化和补丁回执如何对照
+
+[GitChangeTracker](../src/Formlight.Agent.Hosting/Git/GitChangeTracker.cs) 在问答或编辑开始前读取 Git 状态，工具收尾后再采样。索引对象、工作区文件指纹、重命名前后的路径和 HEAD 一起参与比较。轮末通过 [LocalWorkspaceSession](../src/Formlight.Agent.Tools/Local/LocalWorkspaceSession.cs) 读取已验证的本轮恢复记录，检查运行编号、提交状态和当前文件冲突。该检查不会执行恢复。有冲突的事务不提供文件一致标记。外部编辑、并发命令或头指针移动时，保守展示观察结果。
+
+轮初采样限 4 秒，轮末核对限 5 秒。采样异常会显示提示，保留原有工具结果。暂存与工作区各保存一份有长度上限的已跟踪差异，仅在最终快照写入。未跟踪文件不自动存正文。对话历史组装不会把这份面板数据追加到下一次模型请求。
 
 ### 同一笔写入如何供三处使用
 

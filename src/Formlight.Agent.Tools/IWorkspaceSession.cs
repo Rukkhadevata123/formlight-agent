@@ -24,6 +24,12 @@ public interface IWorkspaceSession : IAsyncDisposable
     /// <summary>Verified local directory for host-side discovery. Remote workspaces expose no local path.</summary>
     ProjectWorkspace? LocalWorkspace { get; }
 
+    /// <summary>Paths still matching a verified local write. No restoration or approval capability.</summary>
+    Task<string[]> VerifiedPathsAsync(Guid changeId, CancellationToken token)
+    {
+        return Task.FromResult(Array.Empty<string>());
+    }
+
     /// <summary>Read UTF-8 text with one-based inclusive line bounds.</summary>
     Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default);

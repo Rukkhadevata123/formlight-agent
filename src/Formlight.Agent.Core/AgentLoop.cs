@@ -98,12 +98,13 @@ public sealed class AgentLoop
         var turnStarted = _clock.GetTimestamp();
         var history = ImmutableArray<AgentStep>.Empty;
         var turnId = turn?.Snapshot.TurnId ?? Guid.NewGuid();
+        var manual = ContextCheckpoint.Focus(prompt) is not null;
         ModelContinuation? continuation = null;
         for (var number = 1; number <= _maxRequests; number++)
         {
             // A correction that wins the seal gets a fresh chance to change strategy.
             var evidence = progress.Evidence;
-            var instructions = turn?.Request(number, history, number == _maxRequests, evidence.Stalled) ?? [];
+            var instructions = turn?.Request(number, history, manual || number == _maxRequests, evidence.Stalled) ?? [];
             if (instructions.LastOrDefault()?.RequestNumber == number)
             {
                 progress.ResetRepetition();
@@ -112,7 +113,7 @@ public sealed class AgentLoop
             var remaining = evidence.Stalled ? 0 : _maxRequests - number;
             var request = new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
             {
-                PriorContext = turn?.Context ?? "",
+                Context = turn?.Context ?? ConversationContext.Empty,
                 Instructions = instructions,
                 Record = _record,
                 RemainingSeconds = Math.Max(0, _limits.TurnSeconds - (int)_clock.GetElapsedTime(turnStarted).TotalSeconds),
@@ -121,6 +122,7 @@ public sealed class AgentLoop
             measurements.StartRequest();
             Progress?.Invoke(number, null);
             var response = new ModelResponse();
+            ContextCheckpoint? compaction = null;
             List<(ToolCall Call, ToolOperation Run)> batch;
             var deadline = new ModelDeadline(_limits, _clock, cancellationToken);
             void CheckCancellation()
@@ -141,8 +143,9 @@ public sealed class AgentLoop
                     if (update is ReasoningProgress)
                         continue;
                     measurements.Observe(update);
-                    if (update is RequestPrepared)
+                    if (update is RequestPrepared prepared)
                     {
+                        compaction = prepared.Compaction;
                         Progress?.Invoke(number, null);
                         continue;
                     }
@@ -154,12 +157,12 @@ public sealed class AgentLoop
                             "content_filter" => "Generation stopped by the provider (content_filter).",
                             _ => "The provider stopped generation without a known reason."
                         };
-                        var draft = incomplete.Reason == "content_filter" ? "" : response.Text;
+                        var draft = compaction is not null || incomplete.Reason == "content_filter" ? "" : response.Text;
                         return new(TurnStatus.Interrupted, number, history, message,
                             new PartialAnswer(draft, incomplete.Reason, incomplete.Usage, incomplete.MaxOutputTokens));
                     }
                     response.Append(update);
-                    if (update is TextDelta text)
+                    if (update is TextDelta text && compaction is null)
                         Progress?.Invoke(number, text.Text);
                 }
 
@@ -167,18 +170,33 @@ public sealed class AgentLoop
                 if (response.Completion is null)
                 {
                     return new TurnResult(TurnStatus.Interrupted, number, history, "Stream ended without response completion.",
-                        new PartialAnswer(response.Text))
+                        compaction is null ? new PartialAnswer(response.Text) : null)
                     { StopReason = StopReason.TransportFailure };
                 }
 
                 // No operation is invoked until the entire batch has been bound.
+                if (compaction is not null || manual)
+                {
+                    if (compaction is null || response.Calls().Any() || string.IsNullOrWhiteSpace(response.Text))
+                        throw new InvalidDataException("Expected a complete text-only context summary.");
+                    var summary = new AgentStep(response.Text, [], response.Completion.Usage) { Compaction = compaction };
+                    var compacted = history.Add(summary);
+                    if (turn is not null && !turn.TryCompact(compacted))
+                        return new(TurnStatus.Cancelled, number, history);
+                    history = compacted;
+                    measurements.ObserveResults(summary);
+                    if (manual)
+                        return new(TurnStatus.Completed, number, history);
+                    // The next request keeps the most recent complete provider batch. Summary output is plain data.
+                    continue;
+                }
                 if (evidence.Stalled && response.Calls().Any())
                     throw new InvalidDataException("Tool requested after repeated batches without progress.");
                 batch = PrepareBatch(response, new(turnId, history));
             }
             catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException)
             {
-                var text = response.Text;
+                var text = compaction is null ? response.Text : "";
                 var partial = text.Length == 0 ? null : new PartialAnswer(text, Usage: response.Completion?.Usage);
                 if (deadline.Reason is { } expired)
                     return WithReason(new(TurnStatus.Interrupted, number, history, Partial: partial), expired);

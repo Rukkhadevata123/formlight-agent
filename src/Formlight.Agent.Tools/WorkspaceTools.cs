@@ -236,7 +236,7 @@ public static partial class WorkspaceTools
                 data.Statistics.AddedLines,
                 data.Statistics.RemovedLines,
                 fileCount = data.Changes.Length,
-                files = data.Changes.Take(6).Select(file => new
+                files = data.Changes.Select(file => new
                 {
                     file.Summary.Action,
                     file.Summary.Path,
@@ -297,7 +297,16 @@ public static partial class WorkspaceTools
                     : ForModel(result);
                 return receipt with
                 {
-                    Observation = new ToolObservation.Command(input.Command, input.Workdir, input.Verify, exit, ResultHash(result))
+                    Observation = new ToolObservation.Command(input.Command, input.Workdir, input.Verify, exit, ResultHash(result)),
+                    HistorySummary = input.Verify ? JsonSerializer.Serialize(new
+                    {
+                        input.Verify,
+                        exitCode = exit,
+                        result.Outcome,
+                        result.Cleanup,
+                        input.Workdir,
+                        input.Command
+                    }, ToolJson) : null
                 };
             };
         }

@@ -120,6 +120,8 @@ public sealed class ConversationStore(string directory)
         string? reasoningEffort = null, bool fromQueue = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
+        if (resume is null && ContextCheckpoint.Focus(prompt) is not null)
+            throw new InvalidDataException("请在已有对话中使用 /compact。");
         var id = resume ?? Guid.NewGuid();
         var path = PathFor(id);
         if (resume.HasValue && !Directory.Exists(path))
@@ -137,7 +139,7 @@ public sealed class ConversationStore(string directory)
         var lease = Reserve(path);
         try
         {
-            using var recent = Recent(id).Take(8).GetEnumerator();
+            using var recent = Recent(id).GetEnumerator();
             var last = recent.MoveNext() ? recent.Current : null;
             if (resume.HasValue != (last is not null))
                 throw new InvalidDataException("Missing or unexpected conversation history.");
@@ -150,7 +152,7 @@ public sealed class ConversationStore(string directory)
             if (last?.NeedsReview != true && reviewedTurn.HasValue)
                 throw new InvalidDataException("Unexpected or stale reviewed turn ID.");
 
-            var context = last is null ? "" : ConversationContext.Build(recent);
+            var context = last is null ? ConversationContext.Empty : ConversationContext.Build(recent);
             var entry = new TurnRecord(id, Guid.NewGuid(), (last?.Sequence ?? 0) + 1, DateTimeOffset.UtcNow,
                 target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."),
                 model, reasoningEffort)

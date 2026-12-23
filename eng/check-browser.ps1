@@ -712,6 +712,14 @@ changeField('efforts','none,low,high','input');
     Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('Received demo-model / omitted')"
     Wait-PageState $b "document.querySelectorAll('.turn-effort').length===2 && document.querySelector('.turn-effort').textContent==='high'"
     'PASS new conversation resets model and effort without changing another tab'
+    Wait-PageState $a "!!document.querySelector('.facts')"
+    Send-Prompt $a '/compact keep guide.txt'
+    Wait-PageState $a "document.querySelector('.checkpoint[open] summary')?.innerText.includes('手动压缩') && document.querySelector('.checkpoint .prose')?.innerText.includes('Program.cs') && document.querySelectorAll('.facts').length===2"
+    $null = Invoke-BrowserCommand $a Page.reload
+    Wait-PageState $a "document.querySelector('.checkpoint[open]')?.innerText.includes('第 1 轮') && document.querySelectorAll('.tool').length===1"
+    Wait-PageState $a "!document.querySelector('.rail').innerText.includes('/compact')"
+    Save-View $a 'compact'
+    'PASS focused /compact uses one tool-free request and survives reload with the original turn'
 }
 finally {
     foreach ($client in $clients) { $client.Dispose() }

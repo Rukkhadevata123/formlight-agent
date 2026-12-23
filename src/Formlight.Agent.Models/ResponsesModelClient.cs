@@ -96,9 +96,12 @@ public sealed class ResponsesModelClient : IModelClient
     {
         token.ThrowIfCancellationRequested();
         var input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token);
-        if (input.Measurement is null && !request.History.IsEmpty)
+        var plan = CompactionPlan.Select(request, input.Measurement, _maxInputTokens);
+        if (plan is not null)
+            input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token, plan: plan);
+        if (input.Measurement is null && (!request.History.IsEmpty || plan is not null))
         {
-            input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token, reduced: true);
+            input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token, reduced: true, plan);
         }
         yield return input.Measurement ?? throw new InvalidDataException(
             $"Estimated input exceeds {_maxInputTokens} tokens. Shorten the request or tool output.");
@@ -126,7 +129,7 @@ public sealed class ResponsesModelClient : IModelClient
                 };
                 if (!state.HasText && reason != "content_filter" && result.GetOutputText() is { Length: > 0 } draft)
                     yield return new TextDelta(draft);
-                yield return new ResponseIncomplete(reason, Usage(result.Usage), _maxOutputTokens,
+                yield return new ResponseIncomplete(reason, Usage(result.Usage), input.Measurement.OutputLimit,
                     published.Report(result, reason == "content_filter"));
                 yield break;
             }
@@ -137,12 +140,12 @@ public sealed class ResponsesModelClient : IModelClient
                 if (!state.HasText && result.GetOutputText() is { Length: > 0 } text)
                     yield return new TextDelta(text);
                 yield return new ResponseCompleted(Usage(result.Usage),
-                    input.Continue(result), published.Report(result));
+                    plan is null ? input.Continue(result) : null, published.Report(result));
                 continue;
             }
             foreach (var item in state.Append(update))
             {
-                yield return request.RemainingRequests == 0 && item is CallStarted
+                yield return (request.RemainingRequests == 0 || plan is not null) && item is CallStarted
                     ? throw new InvalidDataException("Tool requested during the answer-only response.")
                     : item;
             }

@@ -112,9 +112,14 @@ internal sealed class AgentDesk : IAsyncDisposable
         finally { _admission.Release(); }
     }
 
-    private static ConversationSummary Describe(TurnRecord record, bool active)
+    private ConversationSummary Describe(TurnRecord record, bool active)
     {
         var prompt = record.Prompt.Trim();
+        if (ContextCheckpoint.Focus(prompt) is not null)
+        {
+            prompt = _store.Recent(record.ConversationId).Skip(1)
+                .FirstOrDefault(r => ContextCheckpoint.Focus(r.Prompt) is null)?.Prompt.Trim() ?? prompt;
+        }
         var title = prompt.Length > 80 ? prompt[..(char.IsHighSurrogate(prompt[79]) ? 79 : 80)] + "…" : prompt;
         return new(record.ConversationId, record.TurnId, title, record.Target.ProjectId, record.StartedAt, record.Model, active);
     }

@@ -16,10 +16,27 @@
     {
         @foreach (var note in Record.Instructions.Where(i => i.RequestNumber == step.Index + 1))
         {
-            <div class="correction">@note.Text</div>
+            <div class="correction">@note.Text
+                @if (ContextCheckpoint.Focus(note.Text) is not null && step.Item.Compaction is null)
+                {
+                    <small>本次未压缩，已保留当前上下文。</small>
+                }
+            </div>
         }
         <ReasoningView Report="Record.Result.Diagnostics?.Requests.ElementAtOrDefault(step.Index)?.Report" />
-        @if (!string.IsNullOrWhiteSpace(step.Item.Text)) { <MessageText Text="@step.Item.Text"/> }
+        @if (step.Item.Compaction is { } checkpoint)
+        {
+            var standalone = ContextCheckpoint.Focus(Record.Prompt) is not null;
+            <details class="checkpoint @(standalone ? "" : "inline-checkpoint")" open="@standalone">
+                <summary><Icon Name="stack" />@(checkpoint.Manual ? "手动压缩" : "自动压缩") · @Coverage(checkpoint)</summary>
+                <MessageText Text="@step.Item.Text" />
+                @if (checkpoint.Facts.Length > 0)
+                {
+                    <details><summary>保留的执行记录与更正</summary><pre>@checkpoint.Facts</pre></details>
+                }
+            </details>
+        }
+        else if (!string.IsNullOrWhiteSpace(step.Item.Text)) { <MessageText Text="@step.Item.Text"/> }
         @if (!step.Item.Exchanges.IsEmpty)
         {
             <ToolTrace @key="step.Index" Calls="Details.Steps[step.Index]" Conversation="Record.ConversationId" />
@@ -45,7 +62,8 @@
     @if (Active is not null)
     {
         @if (Active.Draft.Length > 0) { <MessageText Text="@Active.Draft" Streaming /> }
-        <div class="progress"><i class="busy"></i> 请求 @Record.Result.RequestNumber · @(Active.Cancelling ? "正在停止" : "处理中")</div>
+        <div class="progress"><i class="busy"></i> 请求 @Record.Result.RequestNumber · @(Active.Cancelling ? "正在停止" :
+            Details.LastRequest?.Input?.Compaction is not null ? "正在压缩上下文" : "处理中")</div>
     }
     else
     {
@@ -107,6 +125,18 @@
 @code {
     [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
     private TurnRecord Record => Details.Record;
+    private static string Coverage(ContextCheckpoint checkpoint)
+    {
+        List<string> ranges = [];
+        if (checkpoint.ThroughTurn > 0)
+        {
+            ranges.Add(checkpoint.FirstTurn == checkpoint.ThroughTurn ? $"第 {checkpoint.FirstTurn} 轮" :
+                $"第 {checkpoint.FirstTurn}–{checkpoint.ThroughTurn} 轮");
+        }
+        if (checkpoint.ThroughStep > 0)
+            ranges.Add($"本轮前 {checkpoint.ThroughStep} 次请求");
+        return string.Join("、", ranges);
+    }
     private string? StopMessage => Record.Result.StopReason switch
     {
         StopReason.User => "已按你的要求停止。",

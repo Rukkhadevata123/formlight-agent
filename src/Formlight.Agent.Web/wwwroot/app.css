@@ -256,6 +256,12 @@ button.picker:has(+ .choice-menu:popover-open) .icon:last-child { rotate: 180deg
 .turn { overflow-wrap: anywhere; }
 .turn + .turn { margin-top: 34px; }
 .turn:last-child { animation: appear .16s; }
+.checkpoint { margin: 14px 0; padding: 9px 14px; background: var(--sub); border: 1px solid var(--line); border-radius: 12px; }
+.checkpoint summary { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--accent); cursor: pointer; }
+.checkpoint summary::after { content: "›"; margin-left: auto; font-size: 18px; }
+.checkpoint[open] > summary::after, .checkpoint details[open] > summary::after { transform: rotate(90deg); }
+.checkpoint .prose { margin-block: 12px; }
+.checkpoint pre { overflow: auto; max-height: 220px; white-space: pre-wrap; font-size: 12px; }
 .earlier { display: flex; margin: 0 auto 20px; color: var(--quiet); }
 .user-message, .correction { width: fit-content; max-width: 92%; margin: 0 0 27px auto; padding: 11px 18px; border-radius: 17px 17px 4px 17px; background: var(--tint); white-space: pre-wrap; line-height: 1.74; }
 .correction { margin-top: 1rem; background: var(--blush); }
@@ -365,7 +371,7 @@ textarea:focus { outline: none; }
 .toolbar .picker.model-picker { min-width: 64px; }
 .toolbar .record-turn { margin-left: auto; }
 .toolbar .record-turn[aria-pressed=true] { background: var(--blush); color: var(--accent); }
-.capture-notice, .omission { display: block; margin-top: 6px; color: var(--accent); overflow-wrap: anywhere; }
+.capture-notice, .compact-hint, .omission { display: block; margin-top: 6px; color: var(--accent); overflow-wrap: anywhere; }
 .edit-provider + .send { margin-left: 0; }
 .toolbar .icon, .suggestions .icon { width: 16px; }
 .send { margin-left: auto; border-radius: 12px; width: 38px; height: 36px; flex: none; }

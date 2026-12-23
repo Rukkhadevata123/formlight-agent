@@ -142,7 +142,7 @@ internal static class MiniMcpChecks
             [new TextDelta("Verified."), new ResponseCompleted()]);
         var result = await new AgentLoop(model, WorkspaceTools.Create(fresh)).RunAsync(next, token);
         Expect(result.Status == TurnStatus.Completed && File.ReadAllText(Path.Combine(root, "once")) == "x" &&
-            model.Requests[0].PriorContext.Contains("Uncertain", StringComparison.Ordinal) &&
+            model.Requests[0].Context.Recent.Contains("Uncertain", StringComparison.Ordinal) &&
             !File.Exists(Path.Combine(root, "later")), "Changed or replayed uncertain work after rebinding.");
     }
 

@@ -4,7 +4,7 @@ try { page.dataset.theme = localStorage.getItem('formlight.theme') || 'system'; 
 async function copyText(button) {
     const text = button.matches('.copy-code')
         ? button.nextElementSibling.textContent
-        : Array.from(button.closest('.turn').querySelectorAll('.prose'), el => el.innerText).join('\n\n');
+        : Array.from(button.closest('.turn').querySelectorAll('.prose:not(.inline-checkpoint .prose)'), el => el.innerText).join('\n\n');
     try {
         await navigator.clipboard.writeText(text);
         button.dataset.feedback = '已复制';

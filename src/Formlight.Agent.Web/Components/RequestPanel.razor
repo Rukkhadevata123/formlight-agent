@@ -12,6 +12,19 @@
     {
         <p>这次请求没有诊断记录。</p>
     }
+    @if (Details.Record.Result.Steps.ElementAtOrDefault(Number - 1)?.Compaction is { } compact)
+    {
+        var after = Result.Diagnostics?.Requests.ElementAtOrDefault(Number)?.Input?.EstimatedTokens;
+        <section>
+            <h3>@(compact.Manual ? "手动压缩" : "自动压缩")</h3>
+            <div class="kv"><span>原请求估算</span><span>@(compact.BeforeTokens?.ToString("N0") ?? "超过上限")</span></div>
+            @if (after is { } count)
+            {
+                <div class="kv"><span>下一次请求估算</span><span>@count.ToString("N0")</span></div>
+            }
+            <small>本次请求只生成摘要，原始对话与工具结果仍保存在本机。</small>
+        </section>
+    }
     <section>
         <h3>思考强度</h3>
         <div class="effort-report">

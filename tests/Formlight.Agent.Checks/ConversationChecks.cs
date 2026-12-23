@@ -124,7 +124,7 @@ internal static class ConversationChecks
         using var next = store.Begin(Target, "Follow up", resume: conversation);
         var follow = new RecordingModel([new TextDelta("OK"), new ResponseCompleted()]);
         await new AgentLoop(follow, []).RunAsync(next);
-        var context = follow.Requests.Single().PriorContext;
+        var context = follow.Requests.Single().Context.Recent;
         Expect(context.Contains("delivery unconfirmed", StringComparison.Ordinal) &&
             context.Contains("reserved-note", StringComparison.Ordinal) && !context.Contains("🌅", StringComparison.Ordinal),
             "A reserved correction was treated as delivered or an unsent follow-up was included.");
@@ -162,7 +162,7 @@ internal static class ConversationChecks
         using var next = store.Begin(Target, "Continue", resume: id);
         var follow = new RecordingModel([new TextDelta("Done"), new ResponseCompleted()]);
         await new AgentLoop(follow, []).RunAsync(next);
-        var prior = follow.Requests.Single().PriorContext;
+        var prior = follow.Requests.Single().Context.Recent;
         Expect(prior.Contains("keep-correction", StringComparison.Ordinal) && prior.Contains("partial reply", StringComparison.Ordinal)
             && !prior.Contains("discard", StringComparison.Ordinal) && !prior.Contains("never-delivered", StringComparison.Ordinal),
             "Interrupted steering lost context or repeated an unsent instruction.");
@@ -208,11 +208,11 @@ internal static class ConversationChecks
             var model = new RecordingModel([new TextDelta(answer), new ResponseCompleted()]);
             var result = await new AgentLoop(model, []).RunAsync(current);
             var request = model.Requests.Single();
-            Expect(result.Status == TurnStatus.Completed && request.PriorContext.Length <= 12 * 1024 &&
-                (number == 1 || request.PriorContext.Contains($"question-{number - 1}.", StringComparison.Ordinal)),
+            Expect(result.Status == TurnStatus.Completed && request.Context.Recent.Length <= 12 * 1024 &&
+                (number == 1 || request.Context.Recent.Contains($"question-{number - 1}.", StringComparison.Ordinal)),
                 "Context exceeded its budget or skipped recent messages.");
             if (number == 10)
-                Expect(!request.PriorContext.Contains("question-1.", StringComparison.Ordinal), "Unexpected old context.");
+                Expect(!request.Context.Recent.Contains("question-1.", StringComparison.Ordinal), "Unexpected old context.");
         }
 
         var saved = store.Recent(id!.Value).ToArray();
@@ -282,6 +282,7 @@ internal static class ConversationChecks
             restored.Calls is [{ Status: "Uncertain", Attention: true }, { Status: "Skipped" }] &&
             restored.Status == "待核实", "Display confused the active batch with an interrupted one.");
         var id = record.ConversationId;
+        Reject(() => store.Begin(Target, "/compact", resume: id));
         Reject(() => store.Begin(Target, "next", resume: id));
         Reject(() => store.Begin(Target, "next", resume: id, reviewedTurn: Guid.NewGuid()));
         foreach (var other in new[]
@@ -299,10 +300,19 @@ internal static class ConversationChecks
         var result = await new AgentLoop(model, []).RunAsync(next);
         var request = model.Requests.Single();
         Expect(result.Status == TurnStatus.Completed && request.History.IsEmpty && request.Continuation is null &&
-            request.PriorContext.Contains("Uncertain", StringComparison.Ordinal) &&
-            !request.PriorContext.Contains("never-auto-send", StringComparison.Ordinal) &&
+            request.Context.Recent.Contains("Uncertain", StringComparison.Ordinal) &&
+            !request.Context.Recent.Contains("never-auto-send", StringComparison.Ordinal) &&
             store.Recent(id).Select(r => r.Sequence).SequenceEqual([2, 1]) &&
             File.ReadAllText(Path.Combine(files.Home, "once.txt")) == "x", "Recovered state was replayed or lost.");
+        next.Dispose();
+        using var summary = store.Begin(Target, "/compact", resume: id);
+        var service = new ResponseFixture(Answer("No work pending."));
+        using var http = new HttpClient(service);
+        var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "test");
+        var compacted = await new AgentLoop(client, []).RunAsync(summary);
+        Expect(compacted.Steps.Single().Compaction!.Facts.Contains("Uncertain", StringComparison.Ordinal) &&
+            !service.Requests.Single().GetRawText().Contains("never-auto-send", StringComparison.Ordinal) &&
+            File.ReadAllText(Path.Combine(files.Home, "once.txt")) == "x", "Summary lost or replayed an uncertain write.");
     }
 
     internal static void Reject(Func<ConversationTurn> begin)

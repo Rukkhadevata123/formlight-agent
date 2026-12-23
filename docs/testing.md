@@ -47,7 +47,11 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | [`RecoverLog`](../tests/Formlight.Agent.Checks/OutputChecks.cs) | 编译错误在第 20,000 个字符之后。按行补读脱敏日志，拒绝跨轮和跨工作区引用 |
 | `PageLimits` | 同批查询和验证按权重分配预算。文件被替换后仍按游标读取原快照，拒绝落在代理对中间的偏移。检查本机采集上限 |
 | `PartialPreview` | 44 个文件的变更列表和差异分别分页。提交版本核对通过，同批补读没有计入提交前的可见范围 |
-| `PatchHistory` | 预演后读取六次再提交。下一轮即使看不到预演，仍能读到写入状态、路径和统计 |
+| `PatchHistory` | 对照预演后读六次再提交、提交并验证失败后再读六次。压缩后核对八文件补丁的末项长路径和退出码 17 |
+| [`Manual`](../tests/Formlight.Agent.Checks/CompactionChecks.cs) | 连续两次带重点的 `/compact`，核对模型请求无工具、摘要覆盖、用量、离线回放、重启和原件字节 |
+| `Automatic` | 用相同历史对照 4,096 和 16,000 输入上限，在压缩期间追加更正，核对下一次实际请求 |
+| `Interruptions`、`Overflow` | 取消、断流和摘要中的工具调用都不会覆盖上次摘要。重新估算仍超限时不向服务发送超限请求 |
+| `RetainedBatch` | 本轮预演后连续读取六个结果，再压缩和提交。六次调用与回执完整配对，预演仍由原工具实例核对 |
 | `FinalRequestIsAnswerOnly` | 最后一次请求只做总结，拒绝额外调用和已知的纯文本调用标记 |
 | `ResponsesBounds` | 大文本、超预算请求和续接项的本地估算、取消信号与 HTTPS 端点 |
 | `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 不重试 |

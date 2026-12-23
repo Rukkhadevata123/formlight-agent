@@ -248,7 +248,7 @@ internal static class EditingChecks
         var followup = new RecordingModel(Operation("read_file", """{"path":"Sample.cs"}"""),
             [new TextDelta("Found."), new ResponseCompleted()]);
         var done = await new AgentLoop(followup, WorkspaceTools.Create(rebound)).RunAsync(next, token);
-        var context = followup.Requests[0].PriorContext;
+        var context = followup.Requests[0].Context.Recent;
         Expect(done.Status == TurnStatus.Completed && context.Contains("Build alpha", StringComparison.Ordinal) &&
             !context.Contains("Build beta", StringComparison.Ordinal) && context.Contains("Cancelled", StringComparison.Ordinal) &&
             followup.Requests[0].History.IsEmpty && store.Recent(firstId).Count() == 2,
@@ -418,18 +418,29 @@ internal static class EditingChecks
 
     internal static async Task PatchHistory()
     {
+        await CheckPatchHistory(readAfterCommit: false);
+        await CheckPatchHistory(readAfterCommit: true);
+    }
+
+    private static async Task CheckPatchHistory(bool readAfterCommit)
+    {
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(default);
         await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
         await using var session = await host.OpenAsync("alpha", "main");
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
+        var longPath = new string('x', 128) + "-last-file.txt";
+        var filesToAdd = string.Concat(Enumerable.Range(1, 6).Select(i => $"*** Add File: note{i}.txt\n+test\n"));
+        var batch = Patch.Replace("*** End Patch", filesToAdd + $"*** Add File: {longPath}\n+done\n*** End Patch", StringComparison.Ordinal);
         var model = new RecordingModel
         {
-            Respond = request => request.Number switch
+            Respond = request => (readAfterCommit, request.Number) switch
             {
-                1 => Operation("apply_patch", Preview),
-                2 => [.. Enumerable.Range(1, 6).SelectMany(i => Call($"read{i}", """{"path":"guide.txt"}""")), new ResponseCompleted()],
-                3 => Operation("commit_patch", Commit(PreviewId(request))),
+                (_, 1) => Operation("apply_patch", readAfterCommit ? JsonSerializer.Serialize(new { patch = batch }) : Preview),
+                (true, 2) or (false, 3) => Operation("commit_patch", Commit(PreviewId(request))),
+                (true, 3) => Operation("bash", """{"command":"exit 17","verify":true}"""),
+                (true, 4) or (false, 2) =>
+                    [.. Enumerable.Range(1, 6).SelectMany(i => Call($"read{i}", """{"path":"guide.txt"}""")), new ResponseCompleted()],
                 _ => [new TextDelta("Done."), new ResponseCompleted()]
             }
         };
@@ -440,10 +451,20 @@ internal static class EditingChecks
             var result = await new AgentLoop(model, WorkspaceTools.Create(session, true)).RunAsync(turn);
             Expect(result.Status == TurnStatus.Completed && File.Exists(Path.Combine(files.First, "Sample.cs")), "Edit failed.");
         }
+        if (readAfterCommit)
+        {
+            using var compact = store.Begin(session.Target, "/compact", resume: id);
+            using var http = new HttpClient(new ResponseFixture(Answer("Check the build.")));
+            var client = new Models.ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture");
+            var state = await new AgentLoop(client, []).RunAsync(compact);
+            var facts = state.Steps.Single().Compaction!.Facts;
+            Expect(facts.Contains(longPath, StringComparison.Ordinal) && facts.Contains("\"exitCode\":17", StringComparison.Ordinal) &&
+                facts.Contains("1 failed", StringComparison.Ordinal), "Missing last path or failed verification after unrelated reads.");
+        }
         using var next = store.Begin(session.Target, "What changed?", resume: id);
         var follow = new RecordingModel([new TextDelta("OK"), new ResponseCompleted()]);
         await new AgentLoop(follow, []).RunAsync(next);
-        var prior = follow.Requests.Single().PriorContext;
+        var prior = follow.Requests.Single().Context.Recent;
         Expect(!prior.Contains("apply_patch", StringComparison.Ordinal) && !prior.Contains("preview_id", StringComparison.Ordinal) &&
             prior.Contains("Sample.cs", StringComparison.Ordinal) && prior.Contains("Committed", StringComparison.Ordinal) &&
             prior.Contains("addedLines", StringComparison.Ordinal) && prior.Contains("diffMatchesPreview", StringComparison.Ordinal),

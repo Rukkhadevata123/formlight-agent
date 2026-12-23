@@ -19,6 +19,11 @@
         <label class="warning"><input type="checkbox" @bind="Confirmed" />上次调用的结果未知。我已核实文件和操作记录，可以继续。</label>
     }
     <textarea rows="2" maxlength="@AgentDesk.MaxPromptCharacters" aria-label="消息" placeholder="@Placeholder" @bind="Prompt" @bind:event="oninput"></textarea>
+    @if (Compact)
+    {
+        <small class="compact-hint">@(DraftKey.Conversation is null ? "请在已有对话中压缩上下文。" :
+            "用当前模型生成会话摘要，计入 1 次请求。可在 /compact 后写保留重点。")</small>
+    }
     @if (Prompt.Length > 0 && (Active is not null || Remaining < 4096))
     {
         <small class="message-limit @(Remaining < 0 ? "danger" : "")">
@@ -113,7 +118,9 @@
     private bool Confirmed { get => Review && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
     private bool _editing, _sending, _queue;
     private int Remaining => RemainingFor(_queue);
-    private bool Disabled => _sending || Active?.Cancelling == true || (Review && !Confirmed) || string.IsNullOrWhiteSpace(Prompt);
+    private bool Compact => ContextCheckpoint.Focus(Prompt) is not null;
+    private bool Disabled => _sending || Active?.Cancelling == true || (Review && !Confirmed) ||
+        string.IsNullOrWhiteSpace(Prompt) || Compact && DraftKey.Conversation is null;
     private string Placeholder => Active is not null ?
         _queue ? "本轮完成后发送，沿用当前模式和模型…" :
         Active.CanSteer ? "补充指令，正在执行的工具会先完成…" : "本轮正在收尾，可选择「下一轮」…" :

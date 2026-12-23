@@ -210,6 +210,12 @@ public sealed class AskCommand(HttpClient modelHttp)
     {
         foreach (var (index, step) in turn.Steps.Index())
         {
+            if (step.Compaction is { } checkpoint)
+            {
+                var scope = checkpoint.ThroughTurn == 0 ? "" : $" turns {checkpoint.FirstTurn}-{checkpoint.ThroughTurn},";
+                error.WriteLine($"  {(checkpoint.Manual ? "Manual" : "Automatic")} checkpoint |{scope} " +
+                    $"first {checkpoint.ThroughStep} requests of this turn | original estimate {checkpoint.BeforeTokens?.ToString() ?? "over limit"}");
+            }
             foreach (var (call, result) in step.Exchanges)
             {
                 error.WriteLine($"  {call.Name} {result.Status} | {result.Content.Length} chars{Details(result)}");

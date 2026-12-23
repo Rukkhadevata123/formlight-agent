@@ -15,7 +15,7 @@ public sealed record ModelRequest(
     int RemainingRequests, ModelContinuation? Continuation = null)
 {
     /// <summary>Bounded, untrusted evidence from earlier turns in the selected conversation.</summary>
-    public string PriorContext { get; init; } = "";
+    public ConversationContext Context { get; init; } = ConversationContext.Empty;
 
     /// <summary>Host instructions received during this turn, ordered by delivery request.</summary>
     public ImmutableArray<TurnInstruction> Instructions { get; init; } = [];
@@ -131,7 +131,11 @@ public sealed record TurnResult(
 }
 
 /// <summary>Assistant text and all accepted calls in their original start order.</summary>
-public sealed record AgentStep(string Text, ImmutableArray<ToolExchange> Exchanges, TokenUsage? Usage = null);
+public sealed record AgentStep(string Text, ImmutableArray<ToolExchange> Exchanges, TokenUsage? Usage = null)
+{
+    /// <summary>Only successful summary steps become durable context boundaries. Text holds the summary.</summary>
+    public ContextCheckpoint? Compaction { get; init; }
+}
 
 /// <summary>Pairs a tool's result with the exact request that produced it.</summary>
 public sealed record ToolExchange(ToolCall Call, ToolResult Result)

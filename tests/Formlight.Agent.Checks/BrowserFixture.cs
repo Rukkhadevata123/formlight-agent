@@ -30,6 +30,12 @@ internal static class BrowserFixture
     {
         var input = body.GetProperty("input");
         string stream;
+        if (body.GetProperty("instructions").GetString()!.Contains("conversation checkpoint", StringComparison.Ordinal))
+        {
+            return !body.TryGetProperty("tools", out _) && input.GetRawText().Contains("keep guide.txt", StringComparison.Ordinal)
+                ? Answer("已核对 `guide.txt`，入口在 `Program.cs`。后续仍需运行验证。")
+                : throw new InvalidOperationException("Missing compaction focus or unexpected tools.");
+        }
         if (input.GetRawText().Contains("model-check", StringComparison.Ordinal))
         {
             var effort = body.TryGetProperty("reasoning", out var reasoning) ? reasoning.GetProperty("effort").GetString()! : "omitted";

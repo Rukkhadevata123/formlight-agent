@@ -52,6 +52,10 @@ public sealed record RequestPrepared(int Instructions, int Tools, int ToolOutput
     /// <summary>Newly supplied diff slices, excluding repeats from the provider continuation.</summary>
     public ImmutableArray<DiffRange> Diffs { get; init; } = [];
 
+    /// <summary>Proposed context replacement. Only an accepted step can publish it.</summary>
+    [JsonIgnore]
+    public ContextCheckpoint? Compaction { get; init; }
+
     /// <summary>Transient handoff to the turn recorder. Never store as ordinary diagnostics.</summary>
     [JsonIgnore]
     public ImmutableArray<InputExcerpt> Excerpts { get; init; } = [];

@@ -71,7 +71,7 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 提交回执
 ├─ Content         本地对话记录与 Web 检查，保留实际差异
 ├─ CompactContent  当轮续接和最后总结，省略重复差异，保留统计与 diffMatchesPreview
-└─ HistorySummary  后续轮次，保留修改状态、ChangeId、文件总数及前六项路径与行数
+└─ HistorySummary  后续轮次，保留修改状态、ChangeId、文件总数、路径和行数
 ```
 
 ### 模型如何补读长输出
@@ -82,7 +82,20 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 [VisibleDiff](../src/Formlight.Agent.Core/Model.cs) 合并已接收完整响应的请求里出现的差异区间。提交前的统计截止于模型提出提交的那次请求。同一批里的补读结果只能进入后续请求，不能补记为提交前已经发送。模型可以在仍有缺口时提出提交。执行端始终独立核对版本。
 
-[跨轮历史](../src/Formlight.Agent.Core/ConversationContext.cs) 对每轮最多取末尾六次调用，每份提交摘要最多 720 个 UTF-16 代码单元。即使预演已离开窗口，仍在窗口中的提交也能单独说明改了哪些文件。更早的修改需回查历史或文件。
+### 长对话如何压缩
+
+[会话历史](../src/Formlight.Agent.Core/ConversationContext.cs) 从最新一轮往前读取，遇到已完成的摘要就停止。每轮最多整理 12,288 个 UTF-16 单元，包含提问、回答、更正、执行事实和最近六次调用中的普通工具片段。另设约 2 Mi 个单元的历史读取上限。达到上限时，较早内容仍在本机，摘要只覆盖实际选中的范围。
+
+手动 `/compact` 和自动压缩共用 [CompactionPlan](../src/Formlight.Agent.Models/CompactionPlan.cs)。模型负责归纳目标、决策、理由、约束、未完成事项与下一步。程序另存用户更正、提交回执、标记为验证的命令与退出码、未确认的操作。单份写入记录最多取 3,072 个 UTF-16 单元，验证记录最多取 768 个。跨轮事实合计最多保留 6,144 个，超出时保留较新内容并标记省略。核对长路径、多文件修改时仍可展开原回执。
+
+1. [模型适配器](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 估算即将发送的单次输入。有可压缩的较早内容且达到有效输入上限的 80% 时，用当前请求名额生成摘要。最后一次答复保留给原任务，紧接压缩的下一次请求也不会再次自动压缩。
+2. 摘要请求复用当前模型，不提供工具。输入由已有摘要、历史片段、较早的本轮步骤、用户更正和可选保留重点组成。模型私有续接项不进入摘要。若历史超限，先缩短正文并保留历史首尾，在本机复算。
+3. [AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 只接收正常结束、没有调用工具的非空文本。[ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在同一把锁下检查取消并保存摘要与范围。取消、断流或非法响应都不会发布未完成的摘要。已接受的更正随下一次正常请求发送。
+4. 续接时用摘要、执行事实、原始任务和更正重建输入。上一轮完整问答在 2,048 个 UTF-16 单元以内时随摘要保留。本轮最近一批模型消息、私有续接项和工具回执一起留下，不能拆开。预演编号仅从当前轮次仍可用的工具记录中恢复，提交仍由原工具实例核对版本。对话原件和 `read_output` 的查询范围保持不变。
+
+摘要文本按历史资料处理。它不能授予工作区权限、自动提交补丁或解除待核实状态。压缩与普通请求共享用量、费用、超时和回放记录。手动压缩作为单独一轮发送时，摘要即为该轮的最终答复。
+
+### 诊断与录制
 
 [请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)在循环内使用单调时钟测量耗时。每个输入项的来源和省略范围与 SDK 对象一起构造。[计数器](../src/Formlight.Agent.Models/InputTokenEstimate.cs)按序列化的内容分项估算，加入余量提示时只重新计量末条预算消息的文字。私有续接项参与计数，正文只由适配器在本轮持有。公开回报见 [PublishedReasoning](../src/Formlight.Agent.Models/PublishedReasoning.cs)。
 

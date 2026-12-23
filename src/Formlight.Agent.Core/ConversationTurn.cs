@@ -16,7 +16,7 @@ public sealed class ConversationTurn : IDisposable
     private bool _disposed;
     internal StopReason? Cancellation { get; private set; }
 
-    internal ConversationTurn(IDisposable lease, TurnRecord record, string context, Action<TurnRecord> save)
+    internal ConversationTurn(IDisposable lease, TurnRecord record, ConversationContext context, Action<TurnRecord> save)
     {
         _lease = lease;
         _save = save;
@@ -27,7 +27,7 @@ public sealed class ConversationTurn : IDisposable
     /// <summary>Immutable view of the latest checkpoint. Until completion it describes the recovery state.</summary>
     public TurnRecord Snapshot { get { lock (_gate) return _record; } }
 
-    internal string Context { get; }
+    internal ConversationContext Context { get; }
 
     /// <summary>The final model request seals corrections but can still accept follow-ups.</summary>
     public bool CanSteer { get { lock (_gate) return !_sealed; } }
@@ -41,6 +41,8 @@ public sealed class ConversationTurn : IDisposable
             var pending = _record.FollowUps;
             if (!CanChange(expectedTurn) || text.Length > _record.Remaining(queue: true))
                 return false;
+            if (!pending.IsEmpty && (ContextCheckpoint.Focus(pending[0].Text) is not null || ContextCheckpoint.Focus(text) is not null))
+                throw new InvalidDataException("/compact 需要单独排队，请先撤回已排队的消息。");
             Save(_record with { FollowUps = pending.Add(new(Guid.NewGuid(), text)) });
             return true;
         }
@@ -164,6 +166,18 @@ public sealed class ConversationTurn : IDisposable
     {
         lock (_gate)
             Save(_record with { Result = _record.Result with { Steps = steps } });
+    }
+
+    // Corrections accepted during summarization stay queued for the next request under this same lock.
+    internal bool TryCompact(ImmutableArray<AgentStep> steps)
+    {
+        lock (_gate)
+        {
+            if (_stop.IsCancellationRequested)
+                return false;
+            Save(_record with { Result = _record.Result with { Steps = steps } });
+            return true;
+        }
     }
 
     internal void Finish(TurnResult? result)

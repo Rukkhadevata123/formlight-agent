@@ -8,6 +8,8 @@ internal readonly record struct ToolGroup(ArraySegment<ToolDisplay> Items)
     internal string Title => First.Name switch
     {
         "read_file" => $"查阅文件 · {Items.Count} 次",
+        "find_files" => $"查找文件 · {Items.Count} 次",
+        "search_text" => $"搜索文本 · {Items.Count} 次",
         "read_output" => $"补读 {PageLabel(Items)} · {Items.Count} 段",
         "read_skill" => $"查阅技能 · {Items.Count} 次",
         _ => $"已运行 {Items.Count} 条命令"
@@ -25,7 +27,7 @@ internal readonly record struct ToolGroup(ArraySegment<ToolDisplay> Items)
         {
             var first = calls[i];
             var end = i + 1;
-            var groupable = first.Name is "read_output" or "read_skill" ||
+            var groupable = first.Name is "read_output" or "read_skill" or "find_files" or "search_text" ||
                 !sidebar && first.Name is "read_file" or "bash";
             if (groupable && !first.Pending && !first.Attention)
             {

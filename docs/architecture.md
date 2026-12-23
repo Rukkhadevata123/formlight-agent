@@ -50,7 +50,7 @@ Web 的 [ComposerDrafts](../src/Formlight.Agent.Web/Components/Composition/Compo
 
 ### 附件如何进入本轮
 
-[文件引用](../src/Formlight.Agent.Hosting/SourceReference.cs)和工具结果分页共用[路径与行范围检查](../src/Formlight.Agent.Tools/WorkspaceText.cs)。网页搜索只枚举文件名，预览和提交都通过工作会话读取。提交前比较工作区绑定、预览内容、行范围和本机修改时间。片段按浏览器的 LF 换行和 UTF-16 偏移截取。CLI 的显式路径在本轮开始前读取一次。
+[文件引用](../src/Formlight.Agent.Hosting/SourceReference.cs)和工具结果分页共用[路径与行范围检查](../src/Formlight.Agent.Tools/WorkspaceText.cs)。[Web 文件选择器](../src/Formlight.Agent.Web/Components/Composition/SourcePanel.razor)把路径片段传给工作会话的 `find_files`。输入停止 180 毫秒后查询，取消先前的查找。按行预览和发送前的复查都用 `read_file`。提交前比较工作区绑定、预览内容、行范围和本机修改时间。片段按浏览器的 LF 换行和 UTF-16 偏移截取。CLI 的显式路径在本轮开始前读取一次。
 
 [TurnInputs](../src/Formlight.Agent.Hosting/TurnInputs.cs) 在创建历史记录前核对附件及图片能力。文件作为带来源的文本发送，图片通过 SDK 的 `input_image` 发送。正常续接保留原项，独立压缩跳过附件，恢复和末次总结重新加入本轮快照。历史及录制只保存说明和估算，不保存原始附件。选择附件不会额外授权模型访问图片或其他文件。
 
@@ -65,6 +65,8 @@ Web 的 [ComposerDrafts](../src/Formlight.Agent.Web/Components/Composition/Compo
 ### 指令如何进入本轮
 
 两个入口通过 [AgentRun.CreateAsync](../src/Formlight.Agent.Hosting/AgentRun.cs) 核对工作区和历史绑定，再由 [TurnGuidance](../src/Formlight.Agent.Hosting/TurnGuidance.cs) 读取规则并建立本轮索引。项目文本不会被解析成宿主设置。规则与索引使用带来源的用户消息，内置指令独立保存。每次重新组装输入都沿用本轮的同一份规则。独立压缩请求不加载这些规则和技能结果。
+
+[查找与搜索](../src/Formlight.Agent.Tools/SearchTools.cs)共用 Execution 的 `FileQuery` 和 `TextQuery`。每次调用都绑定当前工作会话，目录遍历、路径排除、正则和扫描上限由 Execution 处理。MiniMcp 返回结构化路径和命中行。Agent 把路径或带行号的片段排成可补读的 `data.content`，另存返回条数、跳过数、扫描上限和结果截断标记，模型预算不会裁掉这些字段。补读沿用本轮的原始结果。重复检测比较解析后的查询和结果，忽略调用编号。
 
 工作会话通过 [ProjectSkills](../src/Formlight.Agent.Tools/IWorkspaceSession.cs) 提供项目技能目录。本机直接创建 Execution 的 `SkillDirectory`，[MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpWorkspaceSession.cs)用 `list_skills` 和 `read_skill` 访问服务端同一实现。两端校验工作区身份和文件路径，发现时只提取名称和说明。`read_file` 和补丁工具仍然限制访问 `.agents`。全局技能始终由 Agent 读取，配置路径不发给服务。
 
@@ -101,7 +103,7 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 
 | 入口 | 请求去向 | 负责的边界 |
 | --- | --- | --- |
-| 本机 Web、CLI | [LocalWorkspaceHost](../src/Formlight.Agent.Tools/Local/LocalWorkspaceHost.cs) → [LocalWorkspaceSession](../src/Formlight.Agent.Tools/Local/LocalWorkspaceSession.cs) → [Execution](https://github.com/Rukkhadevata123/formlight-execution) | 同进程读文件、运行 Bash 和提交补丁。执行库管理目录写入、进程和补丁记录 |
+| 本机 Web、CLI | [LocalWorkspaceHost](../src/Formlight.Agent.Tools/Local/LocalWorkspaceHost.cs) → [LocalWorkspaceSession](../src/Formlight.Agent.Tools/Local/LocalWorkspaceSession.cs) → [Execution](https://github.com/Rukkhadevata123/formlight-execution) | 同进程查找和读取文件、搜索文本、运行 Bash 和提交补丁。执行库管理目录写入、进程和补丁记录 |
 | 显式指定 MiniMcp 的 CLI | [MiniMcpClient](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs) → [MiniMcpWorkspaceSession](../src/Formlight.Agent.MiniMcp/MiniMcpWorkspaceSession.cs) → [MiniMcp](https://github.com/Rukkhadevata123/formlight-minimcp) | 使用本机服务持有的目录。适配器着重核对目标、调用状态、取消和连接中断 |
 | Web 的长构建 | [BackgroundJobs](../src/Formlight.Agent.Web/Hosting/Jobs/BackgroundJobs.cs) → 独立本机会话 → Execution | 先登记，再提交。按任务查询日志、终态和产物。没有独立的常驻构建进程负责重启后接续 |
 
@@ -164,7 +166,7 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 
 手动 `/compact` 和自动压缩共用 [CompactionPlan](../src/Formlight.Agent.Models/Responses/CompactionPlan.cs)。模型负责归纳目标、决策、理由、约束、未完成事项与下一步。程序另存用户更正、提交回执、标记为验证的命令与退出码、未确认的操作。单份写入记录最多取 3,072 个 UTF-16 单元，验证记录最多取 768 个。跨轮事实默认合计最多保留 6,144 个，超出时保留较新内容并标记省略。核对长路径、多文件修改时仍可展开原回执。
 
-1. [模型适配器](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 估算即将发送的单次输入。达到自动压缩阈值（默认 80%）且有较早内容可压缩时，先从最早的普通读取和成功的非验证命令中选取正文超过 512 token 的回执，逐项缩至 256 token 以内。保留原调用、状态和省略范围，跳过被已有复用记录引用的来源。缩短的输出退出复用索引，后续补读可以重新发送原文。重新计量后仍达阈值，才用当前请求名额生成摘要。最后一次答复保留给原任务，紧接压缩的下一次请求也不会再次自动压缩。
+1. [模型适配器](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 估算即将发送的单次输入。达到自动压缩阈值（默认 80%）且有较早内容可压缩时，先从最早的文件读取、工作区搜索和成功的非验证命令中选取正文超过 512 token 的回执，逐项缩至 256 token 以内。保留原调用、状态和省略范围，跳过被已有复用记录引用的来源。缩短的输出退出复用索引，后续补读可以重新发送原文。重新计量后仍达阈值，才用当前请求名额生成摘要。最后一次答复保留给原任务，紧接压缩的下一次请求也不会再次自动压缩。
 2. 摘要请求复用当前模型，不提供工具。输入由已有摘要、选中的历史、较早的本轮步骤、用户更正和可选保留重点组成。模型私有续接项不进入摘要。摘要请求可以使用普通请求预留的工作空间。
 3. [AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 只接收正常结束、没有调用工具的非空文本。[ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在同一把锁下检查取消并保存摘要与范围。取消、断流或非法响应都不会发布未完成的摘要。已接受的更正随下一次正常请求发送。
 4. 续接时用摘要、执行事实、原始任务和更正重建输入。上一轮完整问答默认在 2,048 个 UTF-16 单元以内时随摘要保留。这个限制只用于随摘要保留的问答。本轮最近一批模型消息、私有续接项和工具回执一起留下，不能拆开。预演编号仅从当前轮次仍可用的工具记录中恢复，提交仍由原工具实例核对版本。对话原件和 `read_output` 的查询范围保持不变。

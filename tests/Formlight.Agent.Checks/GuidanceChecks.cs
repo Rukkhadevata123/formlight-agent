@@ -104,7 +104,7 @@ internal static class GuidanceChecks
             requests[3].Contains("GLOBAL-BODY", StringComparison.Ordinal), "Wrong disclosure boundary.");
         var initial = service.Requests[0];
         Expect(initial.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
-            .SequenceEqual(["read_file", "bash", "read_output", "read_skill"]) &&
+            .SequenceEqual([.. WorkspaceFixture.AskTools, "read_skill"]) &&
             initial.GetProperty("input")[1].GetProperty("role").ValueEquals("user") &&
             !initial.GetProperty("instructions").GetString()!.Contains("first-ninja", StringComparison.Ordinal) &&
             initial.GetProperty("model").ValueEquals("test-choice"), "Project text changed provider, grants or system instructions.");

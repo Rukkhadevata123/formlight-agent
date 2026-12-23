@@ -9,6 +9,12 @@ public static class WorkspaceText
         return PathError(path) is null;
     }
 
+    /// <summary>Source references and discovered paths must not navigate to parent directories.</summary>
+    public static bool ValidSourcePath(string path)
+    {
+        return ValidPath(path) && !path.Split('/').Contains("..") && !path.Any(char.IsControl);
+    }
+
     internal static string? PathError(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Length > 1024 || path.StartsWith('/') ||

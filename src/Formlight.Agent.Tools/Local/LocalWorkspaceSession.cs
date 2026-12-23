@@ -31,6 +31,16 @@ internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession se
             ? new[] { c.Summary.Path, other } : [c.Summary.Path])];
     }
 
+    public Task<WorkspaceResult<FileMatches>> FindFilesAsync(FileQuery query, CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync(() => session.FindFiles(query, cancellationToken), static files => files, cancellationToken);
+    }
+
+    public Task<WorkspaceResult<TextMatches>> SearchTextAsync(TextQuery query, CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync(() => session.SearchText(query, cancellationToken), static hits => hits, cancellationToken);
+    }
+
     public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default)
     {

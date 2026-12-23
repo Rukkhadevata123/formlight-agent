@@ -23,7 +23,7 @@ internal static class AttachmentChecks
         var options = await ConfigureAsync(files.Settings, token,
             "--root", files.First, "--workspace", "other", files.Second);
         var checkout = options.Workspaces.Find("local")!;
-        var paths = WorkspaceFiles.Discover(checkout, options.Providers.ProtectedPaths(), token).Paths;
+        var paths = (await WorkspaceFiles.DiscoverAsync(checkout, "", token)).Paths;
         Expect(paths.Count(p => p.EndsWith("说明 文档.txt", StringComparison.Ordinal)) == 2 &&
             paths.All(p => !p.StartsWith('.')), "File search collapsed paths or exposed private metadata.");
         var selected = SourceReference.Parse(FileName + "#L2-L3");
@@ -90,7 +90,9 @@ internal static class AttachmentChecks
         var registry = options.Providers;
         registry.ConfigureModel(registry.Choices().Single(), "test", "", null, settings: new(new(InputModalities: "text,image")));
         registry.SetLimits(registry.Choices().Single(), 16000, 1024, new(), 3, null);
-        var preview = await WorkspaceFiles.ReadAsync(root, new(FileName), token);
+        var candidates = await WorkspaceFiles.DiscoverAsync(root, "说明 文档", token);
+        Expect(candidates.Paths is [FileName], "Picker did not narrow the search before preview.");
+        var preview = await WorkspaceFiles.ReadAsync(root, new(candidates.Paths.Single()), token);
         var start = preview.Text.IndexOf("SELECTED", StringComparison.Ordinal);
         var inputs = new TurnInputs
         {

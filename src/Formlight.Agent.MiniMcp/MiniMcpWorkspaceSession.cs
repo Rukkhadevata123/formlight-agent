@@ -30,7 +30,7 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding
     {
         var response = await ExecuteAsync<SkillIndex>("list_skills", [], false, token);
         token.ThrowIfCancellationRequested();
-        return response.Data ?? throw new InvalidDataException("无法从 MiniMcp 核对项目技能目录，请确认服务版本为 2.3.0 或更高。");
+        return response.Data ?? throw new InvalidDataException("无法从 MiniMcp 核对项目技能目录，请确认服务版本为 2.4.0 或更高。");
     }
 
     public async Task<SkillFile> ReadAsync(string name, string file, CancellationToken token)
@@ -43,6 +43,32 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding
         token.ThrowIfCancellationRequested();
         return response.Data is { } document && document.Name == name && document.File == file
             ? document : throw new IOException("MiniMcp did not confirm the selected skill document.");
+    }
+
+    public Task<WorkspaceResult<FileMatches>> FindFilesAsync(FileQuery query, CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync<FileMatches>("find_files", new()
+        {
+            ["directory"] = query.Directory,
+            ["name"] = query.Name,
+            ["glob"] = query.Glob,
+            ["max_depth"] = query.MaxDepth,
+            ["limit"] = query.Limit
+        }, false, cancellationToken);
+    }
+
+    public Task<WorkspaceResult<TextMatches>> SearchTextAsync(TextQuery query, CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync<TextMatches>("search_text", new()
+        {
+            ["query"] = query.Query,
+            ["directory"] = query.Directory,
+            ["glob"] = query.Glob,
+            ["regex"] = query.Regex,
+            ["case_sensitive"] = query.CaseSensitive,
+            ["context_lines"] = query.ContextLines,
+            ["limit"] = query.Limit
+        }, false, cancellationToken);
     }
 
     public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,

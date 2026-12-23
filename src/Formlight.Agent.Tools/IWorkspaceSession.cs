@@ -33,6 +33,12 @@ public interface IWorkspaceSession : IAsyncDisposable
         return Task.FromResult(Array.Empty<string>());
     }
 
+    /// <summary>Discover bounded workspace-relative paths in the current checkout.</summary>
+    Task<WorkspaceResult<FileMatches>> FindFilesAsync(FileQuery query, CancellationToken cancellationToken = default);
+
+    /// <summary>Search the current checkout and return one-based matching lines and their context.</summary>
+    Task<WorkspaceResult<TextMatches>> SearchTextAsync(TextQuery query, CancellationToken cancellationToken = default);
+
     /// <summary>Read UTF-8 text with one-based inclusive line bounds.</summary>
     Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default);

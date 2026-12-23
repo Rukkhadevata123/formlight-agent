@@ -7,18 +7,23 @@ Select-Workspace $a $second -Recent
 $source = [IO.Directory]::CreateDirectory((Join-Path $second '示例 源码'))
 [IO.File]::WriteAllText((Join-Path $source.FullName '应用.cs'), "using Demo;`r`nMyApp.Run();`r`n// 项目入口`r`n// 调用后返回主窗口")
 [IO.File]::WriteAllText((Join-Path $second '应用.cs'), 'not this one')
+# An exact name must still be discoverable outside the initial result window.
+foreach ($index in 1..201) {
+    [IO.File]::WriteAllText((Join-Path $second "sample-$index.cs"), "example")
+}
 $null = Invoke-Page $a "document.querySelector('.composer textarea').focus()"
 $null = Invoke-BrowserCommand $a Input.insertText @{text='@'}
-Wait-PageState $a "!!document.querySelector('.source-path')"
+Wait-PageState $a "document.querySelectorAll('.source-list button').length===30 && !document.querySelector('.source-list').innerText.includes('应用.cs')"
 $null = Invoke-Page $a @'
 function matchSource(value) {
 const field = document.querySelector('.source-path');
 field.value = value;
 field.dispatchEvent(new Event('input',{bubbles:true}));
 }
+matchSource('sample-2');
 matchSource('应用.cs:2-3');
 '@
-Wait-PageState $a "document.querySelectorAll('.source-list button').length===2"
+Wait-PageState $a "document.querySelectorAll('.source-list button').length===2 && document.querySelector('.source-list').innerText.includes('示例 源码/应用.cs')"
 $null = Invoke-Page $a "document.querySelector('.source-list button:last-child').click()"
 Wait-PageState $a "document.querySelector('.source-text')?.value==='MyApp.Run();\n// 项目入口\n'"
 Save-View $a 'source-picker'
@@ -56,6 +61,8 @@ Save-View $a 'attachments-mobile'
 'PASS same-name Unicode source selection, clipboard and dropped images, model gating and narrow attachment list'
 Send-Prompt $a 'attachment-check 请核对入口和截图。'
 Wait-PageState $a "!!document.querySelector('.facts') && document.querySelectorAll('.prose [data-source]').length===3 && document.querySelectorAll('.sent-attachments small').length===2 && !document.querySelector('.attachments')"
+Wait-PageState $a "document.querySelector('[data-call=entry] summary')?.innerText.includes('1 项') && document.querySelector('[data-call=entry] .output')?.textContent.includes('示例 源码/应用.cs:2: MyApp.Run();') && document.documentElement.scrollWidth<=innerWidth"
+Save-View $a 'search-mobile'
 $null = Invoke-Page $a "document.querySelector('.prose code button').click()"
 Wait-PageState $a "document.querySelectorAll('.source-lines .cited').length===2 && document.querySelector('.source-lines .cited').dataset.line==='2' && document.querySelector('.source-lines').innerText.includes('项目入口') && document.documentElement.scrollWidth<=innerWidth"
 Save-View $a 'citation-mobile'

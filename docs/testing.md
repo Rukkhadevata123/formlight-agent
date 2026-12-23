@@ -84,13 +84,14 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `ChangedDiffIsEvidence` | 预演删除后外部又改了文件。断言文件仍在，冲突送达模型，未生成差异相同的标记 |
 | `LargePatchSummary` | 输入上限 4,096 token，最终总结省略大型补丁参数正文。本机仍保留原补丁和预演差异 |
 | [`RecoverLog`](../tests/Formlight.Agent.Checks/OutputChecks.cs) | 编译错误在第 20,000 个字符之后。核对首批脱敏诊断片段，再按行补读原文，拒绝跨轮和跨工作区引用 |
+| `SearchPages` | 搜索命中超过条数和输入预算时，两种截断标记同时保留。替换源文件后仍能补读原有命中 |
 | `ReadCoverage` | 短结果把余量让给长文件。跨请求复用重叠的完整行，同路径内容变化后发送新结果，原始记录保持完整 |
 | `PageLimits` | 同批查询和验证按权重分配预算。文件被替换后仍按游标读取原快照，已发送的整页只引用原范围，换页长读取已有范围仍算重复，拒绝落在代理对中间的偏移。检查本机采集上限 |
 | `PartialPreview` | 44 个文件的变更列表和差异分别分页。提交版本核对通过，同批补读没有计入提交前的可见范围 |
 | `PatchHistory` | 对照预演后读六次再提交、提交并验证失败后再读六次。压缩后核对八文件补丁的末项长路径和退出码 17 |
 | [`Manual`](../tests/Formlight.Agent.Checks/CompactionChecks.cs) | 连续两次带重点的 `/compact`，核对模型请求无工具、摘要覆盖、用量、离线回放、重启和原件字节 |
 | `Automatic` | 用相同历史对照 4,096 和 16,000 输入上限，在压缩期间追加更正，核对下一次实际请求 |
-| `RebuildEvidence` | 同一组文件和退出码 17 的检查，对照自然回答、末次总结、本机缩短、自动压缩和带重点的手动压缩。核对两份文件的中段原文、最新更正、调用配对和待办事项 |
+| `RebuildEvidence` | 对同一组文件和退出码 17，比较自然回答、末次总结、缩短旧文件或搜索回执、自动压缩和带重点的手动压缩。核对两份文件的中段原文、最新更正、调用配对和待办事项 |
 | `Interruptions`、`Overflow` | 取消、断流和摘要中的工具调用都不会覆盖上次摘要。重新估算仍超限时不向服务发送超限请求 |
 | `RetainedBatch` | 本轮预演后连续读取六个结果，再压缩和提交。六次调用与回执完整配对，预演仍由原工具实例核对 |
 | `FinalRequestIsAnswerOnly` | 最后一次请求只做总结，拒绝额外调用和已知的纯文本调用标记 |
@@ -100,7 +101,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `IncompleteAnswer` | 区分缺少结束事件、服务报告失败和提前结束，保留允许显示的正文、原因和已知用量，不分派工具 |
 | [`AsideIsolation`、`BranchAndQuote`、`ExplicitMemory`、`ConversationCli`](../tests/Formlight.Agent.Checks/ConversationFeatureChecks.cs) | 同步检查主线请求、队列、费用与历史，分叉时剔除预演编号，验证引用选区和记忆范围，删除原对话后仍能续接分支 |
 | [`FailedAdmission`、`FailedPublication`、`ReadCheckpoints`、`IsolatedNotes`、`LatestConstraint`](../tests/Formlight.Agent.Checks/RecoveryChecks.cs) | 首轮和续接初始化失败后能重试，排队后继在首次请求前失败可恢复且不会重放，序列化、文件替换和分叉失败后的原件与临时文件，只读回执落盘，隔离损坏或来源不符的记忆，512 字符下手动和自动压缩保留更正 |
-| [SourceBoundaries、AttachmentAdmission、AttachmentRequests、AttachmentCompaction](../tests/Formlight.Agent.Checks/AttachmentChecks.cs) | 中文与空格路径、重名、越界、文件替换和错误工作区，图片大小与模型能力，Web 和 CLI 的实际 SDK 请求、压缩、录制与跨轮隔离 |
+| [SourceBoundaries、AttachmentAdmission、AttachmentRequests、AttachmentCompaction](../tests/Formlight.Agent.Checks/AttachmentChecks.cs) | 中文与空格路径、重名筛选、越界、文件替换和错误工作区，图片大小与模型能力，Web 和 CLI 的实际 SDK 请求、压缩、录制与跨轮隔离 |
 | `Markdown` | 每个前缀均可渲染，原始 HTML、图片和危险链接不能成为活动内容 |
 | `SharedCatalog` | 在两个提供方之间切换，核对加密推理项、调用 ID、凭据轮换与默认项 |
 
@@ -167,11 +168,13 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --loc
 [CI](../.github/workflows/ci.yml) 按提交固定 MiniMcp 和 Execution。[联调脚本](../eng/check-minimcp.sh) 从同级的 MiniMcp 源码构建 CLI，产物放在 Agent 的 `artifacts/` 下。已有检出时核对版本，跳过克隆。
 
 ```sh
-git clone --branch v2.3.0 --depth 1 https://github.com/Rukkhadevata123/formlight-minimcp.git ../formlight-minimcp
+git clone --branch v2.4.0 --depth 1 https://github.com/Rukkhadevata123/formlight-minimcp.git ../formlight-minimcp
 bash eng/check-minimcp.sh
 ```
 
-也可以直接指定 [MiniMcp 2.3.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.3.0) 发布包中的 DLL，跳过源码构建。
+[本机与 MiniMcp 共用的样例](../tests/Formlight.Agent.Checks/Integration/WorkspaceChecks.cs)核对中文和空格路径、相对目录、glob、正则上下文、字面无命中、跳过与返回上限、取消和按行预览。
+
+也可以直接指定 [MiniMcp 2.4.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.0) 发布包中的 DLL，跳过源码构建。自包含版用 `app/minimcp.dll`，框架依赖版用 `cli/minimcp.dll`。
 
 ```sh
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --minimcp /path/to/cli/minimcp.dll
@@ -232,7 +235,7 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 
 浏览器还在 Bash 执行时发送临时追问，核对费用和主线状态。在窄屏中保存两种范围的记忆，检查另一标签页的列表同步与过期删除确认。从选中轮次分叉后，切换引用来源并连续重选 `guide.txt:1`，确认预览和发送的都是这 11 个字符。
 
-附件用例在重名文件中选择带空格的中文路径和行号，检查选中文字、超大图片提示、粘贴和拖入、切换模型以及窄屏下的源码跳转。模拟端点检查实际图片项和引用范围。
+附件用例把目标文件放在首批 200 个候选之后，连续输入不同关键词，在重名文件中选择带空格的中文路径和行号。浏览器核对 `search_text` 命中位置，检查选中文字、超大图片提示、粘贴和拖入、切换模型以及窄屏下的源码跳转。模拟端点检查实际图片项和引用范围。
 
 撤回用例把四个字和两个换行接到 8,190 个字符的草稿后，核对超限提示、禁用发送和删减后恢复。代码框用例在桌面和手机上比较代码框与输入框的左右边缘，检查截断后的 C++、C# 高亮、未知语言、框内横向滚动、明暗配色以及复制原文。截图时会将正文中的临时测试目录替换为示例路径。
 

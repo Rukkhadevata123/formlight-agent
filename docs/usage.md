@@ -26,7 +26,7 @@ dotnet run --project src/Formlight.Agent.Web -c Release --no-build -- --root /pa
 
 ## 引用文件与添加图片
 
-在消息框输入 `@`，或点「＋ → 引用项目文件」。按文件名或相对路径搜索，重名时按完整路径选择。也可以直接输入 `src/main.cs:12-20` 并按 Enter 预览第 12 至 20 行。行号从 1 开始，包含结束行。点击「引用所选行」添加这段代码，或只选中其中几行文字，点「仅引用选中文字」。
+在消息框输入 `@`，或点「＋ → 引用项目文件」。按文件名或相对路径搜索，重名时按完整路径选择。每次最多展示 30 项，继续输入会按新条件重新查找。也可以直接输入 `src/main.cs:12-20` 并按 Enter 预览第 12 至 20 行。行号从 1 开始，包含结束行。点击「引用所选行」添加这段代码，或只选中其中几行文字，点「仅引用选中文字」。
 
 ![在文件选择器预览第 2 至 3 行](images/source-picker.png)
 
@@ -85,12 +85,26 @@ dotnet run --project src/Formlight.Agent.Web -c Release --no-build -- --root /pa
 
 ![查看工作区、全局、模型与程序默认值，以及裁剪原因](images/effective.png)
 
+## 搜索当前工作区
+
+可以直接提问「找出 `AgentLoop` 的所有构造位置，按文件和行号列出，再读一下测试里的用法」。三种模式都能在当前磁盘文件中查找，无需安装 ripgrep。
+
+| 工具 | 示例参数 | 结果 |
+| --- | --- | --- |
+| `find_files` | `{"directory":"src","name":"AgentLoop","glob":"*.cs","max_depth":2}` | 路径包含指定文字的 C# 文件。路径筛选忽略大小写，深度 0 只查指定目录的直接子文件 |
+| `search_text` | `{"query":"new AgentLoop(","glob":"**/*.cs","context_lines":1}` | 每个命中行的相对路径、行号和前后各一行。默认按字面区分大小写，可用 `case_sensitive: false` 忽略大小写，或用 `regex: true` 开启 .NET 非回溯正则 |
+| `read_file` | `{"path":"src/Formlight.Agent.Core/AgentLoop.cs","start_line":1,"end_line":20}` | 从第 1 行到第 20 行的原文，用于核对命中处的上下文 |
+
+文件查找默认返回 100 项，文本搜索默认返回 50 项，两者都可用 `limit` 调到 1 至 200。文本搜索逐行匹配，`context_lines` 可设为 0 至 5。扫描会跳过隐藏项、链接、受保护文件和常见构建、依赖目录。单个文件须在 256 KiB 以内，文本搜索只读 UTF-8。
+
+「跳过」「扫描受限」或「仅部分结果」表示有文件未经检查或命中未全部列出。可缩小目录、指定文件类型再查。若只因模型输入预算省略了内容，模型可以[补读原回执](#补读长日志和差异)。审查历史提交时，行号与改动归属以 Git 差异为准。
+
 ## 选择本轮模式
 
 | 模式 | 本轮可用的工具 | 使用建议 |
 | --- | --- | --- |
-| 问答 | `read_file`、`bash`、`read_output`、`job_status`，有技能时另有 `read_skill` | 先问一个能核对的问题，例如某个测试在哪里注册、究竟断言了什么 |
-| 审查 | `read_file`、`read_output`，有技能时另有 `read_skill` | 选择本机 Git 差异，按严重程度核对回归。模型无法执行 Bash、启动任务或写入补丁 |
+| 问答 | `find_files`、`search_text`、`read_file`、`bash`、`read_output`、`job_status`，有技能时另有 `read_skill` | 先问一个能核对的问题，例如某个测试在哪里注册、究竟断言了什么 |
+| 审查 | `find_files`、`search_text`、`read_file`、`read_output`，有技能时另有 `read_skill` | 选择本机 Git 差异，按严重程度核对回归。模型无法执行 Bash、启动任务或写入补丁 |
 | 编辑 | 问答的全部工具，加上 `apply_patch`、`commit_patch`、`start_job` | 说清允许修改的文件、验证命令和是否需要后台运行 |
 
 按 Enter 发送，Shift+Enter 换行。任务运行时，可以选两种发送方式。

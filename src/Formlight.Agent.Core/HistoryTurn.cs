@@ -88,8 +88,7 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
             // A page is meaningful only with its original source. Never carry patch or skill pages forward.
             using var doc = JsonDocument.Parse(body);
             var page = doc.RootElement.GetProperty("data");
-            if (!outputs.TryGetValue(page.GetProperty("outputId").GetGuid(), out var origin) ||
-                origin.Name is not ("read_file" or "bash"))
+            if (!outputs.TryGetValue(page.GetProperty("outputId").GetGuid(), out var origin) || !origin.IsWorkspaceEvidence)
             {
                 return null;
             }
@@ -100,7 +99,7 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
         {
             if (call.Name != "read_output" && result.Status != ToolStatus.Skipped)
                 source += " " + call.Arguments;
-            if (result.OutputId is not null && call.Name is "read_file" or "bash" && body.StartsWith('{'))
+            if (result.OutputId is not null && call.IsWorkspaceEvidence && body.StartsWith('{'))
             {
                 using var doc = JsonDocument.Parse(body);
                 var root = doc.RootElement;
@@ -110,6 +109,12 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
                     if (call.Name == "read_file")
                     {
                         source += $" lines {data.GetProperty("startLine")}..{data.GetProperty("endLine")} truncated={data.GetProperty("truncated")}";
+                        body = data.GetProperty("content").GetString()!;
+                    }
+                    else if (call.Name is "find_files" or "search_text")
+                    {
+                        source += $" workspace hits at search time={data.GetProperty("count")} skipped={data.GetProperty("skipped")}" +
+                            $" scanLimited={data.GetProperty("scanLimited")} truncated={data.GetProperty("truncated")}";
                         body = data.GetProperty("content").GetString()!;
                     }
                     else

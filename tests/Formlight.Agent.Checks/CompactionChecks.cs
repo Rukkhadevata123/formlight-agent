@@ -112,14 +112,17 @@ internal static class CompactionChecks
         foreach (var path in new[] { "early", "recent" })
             File.WriteAllText(Path.Combine(files.First, path), $"{padding}\n{path}-MARKER\n{padding}");
         var store = new ConversationStore(files.History);
-        var read = Function("a", "read_file", """{"path":"early"}""");
         var check = Function("b", "bash", """{"command":"exit 17","verify":true}""");
-        var first = Start(0, "a") + Finish(0, read) + Start(1, "b", "bash") + Finish(1, check) + Completed(read, check);
         var second = ToolStream("c", "read_file", """{"path":"recent"}""");
         const int window = 8192;
-        foreach (var mode in new[] { "natural", "final", "trim", "auto", "manual" })
+        var trimAt = 0;
+        foreach (var mode in new[] { "natural", "final", "trim", "search", "auto", "manual" })
         {
-            var policy = new HarnessPolicy(CompactAtPercent: mode switch { "trim" => 28, "auto" => 15, _ => 80 },
+            var trim = mode is "trim" or "search";
+            var tool = mode == "search" ? "search_text" : "read_file";
+            var read = Function("a", tool, mode == "search" ? """{"query":".+","regex":true,"glob":"early"}""" : """{"path":"early"}""");
+            var first = Start(0, "a", tool) + Finish(0, read) + Start(1, "b", "bash") + Finish(1, check) + Completed(read, check);
+            var policy = new HarnessPolicy(CompactAtPercent: trim ? trimAt : mode == "auto" ? 15 : 80,
                 ToolBatchTokens: 900, ToolItemTokens: 850);
             using var turn = store.Begin(session.Target, "Check both files.", policy: policy);
             var service = new ResponseFixture(first, second, Answer("Pending work."), Answer("Done."));
@@ -148,16 +151,19 @@ internal static class CompactionChecks
             var older = text.Contains("early-MARKER", StringComparison.Ordinal);
             var recent = text.Contains("recent-MARKER", StringComparison.Ordinal);
             var sizes = result.Diagnostics!.Requests.Select(r => r.Input!.EstimatedTokens);
+            // Anchor the threshold to the actual schema cost. Removing ~200 tokens from the older read should suffice.
+            if (mode == "natural")
+                trimAt = (sizes.Last() - 200) * 100 / window;
             Console.WriteLine($"{mode}: input {string.Join('/', sizes)}, early={older}, recent={recent}, requests={service.Requests.Count}");
-            Expect(recent && older == (mode != "trim") && text.Contains("Only report failures.", StringComparison.Ordinal),
+            Expect(recent && older == !trim && text.Contains("Only report failures.", StringComparison.Ordinal),
                 $"{mode}: missing source or correction.");
-            if (mode is "natural" or "trim")
+            if (mode == "natural" || trim)
             {
                 var outputs = input.EnumerateArray().Where(i => i.TryGetProperty("output", out _)).ToArray();
                 Expect(last.TryGetProperty("tools", out _) && outputs.Select(i => i.GetProperty("call_id").GetString())
                     .SequenceEqual(["a", "b", "c"]) &&
                     JsonElement.Parse(outputs[1].GetProperty("output").GetString()!).GetProperty("data").GetProperty("exitCode").GetInt32() == 17 &&
-                    text.Contains("contextTruncated", StringComparison.Ordinal) == (mode == "trim"),
+                    text.Contains("contextTruncated", StringComparison.Ordinal) == trim,
                     $"{mode}: broken call pairing or missing exit code.");
                 continue;
             }

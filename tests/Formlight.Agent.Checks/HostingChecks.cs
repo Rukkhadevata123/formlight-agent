@@ -44,7 +44,8 @@ internal static class HostingChecks
         {
             var result = await run.RunAsync(token);
             Expect(result.Status == TurnStatus.Completed && run.Turn.Snapshot.Sequence == 2 &&
-                model.Requests.Single().Tools.Select(tool => tool.Name).SequenceEqual(["read_file", "bash", "read_output"]),
+                model.Requests.Single().Tools.Select(tool => tool.Name)
+                    .SequenceEqual(WorkspaceFixture.AskTools),
                 "A resumed foreground turn lost its identity or received host-only tools.");
         }
         File.WriteAllText(Path.Combine(files.First, "probe"), "still open");

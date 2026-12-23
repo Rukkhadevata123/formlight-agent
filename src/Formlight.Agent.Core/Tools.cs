@@ -12,6 +12,10 @@ public sealed record ToolCall(string Id, string Name, string Arguments)
 {
     /// <summary>Host-generated identity checkpointed before dispatch, independent of provider call IDs.</summary>
     public Guid? OperationId { get; init; }
+
+    /// <summary>Current-source or command output eligible for historical evidence, including its saved pages.</summary>
+    [JsonIgnore]
+    public bool IsWorkspaceEvidence => Name is "read_file" or "find_files" or "search_text" or "bash";
 }
 
 /// <summary>Terminal state of one accepted call.</summary>

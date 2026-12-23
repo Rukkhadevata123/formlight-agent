@@ -52,6 +52,11 @@ internal static class MiniMcpResults
         var valid = data switch
         {
             ReadResult => process == "NotStarted" && outcome == "Completed",
+            FileMatches files => process == "NotStarted" && outcome == "Completed" && files.Skipped >= 0
+                && files.Paths.Length <= 200 && files.Paths.All(WorkspaceText.ValidSourcePath),
+            TextMatches hits => process == "NotStarted" && outcome == "Completed" && hits.Skipped >= 0
+                && hits.Matches.Length <= 200 && hits.Matches.All(hit => hit is { StartLine: > 0 }
+                    && hit.Line >= hit.StartLine && WorkspaceText.ValidSourcePath(hit.Path)),
             SkillIndex index => process == "NotStarted" && outcome == "Completed"
                 && index.Invalid >= 0 && index.Invalid <= SkillDirectory.MaxSkills - index.Skills.Length
                 && (!index.TooMany || index.Skills.Length == 0)

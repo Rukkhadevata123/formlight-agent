@@ -26,7 +26,7 @@ internal static class MiniMcpChecks
                 ["--project", "alpha", "--workspace", "main", "--minimcp-config", server.Settings], token);
             Console.WriteLine("PASS ask with configured model, private key file and live MiniMcp tools");
         }
-        await WorkspaceChecks.RunAsync(client, files, token);
+        await WorkspaceChecks.RunAsync(client, files, token, legacy);
         var conversations = new ConversationStore(Path.Combine(files.Home, "transport"));
         await using (var first = await client.OpenAsync("alpha", "main", cancellationToken: token))
         {

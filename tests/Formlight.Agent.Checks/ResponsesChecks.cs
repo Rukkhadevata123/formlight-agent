@@ -31,19 +31,24 @@ internal static class ResponsesChecks
         using var output = new StringWriter();
         using var error = new StringWriter();
         var code = await new AskCommand(http).RunAsync(
-            ["ask", .. selection, "--settings", settings, "Find the guide."], output, error, token);
+            ["ask", .. selection, "--settings", settings, "--file", "guide.txt:1", "Find the guide."], output, error, token);
         var trace = error.ToString();
         Expect(code == 0 && output.ToString().Trim() == "guide.txt:2" &&
             trace.Contains("Tokens 46 in, 14 out", StringComparison.Ordinal) &&
             trace.Contains("bash Completed", StringComparison.Ordinal) &&
             !trace.Contains("dummy-fixture", StringComparison.Ordinal), $"CLI answer or usage lost: {trace}");
         var first = fixture.Requests[0];
-        Expect(first.GetProperty("model").GetString() == "test-choice" && first.GetProperty("tools").GetArrayLength() == 3 &&
-            first.GetProperty("tools")[1].GetProperty("parameters").GetProperty("required")[0].GetString() == "command",
-            "Wrong model or Bash schema.");
+        var tools = first.GetProperty("tools").EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!);
+        Expect(first.GetProperty("model").GetString() == "test-choice" && tools.Keys.SequenceEqual(WorkspaceFixture.AskTools) &&
+            tools["bash"].GetProperty("parameters").GetProperty("required")[0].ValueEquals("command") &&
+            tools["search_text"].GetProperty("parameters").GetProperty("required")[0].ValueEquals("query") &&
+            first.GetProperty("input").GetRawText().Contains("guide.txt:1", StringComparison.Ordinal),
+            "Wrong model, source reference or workspace tool schema.");
         var input = fixture.Requests[1].GetProperty("input");
-        var file = JsonElement.Parse(input[3].GetProperty("output").GetString()!);
-        var command = JsonElement.Parse(input[4].GetProperty("output").GetString()!);
+        var outputs = input.EnumerateArray().Where(i => i.TryGetProperty("output", out _))
+            .ToDictionary(i => i.GetProperty("call_id").GetString()!, i => JsonElement.Parse(i.GetProperty("output").GetString()!));
+        var file = outputs["f"];
+        var command = outputs["s"];
         Expect(file.GetProperty("data").GetProperty("content").GetString() == "甲\r\n" &&
             command.GetProperty("data").GetProperty("stdout").GetString() == "notes 甲" &&
             !input.GetRawText().Contains("session_id", StringComparison.Ordinal), "Missing workspace evidence or leaked binding.");

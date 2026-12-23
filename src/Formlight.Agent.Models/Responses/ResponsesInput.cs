@@ -130,7 +130,7 @@ internal sealed class ResponsesInput
                 var largeRead = spent > 512 && exchange.Result is
                 {
                     Status: ToolStatus.Completed, SkillSource: null, OutputId: not null,
-                    Observation: ToolObservation.Read or ToolObservation.Command { Verify: false, ExitCode: 0 }
+                    Observation: ToolObservation.Read or ToolObservation.Search or ToolObservation.Command { Verify: false, ExitCode: 0 }
                 };
                 _items.Add(new(ResponseItem.CreateFunctionCallOutputItem(exchange.Call.Id, text), InputSource.Evidence,
                     note, exchange.Result.SkillSource, LargeRead: largeRead ? exchange : null, BodyTokens: spent));

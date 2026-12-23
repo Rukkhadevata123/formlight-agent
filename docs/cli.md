@@ -12,7 +12,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --roo
 
 `providers` 只列出[提供方配置](configuration.md)的公开信息。`ask`、`review` 和 `edit` 会请求真实模型并消耗额度。问题放在选项之后，作为一个参数传入。省略 `--root` 时使用 CLI 进程的当前工作目录，建议传入绝对路径。问答也能运行 Bash，编辑另有补丁工具。后台任务仅在 Web 提供。
 
-三种模式都可以用 [`read_output`](usage.md#补读长日志和差异) 补读本轮已保存的结果。标准错误里的 `source` 指向原回执，随后是字段和本页区间。`truncated=True captureIncomplete=False` 表示本机从输出流补齐了标准回执。编辑时可分别核对提交前发给模型的预演差异范围和执行端版本检查。
+三种模式都能使用 [工作区搜索](usage.md#搜索当前工作区) 查找文件和文本，也可以用 [`read_output`](usage.md#补读长日志和差异) 补读本轮已保存的结果。标准错误里的 `source` 指向原回执，随后是字段和本页区间。`truncated=True captureIncomplete=False` 表示本机从输出流补齐了标准回执。编辑时可分别核对提交前发给模型的预演差异范围和执行端版本检查。
 
 用 `--provider ID --model MODEL_ID` 选择连接下的模型。省略 `--model` 时，显式选择提供方会使用其主模型，续接同一对话时默认沿用上轮模型。`--effort high` 在本轮指定已配置的等级，`--effort omit` 省略服务端推理参数。没有传 `--effort` 时使用模型配置的默认值。`providers` 每个模型返回一项，`primary` 标记主模型，`isDefault` 标记全局默认项。
 
@@ -115,7 +115,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording 
 
 ## 已经在运行 MiniMcp
 
-默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.3.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.3.0) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
+默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.4.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.0) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
 
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --project sample --workspace main --minimcp-config /path/to/minimcp/settings.json "测试在哪里注册？"
@@ -123,6 +123,8 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --pro
 ```
 
 `--minimcp-config` 指定服务端口和同目录的 `local-mcp-token`。`--settings` 仍指向 Agent 的模型配置。当前只连接本机回环地址，不支持 Cloudflare Access。客户端无法从项目 ID 判断实际根目录。续接前在服务端核对目录，沿用原连接参数，另加 `--resume CONVERSATION_ID --confirm-workspace`。
+
+通过 MiniMcp 运行时，`find_files`、`search_text` 和 `--file` 都使用服务端的工作区。已知文件路径时，`--file` 直接按行读取，不需要先扫描项目。
 
 全局指令和技能仍由 Agent 在本机加载。每轮开始时，CLI 通过当前工作会话的 `read_file` 尝试读取项目根的 `AGENTS.md`，文件缺失时可能在服务端留下失败记录。随后调用 `list_skills` 获取 `.agents/skills/` 的名称与说明。同名项目技能优先，模型可按需用 `read_skill` 读取正文，再读取同一技能的资料。目录发现不启动 Bash。具体限制见[指令与技能](configuration.md#全局规则与技能目录)。
 

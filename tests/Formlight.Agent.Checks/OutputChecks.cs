@@ -8,6 +8,53 @@ namespace Formlight.Agent.Checks;
 
 internal static class OutputChecks
 {
+    internal static async Task SearchPages(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        var path = Path.Combine(files.First, "source.cs");
+        File.WriteAllLines(path, Enumerable.Range(1, 80).Select(n => $"lookup {n}"));
+        var service = new ResponseFixture
+        {
+            Respond = request =>
+            {
+                var outputs = request.GetProperty("input").EnumerateArray().Where(item => item.TryGetProperty("output", out _))
+                    .Select(item => JsonElement.Parse(item.GetProperty("output").GetString()!)).ToArray();
+                if (outputs.Length == 0)
+                    return ToolStream("find", "find_files", """{"name":"source"}""");
+                if (outputs.Length == 1)
+                {
+                    Expect(outputs[0].GetProperty("data").GetProperty("content").ValueEquals("source.cs"), "Wrong file list.");
+                    return ToolStream("search", "search_text", """{"query":"lookup","glob":"*.cs","limit":60}""");
+                }
+                if (outputs.Length == 2)
+                {
+                    var data = outputs[1].GetProperty("data");
+                    Expect(data.GetProperty("count").GetInt32() == 60 && data.GetProperty("truncated").GetBoolean() &&
+                        !data.GetProperty("scanLimited").GetBoolean() && outputs[1].GetProperty("contextTruncated").GetBoolean(),
+                        "Lost the distinction between search limits and the model's input budget.");
+                    File.WriteAllText(path, "replacement");
+                    return ToolStream("page", "read_output", JsonSerializer.Serialize(new
+                    {
+                        output_id = outputs[1].GetProperty("outputId").GetGuid(),
+                        field = "content",
+                        start_line = 30,
+                        end_line = 30
+                    }));
+                }
+                Expect(outputs[2].GetProperty("data").GetProperty("content").GetString()?.Trim() == "source.cs:30: lookup 30",
+                    "Paging reran a search or lost the one-based source location.");
+                return Answer("Checked.");
+            }
+        };
+        using var http = new HttpClient(service);
+        var store = new ConversationStore(files.History);
+        using var turn = store.Begin(session.Target, "Find a match.", policy: new(ToolItemTokens: 80));
+        var result = await new AgentLoop(Client(http), WorkspaceTools.Create(session), 6).RunAsync(turn, token);
+        Expect(result.Status == TurnStatus.Completed && service.Requests.Count == 4, $"Search paging failed: {result.Error}");
+    }
+
     internal static async Task ReadCoverage(CancellationToken token)
     {
         using var files = new WorkspaceFixture();

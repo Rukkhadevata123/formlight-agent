@@ -52,6 +52,8 @@ public static partial class WorkspaceTools
                 var result = await session.ReadFileAsync(path, start, end, token);
                 return ForModel(result) with { Observation = new ToolObservation.Read(path, start, end, ResultHash(result)) };
             }),
+            new FindFilesTool(session),
+            new SearchTextTool(session),
             .. reviewing ? Array.Empty<IAgentTool>() : [new BashTool(session)],
             new ReadOutputTool()
         ];

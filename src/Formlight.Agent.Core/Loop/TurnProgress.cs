@@ -53,8 +53,8 @@ internal sealed class TurnProgress(int repeatLimit)
                     break;
                 case null when rejected && result.Status == ToolStatus.Skipped:
                     break;
-                case ToolObservation.Read read:
-                    Count(read);
+                case ToolObservation.Read or ToolObservation.Search:
+                    Count(result.Observation);
                     break;
                 case ToolObservation.Page page:
                     Count(page, continuation?.Covers(page) == true);

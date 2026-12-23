@@ -157,6 +157,8 @@ public sealed class ToolDisplay
     internal string Label => Name switch
     {
         "read_file" => Path.GetFileName(Argument),
+        "find_files" => $"查找 · {Summary}",
+        "search_text" => $"搜索 · {Summary}",
         "read_skill" when Exchange.Result.SkillSource is { } path => Path.GetFileName(path) == "SKILL.md"
             ? Path.GetFileName(Path.GetDirectoryName(path)) ?? path : Path.GetFileName(path),
         "read_output" when PageLabel is not null => $"补读 · {PageLabel}",
@@ -177,7 +179,7 @@ public sealed class ToolDisplay
     internal string? Ranges { get; set; }
     internal string Icon => Name switch
     {
-        "read_file" or "read_output" or "read_skill" => "search",
+        "read_file" or "read_output" or "read_skill" or "find_files" or "search_text" => "search",
         "apply_patch" or "commit_patch" => "stack",
         _ => "terminal"
     };
@@ -209,6 +211,13 @@ public sealed class ToolDisplay
             _ => call.Arguments
         };
         Summary = Utf16Text.Shorten(Argument, 180);
+        if (Name is "find_files" or "search_text")
+        {
+            var filters = args.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String &&
+                p.Name is "query" or "directory" or "glob" or "name").Select(p => p.Value.GetString());
+            var label = string.Join(" · ", filters);
+            Summary = label.Length == 0 ? "当前工作区" : Utf16Text.Shorten(label, 180);
+        }
         if (Name == "read_output" && args.TryGetProperty("output_id", out var input) &&
             input.ValueKind == JsonValueKind.String && input.TryGetGuid(out var source))
         {
@@ -256,7 +265,18 @@ public sealed class ToolDisplay
         else if (data.TryGetProperty("content", out var content))
         {
             Output = content.GetString();
-            if (Name == "read_output")
+            if (Name is "find_files" or "search_text")
+            {
+                Status = $"{data.GetProperty("count")} 项";
+                if (data.GetProperty("scanLimited").GetBoolean())
+                    Status += " · 扫描受限";
+                if (data.GetProperty("skipped").GetInt32() > 0)
+                    Status += $" · 跳过 {data.GetProperty("skipped")}";
+                if (data.GetProperty("truncated").GetBoolean())
+                    Status += " · 仅部分结果";
+                return;
+            }
+            else if (Name == "read_output")
             {
                 PageSource = data.GetProperty("outputId").GetGuid();
                 Summary = $"{data.GetProperty("field")} [{data.GetProperty("start")}, {data.GetProperty("end")})";

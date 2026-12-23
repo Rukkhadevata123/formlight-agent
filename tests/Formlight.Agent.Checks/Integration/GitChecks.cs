@@ -68,8 +68,8 @@ internal sealed partial class GitChecks(CancellationToken token)
     internal static void ExpectReviewTools(JsonElement body)
     {
         var tools = body.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray();
-        Expect(tools.Contains("read_file") && tools.Contains("read_output") &&
-            tools.All(name => name is "read_file" or "read_output" or "read_skill"), "Unexpected read-only review tools.");
+        Expect(tools.Where(name => name != "read_skill").ToHashSet().SetEquals(
+            ["read_file", "find_files", "search_text", "read_output"]), "Unexpected read-only review tools.");
     }
 
     internal async Task ReviewComparisons()

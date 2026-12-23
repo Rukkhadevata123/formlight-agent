@@ -33,7 +33,7 @@ public sealed record SourceReference(string Path, int Start = 1, int? End = null
 
     private static string CheckedPath(string path)
     {
-        return WorkspaceText.ValidPath(path) && !path.Split('/').Contains("..") && !path.Any(char.IsControl)
+        return WorkspaceText.ValidSourcePath(path)
             ? path : throw new InvalidDataException("请使用工作区内的相对路径，目录之间用 / 分隔。");
     }
 

@@ -8,7 +8,7 @@ namespace Formlight.Agent.Checks.Integration;
 // Exercise both hosts with the same inputs and assertions.
 internal static class WorkspaceChecks
 {
-    internal static async Task RunAsync(IWorkspaceHost client, WorkspaceFixture files, CancellationToken token)
+    internal static async Task RunAsync(IWorkspaceHost client, WorkspaceFixture files, CancellationToken token, bool legacy = false)
     {
         await CheckTargetsAsync(client, token);
         await using var first = await client.OpenAsync("alpha", "main", "sample", cancellationToken: token);
@@ -16,11 +16,54 @@ internal static class WorkspaceChecks
         Expect(first.Target.Branch == "sample" && second.Target is { Branch: null, Commit: null }, "Git discovery.");
         await Task.WhenAll(MixedBatch(first, "甲", token), MixedBatch(second, "乙", token));
         Console.WriteLine("PASS MixedBatch in two workspaces on one host");
+        if (!legacy)
+        {
+            await SearchAsync(first, files.First, token);
+            Console.WriteLine("PASS workspace file discovery, current-source search, selection, bounds and cancellation");
+        }
         await InvalidBatch(first, files.First, token);
         await ReadAndRun(first, client is LocalWorkspaceHost, token);
         Console.WriteLine("PASS validation, private paths, exit code, timeout and truncation");
         await CancelAsync(client, files.First, second, token);
         Console.WriteLine("PASS queued and running cancellation, independent sessions and cleanup");
+    }
+
+    private static async Task SearchAsync(IWorkspaceSession session, string root, CancellationToken token)
+    {
+        const string path = "sub/说明 文档.cs";
+        File.WriteAllText(Path.Combine(root, path), "header\r\nNeedle42\r\nend\nneedle87");
+        File.WriteAllText(Path.Combine(root, "sub", "big.cs"), new string('a', 262145));
+        File.WriteAllText(Path.Combine(root, "sub", ".hidden.cs"), "needle12");
+        var files = await session.FindFilesAsync(new("sub", Glob: "*.cs", MaxDepth: 0), token);
+        Expect(files is
+        {
+            Status: ToolStatus.Completed, CallId: not null,
+            Data: { Paths: [path], Skipped: 1, ScanLimited: false, Truncated: false }
+        }, $"Unexpected candidates: {files}");
+        var found = await session.SearchTextAsync(new(@"^needle\d+", "sub", "*.cs", Regex: true,
+            CaseSensitive: false, ContextLines: 1, Limit: 1), token);
+        Expect(found is
+        {
+            Status: ToolStatus.Completed, CallId: not null, Data:
+            {
+                Truncated: true, ScanLimited: false,
+                Matches: [{ Path: path, Line: 2, StartLine: 1, Clipped: false } hit]
+            }
+        } && found.CallId != files.CallId &&
+            hit.Content.Contains("header", StringComparison.Ordinal) && hit.Content.Contains("end", StringComparison.Ordinal),
+            $"Lost match location, context or truncation: {found}");
+        var preview = await Hosting.SourceReference.Parse(path + ":2").ReadAsync(session, token);
+        Expect(preview.Text == "Needle42\n", "Search result and source preview disagree.");
+        var none = await session.SearchTextAsync(new("needle.", Glob: "sub/说明*.cs"), token);
+        Expect(none.Data is { Matches.Length: 0, Skipped: 0, ScanLimited: false, Truncated: false },
+            "A literal miss was reported as incomplete or matched a regular expression.");
+        var cancelled = new CancellationToken(canceled: true);
+        try
+        {
+            await session.SearchTextAsync(new("needle"), cancelled);
+            throw new InvalidOperationException("Search ignored cancellation.");
+        }
+        catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
     }
 
     private static async Task CheckTargetsAsync(IWorkspaceHost client, CancellationToken token)
@@ -98,7 +141,8 @@ internal static class WorkspaceChecks
         var turn = await new AgentLoop(model, WorkspaceTools.Create(session)).RunAsync("Check the files.", token);
         Expect(turn.Status == TurnStatus.Completed && model.Requests.Count == 2, $"Read replay: {turn.Status} {turn.Error}");
         var followUp = model.Requests[1];
-        Expect(followUp.Tools is [{ Name: "read_file" }, { Name: "bash" }, { Name: "read_output" }], "Host tools exposed to the model.");
+        Expect(followUp.Tools.Select(t => t.Name).SequenceEqual(WorkspaceFixture.AskTools),
+            "Host tools exposed to the model.");
         var results = followUp.History.Single().Exchanges;
         Expect(results is [
         { Call.Id: "guide", Result.Status: ToolStatus.Completed },

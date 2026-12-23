@@ -33,7 +33,7 @@ internal sealed record EvidenceWindow(AgentStep? Checkpoint, AgentStep[] Steps, 
                 // Do not revive old skill bodies or preview parameters. The checkpoint carries
                 // the commit and verification facts. Only recover source and command evidence.
                 if (index < through && (exchange.Result.SkillSource is not null ||
-                    exchange.Call.Name is not ("read_file" or "bash" or "read_output")))
+                    !exchange.Call.IsWorkspaceEvidence && exchange.Call.Name != "read_output"))
                 {
                     continue;
                 }

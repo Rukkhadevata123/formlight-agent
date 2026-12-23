@@ -110,11 +110,13 @@ internal static class BrowserFixture
         }
         if (input.GetRawText().Contains("attachment-check", StringComparison.Ordinal))
         {
+            if (input.EnumerateArray().Any(i => i.TryGetProperty("output", out _)))
+                return Answer("入口在 `示例 源码/应用.cs:2-3`。另见 [启动位置](示例%20源码/应用.cs#L2) 和 guide.txt:1。");
             var text = input.GetRawText();
             Expect(text.Contains("MyApp.Run()", StringComparison.Ordinal) &&
                 !text.Contains("using Demo", StringComparison.Ordinal) && !text.Contains("MyApp.Run();", StringComparison.Ordinal) &&
                 text.Contains("data:image/png;base64,", StringComparison.Ordinal), "Missing image or wrong file selection.");
-            return Answer("入口在 `示例 源码/应用.cs:2-3`。另见 [启动位置](示例%20源码/应用.cs#L2) 和 guide.txt:1。");
+            return ToolStream("entry", "search_text", """{"query":"MyApp.Run","glob":"应用.cs"}""");
         }
         if (input.GetRawText().Contains("skill-check", StringComparison.Ordinal))
         {

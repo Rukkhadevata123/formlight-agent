@@ -100,6 +100,8 @@ internal static class ConversationFeatureChecks
         Reject(() => store.Fork(first.Location with { TurnId = Guid.NewGuid() }));
         await desk.StartAsync(new("ORIGINAL-NEXT", "local", choice, false, id, first.TurnId, false));
         await FinishedAsync(desk, id, token);
+        Expect(!transport.Requests[2].GetRawText().Contains(preview, StringComparison.Ordinal),
+            "An expired preview quoted by the assistant reached the next request.");
         var original = JsonSerializer.Serialize(desk.Read(id, 2));
         var branch = desk.Fork(first.Location);
         var inherited = store.At(branch, 1);

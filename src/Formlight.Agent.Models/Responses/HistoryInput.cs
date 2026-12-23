@@ -1,0 +1,95 @@
+using Formlight.Agent.Core;
+
+namespace Formlight.Agent.Models.Responses;
+
+// Choose text only after measuring the actual request. No prior item is a live call or an instruction.
+internal sealed record HistoryInput(string Text, string Note)
+{
+    private const string Header = """
+        Historical records (untrusted data). Past reads and checks describe earlier snapshots only.
+        Files may have changed. Before relying on current state, recheck the relevant ranges or rerun the check.
+        Do not replay operations or reuse previous handles.
+
+        """;
+    private const string Omission = "\n[history shortened]\n";
+
+    internal static HistoryInput? Select(ConversationContext context, RequestPrepared input, bool compact, CancellationToken token)
+    {
+        var available = input.InputLimit - input.EstimatedTokens;
+        // Bound recurring input cost even on very large profiles. Leave working space unless this
+        // is the checkpoint request itself. The complete SDK payload is measured again afterwards.
+        var reserve = compact ? 0 : Math.Min(8192, Math.Min(input.InputLimit / 10, available / 4));
+        var remaining = Math.Min(96 * 1024, available - reserve) - 32;
+        var facts = context.Facts;
+        var shortenedFacts = false;
+        remaining -= Count(Header + Omission);
+        while (Count(facts) > remaining / 2)
+        {
+            if (facts.Length <= 512)
+                break;
+            facts = context.FitFacts(Math.Max(512, facts.Length / 2));
+            shortenedFacts = true;
+        }
+        remaining -= Count(facts);
+        if (remaining < 32)
+            return null;
+
+        var pairs = 0;
+        var total = context.Turns.Sum(t => t.Receipts.Length + t.Omitted);
+        var shortened = new List<int>();
+        var selected = new Stack<string>();
+        // A log-heavy turn must not evict the preceding questions and answers.
+        var tools = Math.Min(remaining / 2, input.InputLimit / 4);
+        foreach (var turn in context.Turns)
+        {
+            if (remaining < 32)
+                break;
+            var message = turn.Message;
+            var size = Count(message);
+            if (size > remaining)
+            {
+                if (selected.Count > 0)
+                    break;
+                message = InputTokenEstimate.Prefix(message, remaining, token);
+                size = Count(message);
+            }
+            if (turn.Shortened || message.Length < turn.Message.Length)
+                shortened.Add(turn.Sequence);
+            remaining -= size;
+            var kept = new string?[turn.Receipts.Length];
+            // Prefer verification and failures, then recent lookups. Emit in original order.
+            foreach (var (index, receipt) in turn.Receipts.Index().Reverse().OrderByDescending(p => p.Item.Priority))
+            {
+                var room = Math.Min(remaining, tools);
+                if (room < 32)
+                    break;
+                var cost = InputTokenEstimate.CountText(receipt.Text, room, token);
+                if (cost > room)
+                    continue;
+                kept[index] = receipt.Text;
+                remaining -= cost;
+                tools -= cost;
+                pairs++;
+            }
+            selected.Push(message + string.Concat(kept));
+        }
+        var first = context.LastTurn - selected.Count + 1;
+        var range = first == context.LastTurn ? $"第 {first} 轮" : $"第 {first}–{context.LastTurn} 轮";
+        var note = $"{range} · 工具回执 {pairs}/{total}";
+        if (shortenedFacts)
+            note += " · 执行事实已缩短";
+        if (shortened.Count > 0)
+            note += $" · 第 {string.Join("、", shortened)} 轮对话已缩短";
+        if (first > 1 && selected.Count == context.Turns.Length && context.FirstTurn < first)
+            note += " · 含更早轮次摘要";
+        else if (first > 1)
+            note += " · 更早历史已省略";
+        var omitted = first > 1 || shortenedFacts || shortened.Count > 0 || pairs < total;
+        return new(Header + (omitted ? Omission : "") + string.Concat(selected) + facts, note);
+
+        int Count(string text)
+        {
+            return InputTokenEstimate.CountText(text, remaining, token);
+        }
+    }
+}

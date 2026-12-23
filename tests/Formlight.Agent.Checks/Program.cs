@@ -87,6 +87,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(ConversationChecks.Steering),
         new(ConversationChecks.FinalRequestSteering),
         new(ConversationChecks.CancelledDraft),
+        new(ConversationChecks.ResumeEvidence),
         new(ConversationChecks.PendingMessages),
         new(ConversationChecks.UnconfirmedCancellation),
         new(ConversationChecks.ReadDuringCheckpoint),

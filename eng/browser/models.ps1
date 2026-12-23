@@ -67,6 +67,11 @@ Save-View $a 'effort'
 Wait-PageState $a "document.querySelectorAll('article .reasoning:not([open])').length===2 && !document.body.textContent.includes('not-for-display')"
 $null = Invoke-Page $a "document.querySelector('article:last-child .reasoning summary').click()"
 Wait-PageState $a "document.querySelector('article:last-child .reasoning[open]')?.innerText.includes('已核对入口文件')"
+$null = Invoke-Page $a "document.querySelector('article:last-child .request-link').click()"
+Wait-PageState $a "[...document.querySelectorAll('.request-panel .omission')].some(el=>el.innerText.includes('历史上下文') && el.innerText.includes('token') && el.innerText.includes('第 1 轮') && el.innerText.includes('工具回执'))"
+Save-View $a 'history'
+$null = Invoke-Page $a "document.querySelector('.request-panel header button').click()"
+Wait-PageState $a "!document.querySelector('.request-panel')"
 $null = Invoke-Page $a "document.querySelector('article:first-child .request-link').click()"
 Wait-PageState $a "document.querySelectorAll('.effort-report strong').length===3 && [...document.querySelectorAll('.effort-report strong')].every(el=>el.textContent==='high')"
 Wait-PageState $a "document.querySelector('.request-panel').innerText.includes('1,250') && document.querySelector('.request-panel').innerText.includes('87') && document.querySelector('.request-panel progress').max===920576 && document.querySelector('.request-panel').innerText.includes('0.00537')"

@@ -214,8 +214,8 @@ internal static class HarnessChecks
         using var next = store.Begin(binding, "Resume.", resume: id, policy: policy);
         var model = new RecordingModel([new TextDelta("OK"), new ResponseCompleted()]);
         await new AgentLoop(model, []).RunAsync(next);
-        var recent = model.Requests.Single().Context.Recent;
-        Expect(recent.Length <= 12 * 1024 && recent.Contains("fact-6", StringComparison.Ordinal),
+        var recent = model.Requests.Single().Context.Facts;
+        Expect(recent.Length <= policy.FactChars && recent.Contains("fact-6", StringComparison.Ordinal),
             "Optional recent text displaced the newest correction in a compacted turn.");
     }
 }

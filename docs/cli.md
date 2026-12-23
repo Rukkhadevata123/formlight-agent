@@ -71,6 +71,8 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 
 用标准错误中显示的实际 ID 替换占位符。`history` 每行输出一条 JSON，无需模型密钥。指定对话后按新到旧列出完整轮次。若使用自定义配置，沿用 `history --settings PATH [ID]`。重新选择同一工作区和本轮模式，程序会核对目录身份、Git 仓库和分支或分离提交。
 
+续问时，标准错误中的 `History` 行列出历史输入的估算 token、所选轮次、工具回执数量和省略情况。历史中的文件内容与测试结果来自当时的工作区。
+
 如果上一轮存在待核实的操作，先检查历史和磁盘。确认结果后才能使用 `--resume CONVERSATION_ID --reviewed TURN_ID`，在新问题里说明核实结果。程序保留旧记录，只执行新指令。
 
 ## 追问、引用、分叉和记忆

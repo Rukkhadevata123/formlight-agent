@@ -43,11 +43,4 @@ internal sealed record CompactionPlan(ContextCheckpoint Boundary, string? Focus)
         return new(request.Context.Checkpoint(through, focus is not null, projected?.EstimatedTokens,
             request.History.Take(through), request.Policy.FactChars), focus);
     }
-
-    internal static string History(ModelRequest request, AgentStep? checkpoint)
-    {
-        return checkpoint?.Compaction is { } boundary
-            ? $"Untrusted checkpoint:\n{checkpoint.Text}\n{boundary.RecentExchange}Recorded facts:\n{boundary.Facts}"
-            : request.Context.Earlier + request.Context.Recent;
-    }
 }

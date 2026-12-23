@@ -247,7 +247,7 @@ internal static class EditingChecks
         var followup = new RecordingModel(Operation("read_file", """{"path":"Sample.cs"}"""),
             [new TextDelta("Found."), new ResponseCompleted()]);
         var done = await new AgentLoop(followup, WorkspaceTools.Create(rebound)).RunAsync(next, token);
-        var context = followup.Requests[0].Context.Recent;
+        var context = followup.Requests[0].Context.Turns[0].Message;
         Expect(done.Status == TurnStatus.Completed && context.Contains("Build alpha", StringComparison.Ordinal) &&
             !context.Contains("Build beta", StringComparison.Ordinal) && context.Contains("Cancelled", StringComparison.Ordinal) &&
             followup.Requests[0].History.IsEmpty && store.Recent(firstId).Count() == 2,
@@ -408,6 +408,9 @@ internal static class EditingChecks
         var request = fixture.Requests[4];
         Expect(request.GetProperty("tools").GetArrayLength() == 3 &&
             request.GetProperty("input")[0].GetRawText().Contains("Updated Sample.cs", StringComparison.Ordinal) &&
+            request.GetProperty("input")[0].GetRawText().Contains("tail-marker", StringComparison.Ordinal) &&
+            !request.GetProperty("input")[0].GetRawText().Contains("preview_id", StringComparison.Ordinal) &&
+            error.ToString().Contains("History | ~", StringComparison.Ordinal) &&
             request.GetProperty("input").GetArrayLength() == 3, "Cross-turn context lost or edit mode persisted.");
         await Execution.GitWorktree.QueryAsync(files.First, token, "symbolic-ref", "HEAD", "refs/heads/other");
         Expect(await Run(["edit", .. select, "--resume", id, "Changed branch"]) == 1 && fixture.Requests.Count == 5 &&
@@ -462,7 +465,7 @@ internal static class EditingChecks
         using var next = store.Begin(session.Target, "What changed?", resume: id);
         var follow = new RecordingModel([new TextDelta("OK"), new ResponseCompleted()]);
         await new AgentLoop(follow, []).RunAsync(next, token);
-        var prior = follow.Requests.Single().Context.Recent;
+        var prior = follow.Requests.Single().Context.Facts;
         Expect(!prior.Contains("apply_patch", StringComparison.Ordinal) && !prior.Contains("preview_id", StringComparison.Ordinal) &&
             prior.Contains("Sample.cs", StringComparison.Ordinal) && prior.Contains("Committed", StringComparison.Ordinal) &&
             prior.Contains("addedLines", StringComparison.Ordinal) && prior.Contains("diffMatchesPreview", StringComparison.Ordinal),

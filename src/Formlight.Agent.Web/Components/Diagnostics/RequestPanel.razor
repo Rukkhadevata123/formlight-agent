@@ -44,7 +44,7 @@
         <section>
             <h3>第 @Number 次输入</h3>
             <InputBudget Input="budget"/>
-            <small>仅计算本次请求。新一轮会选取历史摘要和近期记录，输入占比可能下降。</small>
+            <small>仅计算本次请求。每轮开始时按可用空间选取历史对话和工具回执。</small>
             @{ var breakdown = Breakdown(budget); }
             <div class="breakdown" aria-hidden="true">
                 @foreach (var slice in breakdown.Where(s => s.Count != 0))
@@ -61,7 +61,10 @@
             <small>剩余输入 @((budget.InputLimit - budget.EstimatedTokens).ToString("N0")) · 预留输出 @budget.OutputLimit.ToString("N0") token</small>
             @foreach (var (index, part) in budget.Parts.Index().Where(p => p.Item.Note is not null && p.Item.Origin is null))
             {
-                <small class="omission">第 @(index + 1) 项 · @Label(part.Source) · @part.Note</small>
+                var label = part.Source == InputSource.History
+                    ? $"历史上下文 · {part.Tokens:N0} token"
+                    : $"第 {index + 1} 项 · {Label(part.Source)}";
+                <small class="omission">@label · @part.Note</small>
             }
         </section>
         @if (budget.Parts.Any(p => p.Origin is not null))
@@ -182,7 +185,7 @@
         InputSource.Quote => "会话引用",
         InputSource.Memory => "手动记忆",
         InputSource.Correction => "本轮更正",
-        InputSource.History => "历史摘要",
+        InputSource.History => "历史上下文",
         InputSource.Evidence => "工具证据",
         InputSource.Budget => "动态预算",
         InputSource.Private => "私有续接",

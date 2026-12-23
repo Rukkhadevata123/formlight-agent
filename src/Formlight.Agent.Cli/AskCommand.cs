@@ -315,7 +315,7 @@ public sealed class AskCommand(HttpClient modelHttp)
                 error.WriteLine($"  Request {index + 1} stopped in {interrupted.Phase} after {interrupted.ElapsedMs} ms.");
             if (request.Input is not { } input)
                 continue;
-            foreach (var part in input.Parts.Where(p => p.Origin is not null || p.Source is InputSource.Memory or InputSource.Quote))
+            foreach (var part in input.Parts.Where(p => p.Origin is not null || p.Source is InputSource.Memory or InputSource.Quote or InputSource.History))
             {
                 var note = part.Note is null ? "" : $" | {part.Note}";
                 error.WriteLine($"  Request {index + 1} | {part.Origin ?? part.Source.ToString()} | ~{part.Tokens} tokens{note}");

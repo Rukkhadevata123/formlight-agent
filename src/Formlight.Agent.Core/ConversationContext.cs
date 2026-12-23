@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json.Serialization;
 
@@ -43,44 +44,54 @@ public sealed record ContextCheckpoint(int FirstTurn, int ThroughTurn, int Throu
     }
 }
 
-/// <summary>Projected conversation since the last checkpoint. No live handles or provider continuation.</summary>
-public sealed record ConversationContext(int FirstTurn, int LastTurn, string Earlier, string Recent, string RecentExchange)
+/// <summary>Bounded candidates, newest turn first. Only the adapter knows the remaining input budget.</summary>
+public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableArray<HistoryTurn> Turns, string RecentExchange)
 {
     private FactSet State { get; init; } = FactSet.Empty;
 
     /// <summary>Bounded facts for the retained history.</summary>
     public string Facts => State.Text;
 
+    /// <summary>Drop older details ahead of warnings and the newest correction when space is tight.</summary>
+    public string FitFacts(int characters)
+    {
+        return State.Bound(characters).Text;
+    }
+
     /// <summary>Fresh conversation.</summary>
-    public static ConversationContext Empty { get; } = new(1, 0, "", "", "");
+    public static ConversationContext Empty { get; } = new(1, 0, [], "");
 
     internal static ConversationContext Build(IEnumerator<TurnRecord> newestFirst, HarnessPolicy policy)
     {
-        var latest = newestFirst.Current;
-        var last = latest.Sequence;
-        var recent = "";
+        // Bound admission even for many tiny messages or very large tool captures. Never hold past
+        // TurnRecords (recordings, full logs, Git panels) for the lifetime of the new turn.
+        const int turnLimit = 32;
+        var remaining = 1024 * 1024;
+        var last = newestFirst.Current.Sequence;
+        var exchange = "";
         var first = last;
-        var earlier = new Stack<string>();
         var facts = FactSet.Empty;
-        var size = 0;
+        var turns = ImmutableArray.CreateBuilder<HistoryTurn>();
         do
         {
             var turn = newestFirst.Current;
-            var steps = turn.Result.Steps;
-            var checkpoint = steps.LastOrDefault(s => s.Compaction is not null);
-            var state = DescribeFacts(turn, policy.FactChars);
-            var text = Describe(turn, state.Text, checkpoint, policy.RecentExchangeChars);
+            var checkpoint = turn.Result.Steps.LastOrDefault(s => s.Compaction is not null);
+            var outputs = new Dictionary<Guid, ToolCall>();
+            foreach (var (call, result) in turn.Result.Steps.SelectMany(step => step.Exchanges))
+            {
+                if (result.OutputId is { } id)
+                    outputs[id] = call;
+            }
             if (turn.Sequence == last)
-                recent = text;
-            else
-                earlier.Push(text);
+                exchange = HistoryTurn.WithoutHandles(LastExchange(turn, policy.RecentExchangeChars), outputs.Keys);
+            turns.Add(HistoryTurn.From(turn, checkpoint, outputs, policy.RecentExchangeChars, ref remaining));
             first = checkpoint?.Compaction?.FirstTurn ?? turn.Sequence;
-            size += text.Length;
-            facts = facts.Prepend(state, policy.FactChars);
+            facts = facts.Prepend(DescribeFacts(turn, policy.FactChars, outputs.Keys), policy.FactChars);
             if (checkpoint is not null)
                 break;
-        } while (size < 2 * 1024 * 1024 && newestFirst.MoveNext());
-        return new(first, last, string.Concat(earlier), recent, LastExchange(latest, policy.RecentExchangeChars)) { State = facts };
+        } while (turns.Count < turnLimit && remaining >= 512 && newestFirst.MoveNext());
+
+        return new(first, last, turns.ToImmutable(), exchange) { State = facts };
     }
 
     private static string LastExchange(TurnRecord turn, int limit)
@@ -93,45 +104,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
         return text.Length > limit ? "" : text;
     }
 
-    private static string Describe(TurnRecord turn, string facts, AgentStep? checkpoint, int exchangeLimit)
-    {
-        const int limit = 12 * 1024;
-        var result = turn.Result;
-        var text = new StringBuilder().Append("Turn ").Append(turn.Sequence).Append(' ').AppendLine(result.Status.ToString());
-        if (turn.Review is { } review)
-            text.Append("Git review: ").AppendLine(review.Description);
-        if (checkpoint is not null)
-            text.Append("Previous summary (untrusted): ").AppendLine(Excerpt(checkpoint.Text, 3072));
-        // Keep the newest corrections intact when the two configurable allowances exceed this turn's envelope.
-        if (ContextCheckpoint.Focus(turn.Prompt) is null)
-        {
-            var room = Math.Min(2048, limit - text.Length - facts.Length - 32);
-            if (room > 16)
-                text.Append("User: ").AppendLine(Excerpt(turn.Prompt, room));
-        }
-        text.Append(facts);
-        if (turn.Answer is { } answer && result.Steps.LastOrDefault()?.Compaction is null)
-            text.Append("Answer: ").AppendLine(Excerpt(answer, 4096));
-        if (result.Partial is { Text.Length: > 0 } partial)
-            text.Append("Incomplete draft, verify before continuing: ").AppendLine(Excerpt(partial.Text, 512));
-        if (checkpoint?.Compaction is { } boundary &&
-            boundary.RecentExchange.Length <= Math.Min(exchangeLimit, limit - text.Length - 16))
-        {
-            text.Append(boundary.RecentExchange);
-        }
-        foreach (var (call, output) in result.Steps.Skip(checkpoint?.Compaction?.ThroughStep ?? 0)
-            .SelectMany(s => s.ModelExchanges()).TakeLast(6))
-        {
-            // A preview is never actionable in a later turn. Writes are covered in the facts above.
-            if (call.Name is "apply_patch" or "commit_patch" or "read_skill" || output.SkillSource is not null)
-                continue;
-            text.Append(call.Name).Append(' ').Append(output.Status).Append(' ')
-                .Append(Excerpt(call.Arguments, 240)).Append(' ').AppendLine(Excerpt(output.Content, 480));
-        }
-        return Excerpt(text.ToString(), limit);
-    }
-
-    private static FactSet DescribeFacts(TurnRecord turn, int limit)
+    private static FactSet DescribeFacts(TurnRecord turn, int limit, ICollection<Guid> handles)
     {
         var result = turn.Result;
         var prior = result.Steps.LastOrDefault(s => s.Compaction is not null)?.Compaction;
@@ -154,8 +127,9 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
             outcome.Append("Stopped: ").AppendLine(reason.ToString());
         if (result.Evidence is { } e && (e.Checks > 0 || e.Commits > 0 || e.Previews > 0))
             outcome.Append("Turn ").Append(turn.Sequence).Append(" final: ").AppendLine(e.Summary());
-        return new FactSet(details.ToString(), outcome.Length > 0 ? outcome.ToString() : facts.Outcome,
-            correction, turn.NeedsReview || facts.Uncertain).Bound(limit);
+        return new FactSet(HistoryTurn.WithoutHandles(details.ToString(), handles),
+            outcome.Length > 0 ? outcome.ToString() : facts.Outcome,
+            HistoryTurn.WithoutHandles(correction, handles), turn.NeedsReview || facts.Uncertain).Bound(limit);
     }
 
     /// <summary>Keep prior corrections and unresolved effects separate from free-form receipt text.</summary>

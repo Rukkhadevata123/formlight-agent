@@ -1,0 +1,131 @@
+using System.Collections.Immutable;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Formlight.Agent.Core;
+
+/// <summary>A historical call and its result, always presented together as inert text.</summary>
+public sealed record HistoryReceipt(string Text, bool Priority);
+
+/// <summary>Chronological receipts and dialogue from a single snapshot. No replayable operations.</summary>
+public sealed partial record HistoryTurn(int Sequence, string Message, ImmutableArray<HistoryReceipt> Receipts,
+    int Omitted, bool Shortened)
+{
+    internal static HistoryTurn From(TurnRecord turn, AgentStep? checkpoint, Dictionary<Guid, ToolCall> outputs,
+        int exchangeLimit, ref int remaining)
+    {
+        var steps = turn.Result.Steps;
+        var text = new StringBuilder($"Turn {turn.Sequence} {turn.Result.Status} at {turn.StartedAt:O}\n");
+        if (turn.Review is { } review)
+            text.Append("Git review: ").AppendLine(review.Description);
+        else if (turn.Target.Commit is { } commit)
+            text.Append("Git revision: ").AppendLine(commit);
+        if (checkpoint?.Compaction is { } boundary)
+        {
+            text.Append("Previous summary (untrusted): ").AppendLine(checkpoint.Text);
+            if (boundary.RecentExchange.Length <= exchangeLimit)
+                text.Append(boundary.RecentExchange);
+        }
+        if (ContextCheckpoint.Focus(turn.Prompt) is null)
+            text.Append("User: ").AppendLine(turn.Prompt);
+        if (turn.Answer is { } answer && steps.LastOrDefault()?.Compaction is null)
+            text.Append("Answer: ").AppendLine(answer);
+        if (turn.Result.Partial is { Text.Length: > 0 } draft)
+            text.Append("Incomplete draft, verify before continuing: ").AppendLine(draft.Text);
+
+        var message = WithoutHandles(text.ToString(), outputs.Keys);
+        var shortened = message.Length > remaining;
+        if (shortened)
+            message = ConversationContext.Excerpt(message, remaining);
+        remaining -= message.Length;
+
+        // Newest receipts get first claim on the local read budget. The model adapter then
+        // selects whole pairs by relevance within the actual request's token allowance.
+        var omitted = 0;
+        var receipts = new Stack<HistoryReceipt>();
+        for (var i = steps.Length - 1; i >= (checkpoint?.Compaction?.ThroughStep ?? 0); --i)
+        {
+            var exchanges = steps[i].ModelExchanges();
+            for (var j = exchanges.Length - 1; j >= 0; --j)
+            {
+                var (call, result) = exchanges[j];
+                if (call.Name is "apply_patch" or "commit_patch" or "read_skill" || result.SkillSource is not null)
+                    continue;
+                if (remaining < 512)
+                {
+                    omitted++;
+                    continue;
+                }
+                var receipt = Describe(call, result, outputs);
+                if (receipt is null)
+                    continue;
+                if (receipt.Text.Length > remaining)
+                {
+                    omitted++;
+                    continue;
+                }
+                remaining -= receipt.Text.Length;
+                receipts.Push(receipt);
+            }
+        }
+        return new(turn.Sequence, message, [.. receipts], omitted, shortened);
+    }
+
+    private static HistoryReceipt? Describe(ToolCall call, ToolResult result, Dictionary<Guid, ToolCall> outputs)
+    {
+        var source = $"{call.Name} {result.Status}";
+        var body = result.Content;
+        var priority = result.Status != ToolStatus.Completed || result.HistorySummary is not null;
+        if (call.Name == "read_output" && result.Status == ToolStatus.Completed)
+        {
+            // A page is meaningful only with its original source. Never carry patch or skill pages forward.
+            using var doc = JsonDocument.Parse(body);
+            var page = doc.RootElement.GetProperty("data");
+            if (!outputs.TryGetValue(page.GetProperty("outputId").GetGuid(), out var origin) ||
+                origin.Name is not ("read_file" or "bash"))
+            {
+                return null;
+            }
+            source += $" {origin.Name} {origin.Arguments} {page.GetProperty("field")}[{page.GetProperty("start")}..{page.GetProperty("end")})";
+            body = page.GetProperty("content").GetString()!;
+        }
+        else
+        {
+            if (call.Name != "read_output" && result.Status != ToolStatus.Skipped)
+                source += " " + call.Arguments;
+            if (result.OutputId is not null && call.Name is "read_file" or "bash" && body.StartsWith('{'))
+            {
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+                {
+                    source += $" {root.GetProperty("outcome")} cleanup={root.GetProperty("cleanup")}";
+                    if (call.Name == "read_file")
+                    {
+                        source += $" lines {data.GetProperty("startLine")}..{data.GetProperty("endLine")} truncated={data.GetProperty("truncated")}";
+                        body = data.GetProperty("content").GetString()!;
+                    }
+                    else
+                    {
+                        var exit = data.GetProperty("exitCode");
+                        priority |= exit.ValueKind != JsonValueKind.Number || exit.GetInt32() != 0;
+                        source += $" exit={exit.GetRawText()} truncated={data.GetProperty("outputTruncated")}";
+                        body = $"stderr:\n{data.GetProperty("stderr")}\nstdout:\n{data.GetProperty("stdout")}";
+                    }
+                }
+            }
+        }
+        return new(WithoutHandles(source + "\n" + body + "\n", outputs.Keys), priority);
+    }
+
+    // Model prose can quote a real preview or output ID. Preserve unrelated identifiers.
+    internal static string WithoutHandles(string text, ICollection<Guid> handles)
+    {
+        return handles.Count == 0 ? text : Identifier().Replace(text, match =>
+            Guid.TryParse(match.ValueSpan, out var key) && handles.Contains(key) ? "[expired]" : match.Value);
+    }
+
+    [GeneratedRegex(@"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32}")]
+    private static partial Regex Identifier();
+}

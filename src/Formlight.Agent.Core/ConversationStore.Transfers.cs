@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace Formlight.Agent.Core;
 
 /// <summary>A published position, including the expected identity of the selected turn.</summary>
@@ -112,21 +110,11 @@ public sealed partial class ConversationStore
             // Delivered corrections survive as prose. Pending corrections and follow-ups carry no authority.
             var prompt = string.Join("\n\n", source.Instructions.Where(i => i.RequestNumber <= source.Result.Steps.Length)
                 .Select(i => i.Text).Prepend(source.Prompt));
-            return new(id, Guid.NewGuid(), source.Sequence, DateTimeOffset.UtcNow, selected.Target, WithoutPreviews(prompt), false, null, [],
+            return new(id, Guid.NewGuid(), source.Sequence, DateTimeOffset.UtcNow, selected.Target, HistoryTurn.WithoutHandles(prompt, previews), false, null, [],
                 new(source.Result.Status, 0, []), source.Model)
             {
-                Inherited = new(source.Location, source.Answer is { } answer ? WithoutPreviews(answer) : null)
+                Inherited = new(source.Location, source.Answer is { } answer ? HistoryTurn.WithoutHandles(answer, previews) : null)
             };
         }
-
-        string WithoutPreviews(string text)
-        {
-            // A model may have quoted a real preview ID in prose. Keep unrelated identifiers intact.
-            return previews.Count == 0 ? text : Identifier().Replace(text, match =>
-                Guid.TryParse(match.ValueSpan, out var key) && previews.Contains(key) ? "[preview omitted]" : match.Value);
-        }
     }
-
-    [GeneratedRegex(@"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32}")]
-    private static partial Regex Identifier();
 }

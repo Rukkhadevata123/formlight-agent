@@ -138,7 +138,7 @@ internal static class ConversationChecks
         using var next = store.Begin(Target, "Follow up", resume: conversation);
         var follow = new RecordingModel([new TextDelta("OK"), new ResponseCompleted()]);
         await new AgentLoop(follow, []).RunAsync(next);
-        var context = follow.Requests.Single().Context.Recent;
+        var context = follow.Requests.Single().Context.Facts;
         Expect(context.Contains("delivery unconfirmed", StringComparison.Ordinal) &&
             context.Contains("reserved-note", StringComparison.Ordinal) && !context.Contains("🌅", StringComparison.Ordinal),
             "A reserved correction was treated as delivered or an unsent follow-up was included.");
@@ -176,18 +176,65 @@ internal static class ConversationChecks
         using var next = store.Begin(Target, "Continue", resume: id, policy: new(FactChars: 512));
         var follow = new RecordingModel([new TextDelta("Done"), new ResponseCompleted()]);
         await new AgentLoop(follow, []).RunAsync(next);
-        var prior = follow.Requests.Single().Context.Recent;
+        var context = follow.Requests.Single().Context;
+        var prior = context.Turns[0].Message + context.Facts;
         Expect(prior.Contains("keep-correction", StringComparison.Ordinal) && prior.Contains("partial reply", StringComparison.Ordinal)
             && !prior.Contains("discard", StringComparison.Ordinal) && !prior.Contains("never-delivered", StringComparison.Ordinal),
             "Interrupted steering lost context or repeated an unsent instruction.");
+    }
+
+    internal static async Task ResumeEvidence(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        var path = Path.Combine(files.First, "source.cs");
+        File.WriteAllText(path, new string('x', 1400) + " EARLY-LINE\n");
+        Guid id;
+        Guid output;
+        using (var prior = new ConversationStore(files.History).Begin(session.Target, "Inspect the failing test."))
+        {
+            id = prior.Snapshot.ConversationId;
+            var reads = Enumerable.Range(1, 7).SelectMany(i => Call($"r{i}", """{"path":"guide.txt"}"""));
+            var seed = new RecordingModel(
+                [.. Call("first", """{"path":"source.cs","start_line":1}"""), .. reads, new ResponseCompleted()],
+                [new TextDelta("Unfinished report")]);
+            var loop = new AgentLoop(seed, WorkspaceTools.Create(session));
+            loop.Progress += (_, text) =>
+            {
+                if (text is not null)
+                    prior.Cancel(prior.Snapshot.TurnId);
+            };
+            Expect(prior.Steer(prior.Snapshot.TurnId, "ONLY-REVIEW"), "Missing review constraint.");
+            var result = await loop.RunAsync(prior, token);
+            Expect(result.Status == TurnStatus.Cancelled && result.Steps[0].Exchanges.Length == 8, "Missing cancelled batch.");
+            output = result.Steps[0].Exchanges[0].Result.OutputId!.Value;
+        }
+
+        File.WriteAllText(path, "NEW-CONTENT");
+        var service = new ResponseFixture(ToolStream("verify", "read_file", """{"path":"source.cs"}"""), Answer("Done."));
+        using var http = new HttpClient(service);
+        using var next = new ConversationStore(files.History).Begin(session.Target, "Continue", resume: id);
+        var resumed = await new AgentLoop(Client(http), WorkspaceTools.Create(session)).RunAsync(next, token);
+        var body = service.Requests[0].GetProperty("input").GetRawText();
+        var part = resumed.Diagnostics!.Requests[0].Input!.Parts.Single(p => p.Source == InputSource.History);
+        Console.WriteLine($"Resumed history: {part.Tokens} tokens, early line: {body.Contains("EARLY-LINE", StringComparison.Ordinal)}.");
+        Expect(body.Contains("EARLY-LINE", StringComparison.Ordinal) && body.Contains("source.cs", StringComparison.Ordinal)
+            && body.Contains("ONLY-REVIEW", StringComparison.Ordinal) && body.Contains("Incomplete draft", StringComparison.Ordinal)
+            && body.Contains("Unfinished report", StringComparison.Ordinal) && body.Contains("recheck", StringComparison.Ordinal)
+            && !body.Contains("NEW-CONTENT", StringComparison.Ordinal) && !body.Contains(output.ToString(), StringComparison.Ordinal)
+            && LastOutput(service.Requests[1].GetProperty("input")).Contains("NEW-CONTENT", StringComparison.Ordinal)
+            && resumed.Steps[0].Exchanges.Length == 1,
+            "Lost the earlier read, treated an old snapshot as current or leaked a handle.");
     }
 
     internal static async Task UnconfirmedCancellation()
     {
         using var files = new WorkspaceFixture();
         var store = new ConversationStore(files.History);
-        using var turn = store.Begin(Target, "Write once", editing: true);
+        using var turn = store.Begin(Target, "Write once" + string.Concat(Enumerable.Repeat(" prior", 3000)), editing: true);
         var id = turn.Snapshot.TurnId;
+        Expect(turn.Steer(id, "VERIFY-ONLY"), "Lost correction.");
         var fake = new RecordingModel([.. Call("write", "{}", "write"), new ResponseCompleted()]);
         var result = await new AgentLoop(fake, [new CancelDuringWrite(turn)]).RunAsync(turn);
         Expect(result is { Status: TurnStatus.Interrupted, StopReason: StopReason.User } &&
@@ -201,6 +248,13 @@ internal static class ConversationChecks
         var facts = model.Requests.Single().Context.Facts;
         Expect(facts.Length <= 512 && facts.Contains("Do not replay", StringComparison.Ordinal) &&
             !facts.Contains("waiting", StringComparison.Ordinal), "Unconfirmed effects or unsent follow-up misrepresented.");
+        var service = new ResponseFixture(Answer("Check the file."));
+        using var http = new HttpClient(service);
+        var request = model.Requests.Single() with { Policy = new(AutoCompact: false, FactChars: 512) };
+        await foreach (var _ in Client(http, 1024).StreamAsync(request, CancellationToken.None)) { }
+        var body = service.Requests.Single().GetProperty("input").GetRawText();
+        Expect(body.Contains("VERIFY-ONLY", StringComparison.Ordinal) && body.Contains("Do not replay", StringComparison.Ordinal)
+            && !body.Contains("waiting", StringComparison.Ordinal), "A small window lost safety facts or included queued text.");
     }
 
     private sealed class CancelDuringWrite(ConversationTurn turn) : IAgentTool
@@ -222,33 +276,55 @@ internal static class ConversationChecks
         using var files = new WorkspaceFixture();
         var store = new ConversationStore(files.History);
         Guid? id = null;
-        var answer = new string('x', 20000);
-        for (var number = 1; number <= 10; number++)
+        var answer = string.Concat(Enumerable.Repeat(" evidence", 2200)) + " ANSWER-END";
+        const int count = 34;
+        for (var number = 1; number <= count; number++)
         {
             using var current = store.Begin(Target, $"question-{number}.", resume: id);
             id = current.Snapshot.ConversationId;
             var model = new RecordingModel([new TextDelta(answer), new ResponseCompleted()]);
             var result = await new AgentLoop(model, []).RunAsync(current);
             var request = model.Requests.Single();
-            Expect(result.Status == TurnStatus.Completed && request.Context.Recent.Length <= 12 * 1024 &&
-                (number == 1 || request.Context.Recent.Contains($"question-{number - 1}.", StringComparison.Ordinal)),
+            Expect(result.Status == TurnStatus.Completed && request.Context.Turns.Length == Math.Min(32, number - 1) &&
+                (number == 1 || request.Context.Turns[0].Message.Contains($"question-{number - 1}.", StringComparison.Ordinal)),
                 "Context exceeded its budget or skipped recent messages.");
-            if (number == 10)
-                Expect(!request.Context.Recent.Contains("question-1.", StringComparison.Ordinal), "Unexpected old context.");
+            if (number == count)
+                Expect(request.Context.FirstTurn == 2, "Read past the history admission limit.");
         }
 
         var saved = store.Recent(id!.Value).ToArray();
-        Expect(saved.Length == 10 && saved.All(t => t.Result.Steps.Single().Text == answer),
+        Expect(saved.Length == count && saved.All(t => t.Result.Steps.Single().Text == answer),
             "Shortening model context changed the durable history.");
+        foreach (var limit in new[] { 4096, 272000 })
+        {
+            using var next = store.Begin(Target, "Continue", resume: id, policy: new(AutoCompact: false));
+            var service = new ResponseFixture(Answer("Done."));
+            using var http = new HttpClient(service);
+            var loop = new AgentLoop(Client(http, limit), [])
+            {
+                Attachments = [new TurnAttachment.Source("source.cs", string.Concat(Enumerable.Repeat(" selected", 2000)))],
+                Guidance = [new("project", "PROJECT-RULE")]
+            };
+            var result = await loop.RunAsync(next);
+            var prepared = result.Diagnostics!.Requests.Single().Input!;
+            var sent = service.Requests.Single().GetProperty("input").GetRawText();
+            var part = prepared.Parts.Single(p => p.Source == InputSource.History);
+            Expect(prepared.EstimatedTokens <= limit && part.Tokens > 0 && sent.Contains("question-34.", StringComparison.Ordinal)
+                && sent.Contains("PROJECT-RULE", StringComparison.Ordinal) && sent.Contains("selected", StringComparison.Ordinal)
+                && !sent.Contains("question-1.", StringComparison.Ordinal) &&
+                sent.Contains("ANSWER-END", StringComparison.Ordinal) == (limit > 4096) &&
+                part.Note!.Contains("缩短", StringComparison.Ordinal) == (limit == 4096),
+                $"Wrong historical selection at {limit}: {part.Note}");
+        }
         var directory = Directory.GetDirectories(files.History).Single();
-        File.WriteAllText(Path.Combine(directory, "00000010.json"), "{");
+        File.WriteAllText(Path.Combine(directory, $"{count + 2:D8}.json"), "{");
         try
         {
             using var unexpected = store.Begin(Target, "corrupt", resume: id);
             throw new InvalidOperationException("Accepted corrupt history.");
         }
         catch (JsonException) { }
-        Expect(Directory.GetFiles(directory, "*.json").Length == 10, "Corrupt history was silently replaced.");
+        Expect(Directory.GetFiles(directory, "*.json").Length == count + 2, "Corrupt history was silently replaced.");
     }
 
     internal static async Task CrashProbe()
@@ -314,8 +390,8 @@ internal static class ConversationChecks
         var result = await new AgentLoop(model, []).RunAsync(next, token);
         var request = model.Requests.Single();
         Expect(result.Status == TurnStatus.Completed && request.History.IsEmpty && request.Continuation is null &&
-            request.Context.Recent.Contains("Uncertain", StringComparison.Ordinal) &&
-            !request.Context.Recent.Contains("never-auto-send", StringComparison.Ordinal) &&
+            request.Context.Facts.Contains("Uncertain", StringComparison.Ordinal) &&
+            !request.Context.Turns[0].Message.Contains("never-auto-send", StringComparison.Ordinal) &&
             store.Recent(id).Select(r => r.Sequence).SequenceEqual([2, 1]) &&
             File.ReadAllText(Path.Combine(files.Home, "once.txt")) == "x", "Recovered state was replayed or lost.");
         next.Dispose();

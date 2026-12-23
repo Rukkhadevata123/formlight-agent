@@ -71,7 +71,7 @@ public static class InputTokenEstimate
 
     // Include schemas and private items. Exclude wire escaping and options such as max_output_tokens.
     internal static RequestPrepared? MeasureWithinLimit(BinaryData request, int limit, InputPart[] sources,
-        string? recordingKey, CancellationToken token, bool privateInstructions)
+        string? recordingKey, CancellationToken token, bool privateInstructions, ReadOnlySpan<InputPart> prefix)
     {
         using var document = JsonDocument.Parse(request.ToMemory());
         var remaining = limit;
@@ -88,11 +88,20 @@ public static class InputTokenEstimate
             {
                 if (field.Value.GetArrayLength() != sources.Length)
                     throw new InvalidDataException("Request item count differs from the input layout.");
+                foreach (var previous in prefix)
+                {
+                    remaining -= previous.Tokens;
+                    if (remaining < 0)
+                        return null;
+                    if (previous.Source == InputSource.Evidence)
+                        outputs += previous.Tokens;
+                    parts.Add(previous);
+                }
                 var index = 0;
                 foreach (var item in field.Value.EnumerateArray())
                 {
                     var start = remaining;
-                    if (index == 0)
+                    if (index == 0 && prefix.IsEmpty)
                         remaining--; // input array envelope
                     var source = sources[index++];
                     if (source.Source == InputSource.Image)

@@ -574,6 +574,8 @@ textarea:focus { outline: none; }
 .input-budget progress { width: 100%; display: block; margin: 7px 0; height: 6px; border: 0; border-radius: 6px; background: var(--line); accent-color: var(--hot); }
 .input-budget progress::-webkit-progress-bar { border-radius: 6px; background: var(--line); }
 .input-budget progress::-webkit-progress-value { border-radius: 6px; background: var(--hot); transition: width .25s; }
+/* Avoid filtering the entire conversation behind a long, scrolling diagnostic report. */
+.shade:has(+ .request-panel) { backdrop-filter: none; background: light-dark(#20180859, #090a1099); }
 .request-panel { width: min(560px, 100% - 22px); overflow-wrap: anywhere; }
 .request-panel > section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .request-panel h3 { margin: 0 0 9px; }

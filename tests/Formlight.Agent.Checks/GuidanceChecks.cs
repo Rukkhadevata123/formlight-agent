@@ -103,12 +103,12 @@ internal static class GuidanceChecks
             !requests[2].Contains("GLOBAL-BODY", StringComparison.Ordinal) &&
             requests[3].Contains("GLOBAL-BODY", StringComparison.Ordinal), "Wrong disclosure boundary.");
         var initial = service.Requests[0];
-        var prefix = initial.GetProperty("input").EnumerateArray().SkipLast(1).Select(i => i.GetRawText()).ToArray();
+        var prefix = InputWithoutBudget(initial).ToArray();
         Expect(prefix.Any(item => item.Contains("build (project)", StringComparison.Ordinal)) &&
             !prefix.Any(item => item.Contains("project/", StringComparison.Ordinal) || item.Contains("global/", StringComparison.Ordinal)),
             "Rule or skill labels look like workspace paths.");
-        Expect(service.Requests.Skip(1).All(r => r.GetProperty("input").EnumerateArray().Take(prefix.Length)
-            .Select(i => i.GetRawText()).SequenceEqual(prefix)), "Guidance or task prefix changed after a skill read.");
+        Expect(service.Requests.Skip(1).All(r => InputWithoutBudget(r).Take(prefix.Length).SequenceEqual(prefix)),
+            "Guidance or task prefix changed after a skill read.");
         Expect(initial.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
             .SequenceEqual([.. WorkspaceFixture.AskTools, "read_skill"]) &&
             initial.GetProperty("input")[1].GetProperty("role").ValueEquals("user") &&

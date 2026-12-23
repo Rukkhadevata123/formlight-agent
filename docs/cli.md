@@ -119,7 +119,9 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording 
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording CONVERSATION_ID TURN_ID --delete
 ```
 
-`recording` 每次请求输出一行 JSON。查看 `input.parts` 和 `excerpts` 对照输入来源与脱敏片段，`index` 从零开始。调用事件中的 `slot` 从 1 开始，在每次请求内配对调用和回执。普通文本和响应结束事件使用 0。`Matched` 表示事件顺序与已接收的调用一致，`Interrupted` 表示流未正常结束，`Mismatch` 表示结果配对异常。工具参数使用占位内容回放，实际命令是否成功仍看原回执。
+`recording` 每次请求输出一行 JSON。查看 `input.parts` 和 `excerpts` 对照输入来源与脱敏片段，`index` 从零开始。调用事件中的 `slot` 从 1 开始，在每次请求内配对调用和回执。普通文本和响应结束事件使用 0。
+
+`Matched` 表示事件顺序、序号、工具名和状态匹配。`Interrupted` 表示流缺少结束事件，`Incomplete` 表示收到未完成或失败事件，`Mismatch` 表示调用与回执配对异常。回放用占位参数，不比对工具结果正文。同名、同状态的回执互换也可能匹配，实际执行结果仍看原回执。
 
 回放与删除无需密钥或运行中的模型服务。`--delete` 仅移除本轮录制，保留对话与工具记录。已导出的副本需要单独处理。录制范围与限制见[网页说明](usage.md#录制与回放)。
 

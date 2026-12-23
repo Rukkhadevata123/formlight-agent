@@ -82,6 +82,11 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
         return new(http, new("https://provider.invalid/api"), "dummy-fixture", model, maxOutputTokens, maxInputTokens: maxInputTokens);
     }
 
+    internal static IEnumerable<string> InputWithoutBudget(JsonElement request)
+    {
+        return request.GetProperty("input").EnumerateArray().SkipLast(1).Select(item => item.GetRawText());
+    }
+
     internal static string Guidance(JsonElement request)
     {
         var last = request.GetProperty("input").EnumerateArray().Last();

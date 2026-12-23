@@ -125,8 +125,7 @@ internal static class ResponsesChecks
         {
             var stable = body.GetProperty("instructions").GetString()!;
             var budget = Guidance(body);
-            var context = body.GetProperty("tools").GetRawText() +
-                string.Concat(body.GetProperty("input").EnumerateArray().SkipLast(1).Select(i => i.GetRawText()));
+            var context = body.GetProperty("tools").GetRawText() + string.Concat(InputWithoutBudget(body));
             return tail ? stable + context + budget : stable + budget + context;
         }
         int Shared(bool tail)
@@ -175,6 +174,27 @@ internal static class ResponsesChecks
         var next = await loop.RunAsync("new question");
         Expect(next.Status == TurnStatus.Completed && fixture.Requests[3].GetProperty("input").GetArrayLength() == 2,
             "A new turn inherited provider state.");
+
+        await CompareContinuationAsync(first, second, fixture, turn);
+    }
+
+    // Recording inspects the full SDK payload. Ordinary continuation can reuse counts for unchanged items.
+    private static async Task CompareContinuationAsync(string first, string second, ResponseFixture fixture, TurnResult turn)
+    {
+        var live = new ResponseFixture(first, second, Answer("查阅完成。"));
+        using var liveHttp = new HttpClient(live);
+        var plain = await Loop(liveHttp, new RecordingReader(), "chosen-model").RunAsync("question");
+        Expect(plain.Status == TurnStatus.Completed && live.Requests.Count == 3, "Ordinary continuation failed.");
+        foreach (var (i, body) in live.Requests.Index())
+        {
+            var measured = plain.Diagnostics!.Requests[i].Input!;
+            var recorded = turn.Diagnostics!.Requests[i].Input!;
+            Expect(InputWithoutBudget(body).SequenceEqual(InputWithoutBudget(fixture.Requests[i])) &&
+                measured.ToolOutputs == recorded.ToolOutputs && measured.EstimatedTokens == measured.Parts.Sum(p => p.Tokens) &&
+                measured.Parts.Where(p => p.Source != InputSource.Budget)
+                    .SequenceEqual(recorded.Parts.Where(p => p.Source != InputSource.Budget)),
+                "Continuation changed the payload or its per-item accounting.");
+        }
     }
 
     internal static async Task RequestMeasurements()

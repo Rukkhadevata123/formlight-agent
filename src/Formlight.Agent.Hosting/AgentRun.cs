@@ -23,7 +23,7 @@ public sealed class AgentRun : IDisposable
     /// <summary>Resolve conventions once against this session, without changing the selected provider or tool grants.</summary>
     public static async Task<AgentRun> CreateAsync(AgentHome home, ProviderCatalog providers, IWorkspaceSession session,
         TurnRequest request, (IModelClient Model, OutputRedactor Redact, int MaxRequests) provider, CancellationToken token,
-        Func<TurnRecord, OutputRedactor, JobTools>? bindJobs = null)
+        Func<TurnRecord, OutputRedactor, JobTools?>? bindJobs = null, Action<TurnRecord>? published = null)
     {
         token.ThrowIfCancellationRequested();
         if (SideQuestion.Parse(request.Prompt) is not null)
@@ -38,6 +38,7 @@ public sealed class AgentRun : IDisposable
             request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)]);
         try
         {
+            published?.Invoke(turn.Snapshot);
             var guidance = new TurnGuidance(providers, session, provider.Redact, policy);
             if (ContextCheckpoint.Focus(request.Prompt) is null)
                 await guidance.LoadAsync(token);

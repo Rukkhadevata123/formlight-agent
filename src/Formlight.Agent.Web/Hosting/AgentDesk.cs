@@ -83,6 +83,7 @@ internal sealed class AgentDesk : IAsyncDisposable
     private readonly HttpClient _http;
     private readonly CancellationTokenSource _shutdown;
     private readonly ILogger<AgentDesk> _log;
+    private readonly Func<TurnRecord, OutputRedactor, WorkspaceSlot.Lease, JobTools?> _bindJobs;
 
     internal WebOptions Options { get; }
     internal ProviderCatalog Providers { get; }
@@ -94,7 +95,8 @@ internal sealed class AgentDesk : IAsyncDisposable
     internal DeskUpdates Updates { get; } = new();
     internal BackgroundJobs Jobs { get; }
 
-    internal AgentDesk(WebOptions options, HttpMessageHandler handler, IHostApplicationLifetime lifetime, ILogger<AgentDesk> log)
+    internal AgentDesk(WebOptions options, HttpMessageHandler handler, IHostApplicationLifetime lifetime, ILogger<AgentDesk> log,
+        Func<TurnRecord, OutputRedactor, WorkspaceSlot.Lease, JobTools?>? bindJobs = null)
     {
         Options = options;
         _log = log;
@@ -122,6 +124,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromDays(1) };
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
         Jobs = new(options.Conversations, Updates, _shutdown.Token, _log);
+        _bindJobs = bindJobs ?? Jobs.Bind;
     }
 
     internal async Task<Checkout> RegisterAsync(Checkout preview, CancellationToken token)
@@ -248,7 +251,30 @@ internal sealed class AgentDesk : IAsyncDisposable
         Updates.Signal();
     }
 
-    internal void Delete(ConversationSummary expected)
+    private long _memoryVersion;
+    internal long MemoryVersion => Interlocked.Read(ref _memoryVersion);
+
+    internal void Remember(TurnLocation source, MemoryScope scope, string text)
+    {
+        lock (_history)
+            _store.Remember(source, scope, text);
+        MemoriesChanged();
+    }
+
+    internal void ForgetMemory(Guid conversation, Guid note)
+    {
+        lock (_history)
+            _store.Forget(conversation, note);
+        MemoriesChanged();
+    }
+
+    private void MemoriesChanged()
+    {
+        Interlocked.Increment(ref _memoryVersion);
+        Updates.Signal();
+    }
+
+    internal void Delete(ConversationSummary expected, ReadOnlySpan<SavedMemory> notes = default)
     {
         lock (_history)
         {
@@ -258,12 +284,12 @@ internal sealed class AgentDesk : IAsyncDisposable
                     throw new InvalidDataException("对话正在运行或已更新，请重新确认。");
                 if (Jobs.HasActive(current.Id))
                     throw new InvalidDataException("后台任务仍在运行，请先停止任务或等待完成。");
-                _store.Delete(current.Id, current.LastTurn);
+                _store.Delete(current.Id, current.LastTurn, notes);
                 _threads.Remove(current.Id);
             }
+            MemoriesChanged();
             Jobs.Delete(expected.Id);
         }
-        Updates.Signal();
     }
 
     internal bool Interrupt(Guid conversation, Guid expected, string? instruction)
@@ -358,6 +384,7 @@ internal sealed class AgentDesk : IAsyncDisposable
             var lease = await workspace.Slot.AcquireAsync(token);
             IWorkspaceSession? session = null;
             AgentRun? agent = null;
+            TurnRecord? published = null;
             try
             {
                 session = await lease.Host.OpenAsync(input.Project, "main", cancellationToken: token);
@@ -368,7 +395,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                     input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
                     Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs);
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
-                    (turn, filter) => Jobs.Bind(turn, filter, lease));
+                    (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn);
                 var entry = Describe(agent.Turn.Snapshot, true);
                 var run = new Running(agent, input.Provider, workspace);
                 lock (_gate)
@@ -383,10 +410,18 @@ internal sealed class AgentDesk : IAsyncDisposable
             catch
             {
                 agent?.Dispose();
-                await using (lease)
+                try
                 {
-                    if (session is not null)
-                        await session.DisposeAsync();
+                    await using (lease)
+                    {
+                        if (session is not null)
+                            await session.DisposeAsync();
+                    }
+                }
+                finally
+                {
+                    if (published is not null)
+                        RecoverAdmission(published, predecessor);
                 }
                 throw;
             }
@@ -395,6 +430,22 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             _admission.Release();
         }
+    }
+
+    private void RecoverAdmission(TurnRecord record, Running? predecessor)
+    {
+        // Begin already advanced the durable sequence. Even a queued successor can fail before RunAsync.
+        var id = record.ConversationId;
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (predecessor is not null)
+                    _active.Remove(id);
+                _threads[id] = Describe(record, false) with { Error = "初始化未完成，请检查配置后重新发送。" };
+            }
+        }
+        Updates.Signal();
     }
 
     private async Task ExecuteAsync(Guid id, Running run, IWorkspaceSession session, WorkspaceSlot.Lease lease)
@@ -446,6 +497,8 @@ internal sealed class AgentDesk : IAsyncDisposable
         }
         lock (_gate)
         {
+            if (_active.GetValueOrDefault(id) != run)
+                return;
             _active.Remove(id);
             _threads[id] = _threads[id] with { Active = false, Error = failure };
         }

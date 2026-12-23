@@ -44,7 +44,7 @@ internal static class DeskFixture
         catch (InvalidDataException) { }
     }
 
-    private sealed class Lifetime : IHostApplicationLifetime
+    internal sealed class Lifetime : IHostApplicationLifetime
     {
         public CancellationToken ApplicationStarted => default;
         public CancellationToken ApplicationStopping => default;

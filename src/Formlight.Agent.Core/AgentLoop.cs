@@ -255,18 +255,20 @@ public sealed class AgentLoop
             {
                 var call = step.Exchanges[i].Call;
                 var run = batch.Operations[i];
+                var mayWrite = _tools[call.Name].Definition.MayWrite;
                 if (turn is not null)
                 {
                     var pending = new ToolExchange(call, new(ToolStatus.Uncertain, "Dispatch recorded without a confirmed result."));
-                    activity.Move(RequestPhase.Saving);
-                    if (!turn.TryDispatch(history.Add(step with { Exchanges = step.Exchanges.SetItem(i, pending) })))
+                    if (mayWrite)
+                        activity.Move(RequestPhase.Saving);
+                    if (!turn.TryDispatch(history.Add(step with { Exchanges = step.Exchanges.SetItem(i, pending) }), mayWrite))
                         break;
                     Progress?.Invoke(number, null);
                 }
                 measurements.Dispatch();
                 activity.Move(RequestPhase.Executing);
                 var started = Stopwatch.GetTimestamp();
-                var result = await InvokeAsync(run, call, _tools[call.Name].Definition.MayWrite, cancellationToken);
+                var result = await InvokeAsync(run, call, mayWrite, cancellationToken);
                 if (cancellationToken.IsCancellationRequested)
                     activity.Move(RequestPhase.Cancelling);
                 var completed = new ToolExchange(call, result) { DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds };

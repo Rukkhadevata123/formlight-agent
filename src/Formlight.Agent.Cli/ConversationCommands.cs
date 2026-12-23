@@ -49,7 +49,8 @@ internal static class ConversationCommands
                         return 0;
                     case ["memories", _]:
                         var target = store.At(id, 1).Target;
-                        output.WriteLine(JsonSerializer.Serialize(store.Memories(id, target), JsonSerializerOptions.Web));
+                        var notes = store.Memories(id, target, () => error.WriteLine("Skipped an unverifiable memory file."));
+                        output.WriteLine(JsonSerializer.Serialize(notes, JsonSerializerOptions.Web));
                         return 0;
                     case ["forget", _, var note] when Guid.TryParse(note, out var key):
                         store.Forget(id, key);

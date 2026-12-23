@@ -145,7 +145,7 @@ internal static class ConversationChecks
             {
                 Expect(turn.Steer(current, "discard") && turn.Withdraw(current, turn.Snapshot.Instructions.Single().Id) == "discard" &&
                     turn.Steer(current, "keep-correction"), "Steering withdrawal failed.");
-                return Task.FromResult(new ToolResult(ToolStatus.Completed, "evidence"));
+                return Task.FromResult(new ToolResult(ToolStatus.Completed, "evidence") { HistorySummary = new string('z', 720) });
             });
             var model = new RecordingModel([.. Call("first", """{"path":"file"}"""), new ResponseCompleted()],
                 [new TextDelta("partial reply"), new CallStarted("never", "read_file")]);
@@ -161,7 +161,7 @@ internal static class ConversationChecks
             Expect(result is { Status: TurnStatus.Cancelled, StopReason: StopReason.User, Partial.Text: "partial reply", Steps.Length: 1 },
                 $"Expected user cancellation with the draft and one completed step, got {result.Status} ({result.StopReason}).");
         }
-        using var next = store.Begin(Target, "Continue", resume: id);
+        using var next = store.Begin(Target, "Continue", resume: id, policy: new(FactChars: 512));
         var follow = new RecordingModel([new TextDelta("Done"), new ResponseCompleted()]);
         await new AgentLoop(follow, []).RunAsync(next);
         var prior = follow.Requests.Single().Context.Recent;
@@ -181,6 +181,14 @@ internal static class ConversationChecks
         Expect(result is { Status: TurnStatus.Interrupted, StopReason: StopReason.User } &&
             store.Latest().Single() is { NeedsReview: true, FollowUps: [{ Text: "waiting" }] } &&
             !turn.Queue(id, "late"), "Cancellation erased an unconfirmed side effect.");
+        var saved = turn.Snapshot;
+        turn.Dispose();
+        using var next = store.Begin(Target, "Verify", resume: saved.ConversationId, reviewedTurn: id, policy: new(FactChars: 512));
+        var model = new RecordingModel([new TextDelta("ok"), new ResponseCompleted()]);
+        await new AgentLoop(model, []).RunAsync(next);
+        var facts = model.Requests.Single().Context.Facts;
+        Expect(facts.Length <= 512 && facts.Contains("Do not replay", StringComparison.Ordinal) &&
+            !facts.Contains("waiting", StringComparison.Ordinal), "Unconfirmed effects or unsent follow-up misrepresented.");
     }
 
     private sealed class CancelDuringWrite(ConversationTurn turn) : IAgentTool

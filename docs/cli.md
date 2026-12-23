@@ -81,7 +81,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- memories I
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- forget ID NOTE_ID
 ```
 
-`fork` 输出新对话 ID，按正常方式在同一工作区续接。历史中的 `inherited` 记录来源和继承的回答。`remember` 输出记忆 ID，范围用 `conversation` 或 `workspace`。`memories` 返回在该对话可用的条目。`forget` 的第一个参数用来源对话 ID，第二个参数用记忆 ID。范围、预算和删除规则见[手动保存记忆](usage.md#手动保存记忆)。
+`fork` 输出新对话 ID，按正常方式在同一工作区续接。历史中的 `inherited` 记录来源和继承的回答。`remember` 输出记忆 ID，范围用 `conversation` 或 `workspace`。`memories` 在标准输出返回可用条目的 JSON 数组，跳过无法核实的记忆文件时向标准错误输出提示。`forget` 的第一个参数用来源对话 ID，第二个参数用记忆 ID。范围、预算和删除规则见[手动保存记忆](usage.md#手动保存记忆)。
 
 ## 录制一轮并离线回放
 

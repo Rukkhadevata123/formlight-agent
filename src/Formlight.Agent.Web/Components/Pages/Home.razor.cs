@@ -95,7 +95,7 @@ public partial class Home
         _thread = _threads.FirstOrDefault(t => t.Id == ConversationId);
         _active = _thread is null ? null : Desk.Current(_thread.Id);
         if (!ReferenceEquals(_running?.Record, _active?.Turn))
-            _running = _active is null ? null : new TurnDetails(_active.Turn, running: true);
+            _running = _active is null ? null : new TurnDetails(_active.Turn, running: true, previous: _running);
         _providers = Desk.Providers.Choices();
         if (reset)
         {
@@ -187,12 +187,13 @@ public partial class Home
         }
     }
 
-    private void Delete(ConversationSummary item)
+    private void Delete((ConversationSummary Thread, SavedMemory[] Notes) confirmation)
     {
+        var (item, notes) = confirmation;
         CloseDrawer();
         try
         {
-            Desk.Delete(item);
+            Desk.Delete(item, notes);
             Drafts.Clear((item.Project, item.Id));
             if (ConversationId == item.Id)
                 Navigation.NavigateTo("/", replace: true);
@@ -200,7 +201,7 @@ public partial class Home
                 Refresh();
         }
         catch (InvalidDataException error) { _error = error.Message; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             _error = "无法删除对话，请检查历史目录权限或是否仍在运行。";
         }

@@ -878,6 +878,10 @@ supplyImage('drop',true);
     $null = Invoke-Page $a "document.querySelector('.shade').click()"
     Wait-PageState $a "!document.querySelector('.panel')"
     $origin = Invoke-Page $a 'location.href'
+    $null = Invoke-BrowserCommand $b Page.navigate @{url=$origin}
+    Wait-PageState $b "location.href==='$origin' && !!document.querySelector('.remember') && !!document.querySelector('.sent-attachments')"
+    $null = Invoke-Page $b "document.querySelector('.remember').click()"
+    Wait-PageState $b "!!document.querySelector('.memory-panel textarea')"
     $null = Invoke-Page $a "document.querySelector('.remember').click()"
     Wait-PageState $a "!!document.querySelector('.memory-panel textarea') && document.documentElement.scrollWidth<=innerWidth"
     $null = Invoke-Page $a @'
@@ -891,11 +895,31 @@ setMemory('MEMORY-ONE · 保留此轮的测试范围');
     Wait-PageState $a "!!document.querySelector('.memory-panel .primary:enabled')"
     $null = Invoke-Page $a "document.querySelector('.memory-panel .primary').click()"
     Wait-PageState $a "document.querySelector('.saved-memory small')?.innerText.includes('对话')"
+    Wait-PageState $b "document.querySelector('.saved-memory')?.innerText.includes('MEMORY-ONE')"
+    $null = Invoke-Page $b "document.querySelector('.shade').click()"
+    Wait-PageState $b "!document.querySelector('.panel')"
+    $null = Invoke-Page $b "document.querySelector('.thread[aria-current=page] + .trash').click()"
+    Wait-PageState $b "document.querySelector('.confirm')?.innerText.includes('1 条记忆')"
     $null = Invoke-Page $a "document.querySelector('.memory-panel .scope-options button:last-child').click();setMemory('MEMORY-SHARED · 使用 Release 运行测试')"
     Wait-PageState $a "!!document.querySelector('.memory-panel .primary:enabled')"
     $null = Invoke-Page $a "document.querySelector('.memory-panel .primary').click()"
     Wait-PageState $a "document.querySelectorAll('.saved-memory').length===2 && document.querySelector('.saved-memory small').innerText.includes('工作区')"
     Save-View $a 'memories-mobile'
+    $null = Invoke-Page $b "document.querySelector('.confirm .primary').click()"
+    Wait-PageState $b "document.querySelector('.compose-area [role=alert]')?.innerText.includes('记忆已更改') && location.href==='$origin'"
+    $null = Invoke-Page $b "document.querySelector('.remember').click()"
+    Wait-PageState $b "document.querySelectorAll('.saved-memory').length===2"
+    $null = Invoke-Page $a "setMemory('TEMP-NOTE')"
+    Wait-PageState $a "!!document.querySelector('.memory-panel .primary:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.memory-panel .primary').click()"
+    Wait-PageState $b "document.querySelector('.saved-memory')?.innerText.includes('TEMP-NOTE')"
+    foreach ($label in '移除','确认移除') {
+        Wait-PageState $b "document.querySelector('.saved-memory .forget')?.innerText==='$label'"
+        $null = Invoke-Page $b "document.querySelector('.saved-memory .forget').click()"
+    }
+    Wait-PageState $a "document.querySelectorAll('.saved-memory').length===2 && document.querySelector('.saved-memory').innerText.includes('MEMORY-SHARED')"
+    $null = Invoke-Page $b "document.querySelector('.shade').click()"
+    'PASS cross-tab memory refresh, stale deletion rejected and removal observed without reopening'
     $null = Invoke-Page $a "document.querySelector('.shade').click()"
     Wait-PageState $a "!document.querySelector('.panel')"
     $null = Invoke-Page $a "document.querySelector('.fork').click()"
@@ -918,6 +942,11 @@ setMemory('MEMORY-ONE · 保留此轮的测试范围');
     Wait-PageState $a "!!document.querySelector('.quote-list button')"
     $null = Invoke-Page $a "Array.from(document.querySelectorAll('.quote-list button')).find(b=>b.innerText.includes('attachment-check')).click()"
     Wait-PageState $a "document.querySelector('.quote-panel .source-text')?.value.includes('guide.txt:1')"
+    # Interleave a preview with a source change. The old JS result must not re-enable attachment.
+    $null = Invoke-Page $a "document.querySelector('.quote-panel .source-text').setSelectionRange(0,3);document.querySelector('.quote-preview button').click();document.querySelector('.quote-controls .scope-options button').click()"
+    Wait-PageState $a "document.querySelector('.quote-panel .source-text')?.value.includes('attachment-check') && !!document.querySelector('.quote-panel .primary:disabled')"
+    $null = Invoke-Page $a "document.querySelector('.quote-controls .scope-options button:last-child').click()"
+    Wait-PageState $a "document.querySelector('.quote-panel .source-text')?.value.includes('guide.txt:1')"
     $null = Invoke-Page $a @'
 var excerpt=document.querySelector('.quote-panel .source-text');
 var start=excerpt.value.indexOf('guide.txt:1');
@@ -927,6 +956,13 @@ true
 '@
     $null = Invoke-Page $a "document.querySelector('.quote-preview button').click()"
     Wait-PageState $a "document.querySelector('.quote-preview pre')?.innerText==='guide.txt:1' && document.querySelector('.quote-preview small')?.innerText.includes('11 字符')"
+    foreach ($i in 1..3) {
+        $null = Invoke-Page $a "excerpt.setSelectionRange(0,$i);true"
+        Wait-PageState $a "!document.querySelector('.quote-preview pre') && !!document.querySelector('.quote-panel .primary:disabled')"
+        $null = Invoke-Page $a "excerpt.setSelectionRange(start,start+11);document.querySelector('.quote-preview button').click()"
+        Wait-PageState $a "document.querySelector('.quote-preview pre')?.textContent==='guide.txt:1' && document.querySelector('.quote-preview small')?.innerText.includes('11 字符')"
+    }
+    $null = Invoke-Page $a "excerpt.dispatchEvent(new Event('select',{bubbles:true}));true"
     Save-View $a 'conversation-quote'
     $null = Invoke-Page $a "document.querySelector('.quote-panel .primary').click()"
     Wait-PageState $a "!document.querySelector('.panel') && document.querySelector('.quoted')?.title==='guide.txt:1'"

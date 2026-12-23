@@ -1,11 +1,30 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Formlight.Agent.Core;
 
 /// <summary>The covered prior turns and prefix of the active turn. The original steps remain authoritative.</summary>
 public sealed record ContextCheckpoint(int FirstTurn, int ThroughTurn, int ThroughStep, bool Manual,
-    int? BeforeTokens, string Facts, string RecentExchange)
+    int? BeforeTokens, [property: JsonPropertyName("facts")] string Details, string RecentExchange)
 {
+    /// <summary>Most recent execution conclusion, independent of the model summary.</summary>
+    public string Outcome { get; init; } = "";
+
+    /// <summary>Latest correction including its delivery state.</summary>
+    public string Correction { get; init; } = "";
+
+    /// <summary>Unknown effects still require verification, never automatic replay.</summary>
+    public bool Uncertain { get; init; }
+
+    /// <summary>Combined text within the configured fact budget.</summary>
+    [JsonIgnore]
+    public string Facts => Split().Text;
+
+    internal ConversationContext.FactSet Split()
+    {
+        return new(Details, Outcome, Correction, Uncertain);
+    }
+
     /// <summary>Empty focus means the exact command without extra instructions.</summary>
     public static string? Focus(string message)
     {
@@ -25,10 +44,15 @@ public sealed record ContextCheckpoint(int FirstTurn, int ThroughTurn, int Throu
 }
 
 /// <summary>Projected conversation since the last checkpoint. No live handles or provider continuation.</summary>
-public sealed record ConversationContext(int FirstTurn, int LastTurn, string Earlier, string Recent, string Facts, string RecentExchange)
+public sealed record ConversationContext(int FirstTurn, int LastTurn, string Earlier, string Recent, string RecentExchange)
 {
+    private FactSet State { get; init; } = FactSet.Empty;
+
+    /// <summary>Bounded facts for the retained history.</summary>
+    public string Facts => State.Text;
+
     /// <summary>Fresh conversation.</summary>
-    public static ConversationContext Empty { get; } = new(1, 0, "", "", "", "");
+    public static ConversationContext Empty { get; } = new(1, 0, "", "", "");
 
     internal static ConversationContext Build(IEnumerator<TurnRecord> newestFirst, HarnessPolicy policy)
     {
@@ -37,32 +61,26 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
         var recent = "";
         var first = last;
         var earlier = new Stack<string>();
-        var facts = new Stack<string>();
+        var facts = FactSet.Empty;
         var size = 0;
-        var factSize = 0;
         do
         {
             var turn = newestFirst.Current;
             var steps = turn.Result.Steps;
             var checkpoint = steps.LastOrDefault(s => s.Compaction is not null);
             var state = DescribeFacts(turn, policy.FactChars);
-            var text = Describe(turn, state, checkpoint, policy.RecentExchangeChars);
+            var text = Describe(turn, state.Text, checkpoint, policy.RecentExchangeChars);
             if (turn.Sequence == last)
                 recent = text;
             else
                 earlier.Push(text);
             first = checkpoint?.Compaction?.FirstTurn ?? turn.Sequence;
             size += text.Length;
-            if (factSize < policy.FactChars)
-            {
-                facts.Push(state);
-                factSize += state.Length;
-            }
+            facts = facts.Prepend(state, policy.FactChars);
             if (checkpoint is not null)
                 break;
         } while (size < 2 * 1024 * 1024 && newestFirst.MoveNext());
-        return new(first, last, string.Concat(earlier), recent, BoundFacts(string.Concat(facts), policy.FactChars),
-            LastExchange(latest, policy.RecentExchangeChars));
+        return new(first, last, string.Concat(earlier), recent, LastExchange(latest, policy.RecentExchangeChars)) { State = facts };
     }
 
     private static string LastExchange(TurnRecord turn, int limit)
@@ -111,38 +129,58 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
         return Excerpt(text.ToString(), limit);
     }
 
-    private static string DescribeFacts(TurnRecord turn, int limit)
+    private static FactSet DescribeFacts(TurnRecord turn, int limit)
     {
         var result = turn.Result;
         var prior = result.Steps.LastOrDefault(s => s.Compaction is not null)?.Compaction;
-        var text = new StringBuilder(prior?.Facts);
-        if (turn.NeedsReview)
-            text.AppendLine("Uncertain effects. Do not replay. Inspect the current state.");
-        if (result.StopReason is { } reason)
-            text.Append("Stopped: ").AppendLine(reason.ToString());
-        foreach (var instruction in turn.Instructions.Where(i => i.RequestNumber <= result.RequestNumber))
+        var facts = prior?.Split() ?? FactSet.Empty;
+        var details = new StringBuilder(facts.Details);
+        var correction = facts.Correction;
+        foreach (var instruction in turn.Instructions)
         {
-            if (ContextCheckpoint.Focus(instruction.Text) is not null)
+            if (instruction.RequestNumber > result.RequestNumber || ContextCheckpoint.Focus(instruction.Text) is not null)
                 continue;
             var label = instruction.RequestNumber <= result.Steps.Length ? "Correction: "
                 : result.Partial is { Text.Length: > 0 } ? "Correction in interrupted request (partial reply): "
                 : "Correction reserved for unfinished request (delivery unconfirmed): ";
-            text.Append(label).AppendLine(Excerpt(instruction.Text, 1024));
+            details.Append(correction);
+            correction = label + instruction.Text + "\n";
         }
-        text.Append(Receipts(result.Steps.Skip(prior?.ThroughStep ?? 0), limit));
+        AppendReceipts(details, result.Steps.Skip(prior?.ThroughStep ?? 0));
+        var outcome = new StringBuilder();
+        if (result.StopReason is { } reason)
+            outcome.Append("Stopped: ").AppendLine(reason.ToString());
         if (result.Evidence is { } e && (e.Checks > 0 || e.Commits > 0 || e.Previews > 0))
-            text.Append("Turn ").Append(turn.Sequence).Append(" final: ").AppendLine(e.Summary());
-        return BoundFacts(text.ToString(), limit);
+            outcome.Append("Turn ").Append(turn.Sequence).Append(" final: ").AppendLine(e.Summary());
+        return new FactSet(details.ToString(), outcome.Length > 0 ? outcome.ToString() : facts.Outcome,
+            correction, turn.NeedsReview || facts.Uncertain).Bound(limit);
     }
 
-    /// <summary>Recreate execution facts separately from free-form model text.</summary>
-    public static string Receipts(IEnumerable<AgentStep> steps, int limit)
+    /// <summary>Keep prior corrections and unresolved effects separate from free-form receipt text.</summary>
+    public ContextCheckpoint Checkpoint(int through, bool manual, int? beforeTokens, IEnumerable<AgentStep> steps, int limit)
     {
-        var text = new StringBuilder();
+        var details = new StringBuilder(State.Details);
+        var uncertain = AppendReceipts(details, steps);
+        var updated = State with { Details = details.ToString(), Uncertain = State.Uncertain || uncertain };
+        var facts = updated.Bound(limit);
+        return new(FirstTurn, LastTurn, through, manual, beforeTokens, facts.Details, RecentExchange)
+        {
+            Outcome = facts.Outcome,
+            Correction = facts.Correction,
+            Uncertain = facts.Uncertain
+        };
+    }
+
+    private static bool AppendReceipts(StringBuilder text, IEnumerable<AgentStep> steps)
+    {
+        var uncertain = false;
         foreach (var (call, result) in steps.SelectMany(s => s.Exchanges))
         {
             if (result.Status == ToolStatus.Uncertain)
+            {
+                uncertain = true;
                 text.Append("Uncertain ").Append(call.Name).AppendLine(". Check effects, never replay.");
+            }
             if (result.HistorySummary is { } summary)
             {
                 text.Append(call.Name).Append(' ').Append(result.Status).Append(' ')
@@ -153,18 +191,62 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
                 text.Append("commit_patch ").Append(result.Status).Append(' ').AppendLine(Excerpt(result.Content, 768));
             }
         }
-        return BoundFacts(text.ToString(), limit);
+        return uncertain;
     }
 
-    /// <summary>Keep the newest facts and make any omission explicit.</summary>
-    public static string BoundFacts(string text, int limit)
+    private static string Tail(string text, int limit)
     {
         if (text.Length <= limit)
             return text;
-        var start = text.Length - limit + 40;
+        const string omitted = "[older facts omitted]\n";
+        if (limit <= omitted.Length)
+            return "";
+        var start = text.Length - limit + omitted.Length;
         if (char.IsLowSurrogate(text[start]))
             start++;
-        return "[older facts omitted]\n" + text[start..];
+        return omitted + text[start..];
+    }
+
+    // Reserve room before truncating, without interpreting labels in untrusted tool output.
+    internal sealed record FactSet(string Details, string Outcome, string Correction, bool Uncertain)
+    {
+        internal static FactSet Empty { get; } = new("", "", "", false);
+        private const string Warning = "Uncertain effects. Do not replay. Inspect the current state.\n";
+        internal string Text => Details + Outcome + (Uncertain ? Warning : "") + Correction;
+
+        internal FactSet Bound(int limit)
+        {
+            var remaining = limit - (Uncertain ? Warning.Length : 0);
+            var outcome = Tail(Outcome, Math.Min(192, remaining));
+            remaining -= outcome.Length;
+            // Preserve the delivery label, leading restrictions and the latest words of a long correction.
+            var correction = Correction;
+            var room = Math.Min(1024, remaining);
+            if (room < 2)
+            {
+                correction = "";
+            }
+            else if (correction.Length > room)
+            {
+                var prefix = room / 2;
+                if (char.IsHighSurrogate(correction[prefix - 1]))
+                    prefix--;
+                correction = correction[..prefix] + Tail(correction[prefix..], room - prefix);
+            }
+            return new(Tail(Details, remaining - correction.Length), outcome, correction, Uncertain);
+        }
+
+        internal FactSet Prepend(FactSet older, int limit)
+        {
+            if (older == Empty)
+                return this;
+            if (this == Empty)
+                return older;
+            var details = older.Details + (Outcome.Length > 0 ? older.Outcome : "") +
+                (Correction.Length > 0 ? older.Correction : "") + Details;
+            return new FactSet(details, Outcome.Length > 0 ? Outcome : older.Outcome,
+                Correction.Length > 0 ? Correction : older.Correction, Uncertain || older.Uncertain).Bound(limit);
+        }
     }
 
     internal static string Excerpt(string value, int size)

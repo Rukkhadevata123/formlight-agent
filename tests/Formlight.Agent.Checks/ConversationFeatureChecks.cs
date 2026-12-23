@@ -174,9 +174,12 @@ internal static class ConversationFeatureChecks
         }
         var fork = desk.Fork(first.Location);
         Expect(store.Memories(fork, first.Target) is [var only] && only == shared, "Private conversation memory followed a fork.");
-        store.Forget(id, personal.Id);
+        var original = store.NotesForDeletion(id);
+        var confirmed = desk.Threads().Single(t => t.Id == id);
+        desk.ForgetMemory(id, personal.Id);
         Expect(store.Memories(id, first.Target) is [{ Scope: MemoryScope.Workspace }], "Removal affected another note.");
-        desk.Delete(desk.Threads().Single(t => t.Id == id));
+        RejectDelete(() => desk.Delete(confirmed, original));
+        desk.Delete(confirmed, store.NotesForDeletion(id));
         Expect(store.Memories(fork, first.Target).Length == 0, "Deleted source left a workspace memory behind.");
     }
 

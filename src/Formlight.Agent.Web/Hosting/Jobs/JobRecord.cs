@@ -8,7 +8,7 @@ internal sealed record JobRecord(Guid ConversationId, Guid TurnId, string ToolCa
     WorkspaceBinding Target, DateTimeOffset Submitted, string RequestHash, string? Artifact, LogWindow Stdout, LogWindow Stderr,
     string Phase = "Submitting", Guid? RunId = null, Guid? CallId = null, long? SessionNumber = null,
     DateTimeOffset? Finished = null, string? Outcome = null, string? Cleanup = null, int? ExitCode = null,
-    string? Error = null, long? ArtifactBytes = null)
+    string? Error = null, long? ArtifactBytes = null, int Admission = 0)
 {
     internal bool Active => Outcome is null;
 

@@ -1,3 +1,5 @@
+@inject AgentDesk Desk
+
 <aside class="rail">
     <header><a class="brand" href="/" @onclick="Close"><img src="mark.svg" alt="" />Formlight<span>Agent</span></a>
         <button class="icon-button desktop" aria-label="折叠侧栏" @onclick="Collapse"><Icon Name="menu" /></button>
@@ -20,7 +22,7 @@
                     </a>
                     @if (!item.Active)
                     {
-                        <button class="trash" title="删除对话" aria-label="删除对话" @onclick="() => _confirm = item"><Icon Name="delete"/></button>
+                        <button class="trash" title="删除对话" aria-label="删除对话" @onclick="() => Prepare(item)"><Icon Name="delete"/></button>
                     }
                 </div>
             }
@@ -37,33 +39,57 @@
 
 @if (_confirm is { } pending)
 {
-    <DeskPanel @ref="_panel" Title="删除这段对话？" Css="confirm" Role="alertdialog" Closed="() => _confirm = null">
-        <p>「@pending.Title」的消息、从这里保存的记忆、工具记录、任务日志和产物副本将被永久删除。项目文件和补丁恢复记录会保留。</p>
+    <DeskPanel @ref="_panel" Title="删除这段对话？" Css="confirm" Role="alertdialog" Closed="Clear">
+        @if (_notes is null)
+        {
+            <p role="alert">无法核实这段对话保存的记忆。请检查历史目录后重试。</p>
+        }
+        else
+        {
+            <p>「@pending.Title」的消息、@_notes.Length 条记忆、工具记录、任务日志和产物副本将被永久删除。项目文件和补丁恢复记录会保留。</p>
+        }
         <footer>
             <button @onclick="Cancel">取消</button>
-            <button class="primary" @onclick="() => Confirm(pending)">确认删除</button>
+            <button class="primary" disabled="@(_notes is null)" @onclick="() => Confirm(pending)">确认删除</button>
         </footer>
     </DeskPanel>
 }
 
 @code {
-    [Parameter] public EventCallback<ConversationSummary> Delete { get; set; }
+    [Parameter] public EventCallback<(ConversationSummary Thread, SavedMemory[] Notes)> Delete { get; set; }
     private ConversationSummary? _confirm;
+    private SavedMemory[]? _notes;
+
+    private void Prepare(ConversationSummary item)
+    {
+        _confirm = item;
+        try { _notes = Desk.Options.Home.Store.NotesForDeletion(item.Id); }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _notes = null;
+        }
+    }
 
     private DeskPanel _panel = default!;
+
+    private void Clear()
+    {
+        _confirm = null;
+        _notes = null;
+    }
 
     private async Task Cancel()
     {
         if (await _panel.ExitAsync())
-            _confirm = null;
+            Clear();
     }
 
     private async Task Confirm(ConversationSummary item)
     {
-        if (!await _panel.ExitAsync())
+        if (_notes is not { } notes || !await _panel.ExitAsync())
             return;
-        _confirm = null;
-        await Delete.InvokeAsync(item);
+        Clear();
+        await Delete.InvokeAsync((item, notes));
     }
 
     [Parameter, EditorRequired] public IReadOnlyList<ConversationSummary> Threads { get; set; } = [];

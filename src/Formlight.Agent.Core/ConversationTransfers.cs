@@ -79,9 +79,28 @@ public sealed partial class ConversationStore
             Directory.CreateDirectory(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var previews = new HashSet<Guid>();
         TurnRecord? last = null;
-        for (var number = 1; number <= through.Sequence; number++)
+        try
         {
-            var source = number == through.Sequence ? selected : At(through.ConversationId, number);
+            for (var number = 1; number <= through.Sequence; number++)
+            {
+                var source = number == through.Sequence ? selected : At(through.ConversationId, number);
+                var copy = Copy(source);
+                Save(FileFor(temp, number), copy, replace: false);
+                last = copy;
+            }
+            Directory.Move(temp, PathFor(id));
+            return last!;
+        }
+        catch
+        {
+            for (var number = last?.Sequence ?? 0; number > 0; number--)
+                Discard(() => File.Delete(FileFor(temp, number)));
+            Discard(() => Directory.Delete(temp));
+            throw;
+        }
+
+        TurnRecord Copy(TurnRecord source)
+        {
             if (source.Target != selected.Target)
                 throw new InvalidDataException("原对话的工作区绑定不一致。");
             foreach (var exchange in source.Result.Steps.SelectMany(step => step.Exchanges))
@@ -93,15 +112,12 @@ public sealed partial class ConversationStore
             // Delivered corrections survive as prose. Pending corrections and follow-ups carry no authority.
             var prompt = string.Join("\n\n", source.Instructions.Where(i => i.RequestNumber <= source.Result.Steps.Length)
                 .Select(i => i.Text).Prepend(source.Prompt));
-            last = new(id, Guid.NewGuid(), number, DateTimeOffset.UtcNow, selected.Target, WithoutPreviews(prompt), false, null, [],
+            return new(id, Guid.NewGuid(), source.Sequence, DateTimeOffset.UtcNow, selected.Target, WithoutPreviews(prompt), false, null, [],
                 new(source.Result.Status, 0, []), source.Model)
             {
                 Inherited = new(source.Location, source.Answer is { } answer ? WithoutPreviews(answer) : null)
             };
-            Save(FileFor(temp, number), last, replace: false);
         }
-        Directory.Move(temp, PathFor(id));
-        return last!;
 
         string WithoutPreviews(string text)
         {

@@ -36,7 +36,7 @@ public sealed class TurnDetails
     internal string? Reference => Record.Target.Branch ?? Record.Target.Commit;
     internal string Model { get; }
 
-    internal TurnDetails(TurnRecord record, bool running = false)
+    internal TurnDetails(TurnRecord record, bool running = false, TurnDetails? previous = null)
     {
         Record = record;
         Model = record.Model?.Split(" · ") switch
@@ -45,9 +45,20 @@ public sealed class TurnDetails
             [_, var name, ..] => name,
             _ => record.Model ?? "模型未知"
         };
-        Steps = [.. record.Result.Steps.Select((step, index) => step.Exchanges.Select((exchange, n) =>
-            new ToolDisplay(exchange, $"tool-{record.TurnId:N}-{index}-{n}",
-                running && index + 1 == record.Result.RequestNumber)).ToArray())];
+        Steps = new ToolDisplay[record.Result.Steps.Length][];
+        foreach (var (index, step) in record.Result.Steps.Index())
+        {
+            // Completed, immutable receipts can outlive a progress update. Patch coverage changes with later requests.
+            if (previous is not null && previous.Record.TurnId == record.TurnId && index < previous.Steps.Length &&
+                ReferenceEquals(previous.Record.Result.Steps[index], step) &&
+                previous.Steps[index].All(tool => !tool.Pending && tool.Patch is null))
+            {
+                Steps[index] = previous.Steps[index];
+                continue;
+            }
+            Steps[index] = [.. step.Exchanges.Select((exchange, n) => new ToolDisplay(exchange,
+                $"tool-{record.TurnId:N}-{index}-{n}", running && index + 1 == record.Result.RequestNumber))];
+        }
         Calls = [.. Steps.SelectMany(s => s)];
         foreach (var (index, batch) in Steps.Index())
         {

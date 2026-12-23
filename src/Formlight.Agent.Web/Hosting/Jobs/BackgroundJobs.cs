@@ -84,15 +84,33 @@ internal sealed class BackgroundJobs(string conversations, DeskUpdates updates,
     {
         if (query.JobId is null && (query.StdoutCursor > 0 || query.StderrCursor > 0))
             return new(ToolStatus.Failed, "Supply job_id when resuming an output cursor.");
-        foreach (var operation in _archive.Operations(turn.ConversationId).OrderDescending())
+        JobRecord? latest = null;
+        var ambiguous = false;
+        foreach (var operation in _archive.Operations(turn.ConversationId))
         {
             var job = Read(turn.ConversationId, operation);
             if (job is null && query.JobId is null)
                 return new(ToolStatus.Uncertain, "Cannot verify the latest job. Do not retry.");
-            if (job?.Target == turn.Target && (query.JobId is null || job.JobId == query.JobId))
+            if (job is null || job.Target != turn.Target)
+                continue;
+            if (query.JobId == job.JobId)
                 return job.ToToolResult(query);
+            if (latest is null || job.Admission > latest.Admission)
+            {
+                latest = job;
+                ambiguous = false;
+            }
+            else if (job.Admission == latest.Admission)
+            {
+                ambiguous = true;
+            }
         }
-        return new(ToolStatus.Failed, "No matching job in this conversation.");
+        return (query.JobId, latest, ambiguous) switch
+        {
+            (null, { }, true) => new(ToolStatus.Uncertain, "Cannot verify admission order. Supply job_id."),
+            (null, { } found, false) => found.ToToolResult(query),
+            _ => new(ToolStatus.Failed, "No matching job in this conversation.")
+        };
     }
 
     private Task<ToolResult> Submit(TurnRecord turn, ToolCall call, JobRequest request, OutputRedactor filter,
@@ -107,6 +125,8 @@ internal sealed class BackgroundJobs(string conversations, DeskUpdates updates,
             shutdown.ThrowIfCancellationRequested();
             if (_live.Count >= 16)
                 return Task.FromResult(new ToolResult(ToolStatus.Failed, "Background job limit reached."));
+            // Only the conversation owner admits jobs, and their directories are removed as a group.
+            job = job with { Admission = checked(_archive.Operations(turn.ConversationId).Count() + 1) };
             if (!_archive.Reserve(job))
                 return Task.FromResult(Find(turn, call, request) ?? new ToolResult(ToolStatus.Uncertain, "Existing unverified operation."));
             var running = new Running(job, shutdown);

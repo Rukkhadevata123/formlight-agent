@@ -67,6 +67,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 不重试 |
 | `IncompleteAnswer` | 截断时保留正文、原因和用量，工具不执行，服务不重试 |
 | [`AsideIsolation`、`BranchAndQuote`、`ExplicitMemory`、`ConversationCli`](../tests/Formlight.Agent.Checks/ConversationFeatureChecks.cs) | 同步检查主线请求、队列、费用与历史，分叉时剔除预演编号，验证引用选区和记忆范围，删除原对话后仍能续接分支 |
+| [`FailedAdmission`、`FailedPublication`、`ReadCheckpoints`、`IsolatedNotes`、`LatestConstraint`](../tests/Formlight.Agent.Checks/RecoveryChecks.cs) | 首轮和续接初始化失败后立即重试，序列化、文件替换和分叉失败后的原件与临时文件，只读回执落盘，隔离损坏或来源不符的记忆，512 字符下手动和自动压缩保留更正 |
 | [SourceBoundaries、AttachmentAdmission、AttachmentRequests、AttachmentCompaction](../tests/Formlight.Agent.Checks/AttachmentChecks.cs) | 中文与空格路径、重名、越界、文件替换和错误工作区，图片大小与模型能力，Web 和 CLI 的实际 SDK 请求、压缩、录制与跨轮隔离 |
 | `Markdown` | 每个前缀均可渲染，原始 HTML、图片和危险链接不能成为活动内容 |
 | `SharedCatalog` | 在两个提供方之间切换，核对加密推理项、调用 ID、凭据轮换与默认项 |
@@ -176,7 +177,7 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 
 [请求回放](../tests/Formlight.Agent.Checks/ResponsesChecks.cs)覆盖 SDK 请求参数与回报不同、公开摘要、私有续接项、缓存、缺失用量和中断。浏览器回放还覆盖菜单定位、弹窗关闭动画、字段排序、保存后重载以及窄屏下的请求明细。
 
-浏览器还在 Bash 执行时发送临时追问，核对费用和主线状态。在窄屏中保存两种范围的记忆，从选中轮次分叉，检查原对话和引用预览。
+浏览器还在 Bash 执行时发送临时追问，核对费用和主线状态。在窄屏中保存两种范围的记忆，检查另一标签页的列表同步与过期删除确认。从选中轮次分叉后，切换引用来源并连续重选 `guide.txt:1`，确认预览和发送的都是这 11 个字符。
 
 附件用例在重名文件中选择带空格的中文路径和行号，检查选中文字、超大图片提示、粘贴和拖入、切换模型以及窄屏下的源码跳转。模拟端点检查实际图片项和引用范围。
 

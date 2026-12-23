@@ -235,7 +235,7 @@ public sealed partial class ConversationStore(string directory)
     }
 
     /// <summary>Remove the confirmed conversation without touching a workspace or its recovery store.</summary>
-    public void Delete(Guid id, Guid expectedLastTurn)
+    public void Delete(Guid id, Guid expectedLastTurn, ReadOnlySpan<SavedMemory> expectedNotes = default)
     {
         var path = PathFor(id);
         RejectLink(_root);
@@ -262,8 +262,8 @@ public sealed partial class ConversationStore(string directory)
                     throw new InvalidDataException("Unexpected contents in the writer lock.");
             }
             hasNotes = File.Exists(Path.Combine(path, NotesFile));
-            if (hasNotes)
-                _ = ReadNotes(id);
+            if (!expectedNotes.SequenceEqual(ReadNotes(id)))
+                throw new InvalidDataException("对话记忆已更改，请重新确认删除。");
             if (Directory.EnumerateFileSystemEntries(path).Count() != count + (hasMarker ? 1 : 0) + (hasNotes ? 1 : 0))
                 throw new InvalidDataException("对话目录中存在额外文件，已停止删除。");
             for (var number = 1; number <= count; number++)
@@ -319,20 +319,37 @@ public sealed partial class ConversationStore(string directory)
     {
         // Flush a complete sibling before publishing it. A crash cannot splice two snapshots together.
         var temp = $"{file}.{Guid.NewGuid():N}.tmp";
-        using (var output = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        var output = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
         {
-            JsonSerializer.Serialize(output, entry, Json);
-            output.Flush(flushToDisk: true);
+            using (output)
+            {
+                JsonSerializer.Serialize(output, entry, Json);
+                output.Flush(flushToDisk: true);
+            }
+            // On Windows an overlapping reader can deny Move(..., overwrite: true) even with FileShare.Delete.
+            // Replace lets that reader finish on the original file while new readers see the next checkpoint.
+            lock (_publication)
+            {
+                if (replace)
+                    File.Replace(temp, file, null);
+                else
+                    File.Move(temp, file);
+            }
         }
-        // On Windows an overlapping reader can deny Move(..., overwrite: true) even with FileShare.Delete.
-        // Replace lets that reader finish on the original file while new readers see the next checkpoint.
-        lock (_publication)
+        catch
         {
-            if (replace)
-                File.Replace(temp, file, null);
-            else
-                File.Move(temp, file);
+            Discard(() => File.Delete(temp));
+            throw;
         }
+    }
+
+    // Only for private staging entries we created. Never mask the original publication failure.
+    private static void Discard(Action cleanup)
+    {
+        try { cleanup(); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private static void RejectLink(string path)

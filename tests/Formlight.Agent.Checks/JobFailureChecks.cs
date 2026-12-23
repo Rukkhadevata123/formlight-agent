@@ -153,6 +153,23 @@ internal static class JobFailureChecks
                 jobs.Download(missing.Snapshot.ConversationId, operation, "stdout.log", out _) is null &&
                 jobs.Download(id, operation, "../job.json", out _) is null, "Unverified operation or cross-conversation query.");
             Console.WriteLine("PASS lost receipt, duplicate admission, unknown submission, isolated cursors, head/tail and full logs");
+            // Same UUIDv7 timestamp, deliberately decreasing random bits.
+            var first = NewCall() with { OperationId = Guid.Parse("ffffffff-fffe-7fff-bfff-ffffffffffff") };
+            var second = NewCall() with { OperationId = Guid.Parse("ffffffff-fffe-7000-8000-000000000001") };
+            var older = JobId(await tools.Start(first, new("true"), token));
+            var newest = JobId(await tools.Start(second, new("true"), token));
+            Expect(JobId(tools.Query(new())) == newest, "Latest job followed UUID order.");
+            await jobs.DrainAsync().WaitAsync(token);
+            var reopened = new BackgroundJobs(path, new DeskUpdates(), shutdown.Token, NullLogger.Instance)
+                .Bind(turn.Snapshot, Filter, lease);
+            Expect(JobId(reopened.Query(new())) == newest && JobId(reopened.Query(new(older))) == older,
+                "Admission order or explicit job lookup changed after restart.");
+            Console.WriteLine("PASS same-millisecond admission order and explicit job lookup after restart");
+
+            static Guid JobId(ToolResult result)
+            {
+                return JsonElement.Parse(result.Content).GetProperty("data").GetProperty("jobId").GetGuid();
+            }
             await CancelAsync(files, jobs, tools, id, token);
             CheckLog(files);
             var deadline = NewCall();

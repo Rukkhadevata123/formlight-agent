@@ -18,6 +18,7 @@
     </div>
     <p>@(_workspace ? "此目录下的其他对话也可使用，包括其他分支。" : "其他对话和分叉不会继承。") 从下一轮起按预算发送给模型。删除来源对话时一并移除。请勿保存密钥。</p>
     @if (_error is not null) { <p role="alert">@_error</p> }
+    @if (_skipped) { <p role="status">部分记忆无法核实，已跳过。原文件已保留。</p> }
     <footer><small>@_text.Length / 512</small>
         <button class="primary" disabled="@(string.IsNullOrWhiteSpace(_text))" @onclick="Save">保存记忆</button>
     </footer>
@@ -48,19 +49,21 @@
     private SavedMemory[] _notes = [];
     private string _text = "";
     private string? _error;
-    private bool _workspace;
+    private bool _workspace, _skipped;
+    private long _version = -1;
     private Guid? _deleting;
 
-    protected override void OnInitialized()
+    protected override void OnParametersSet()
     {
-        Refresh();
+        if (_version != Desk.MemoryVersion)
+            Refresh();
     }
 
     private void Save()
     {
         Refresh(() =>
         {
-            Store.Remember(Record.Location, _workspace ? MemoryScope.Workspace : MemoryScope.Conversation, _text);
+            Desk.Remember(Record.Location, _workspace ? MemoryScope.Workspace : MemoryScope.Conversation, _text);
             _text = "";
         });
     }
@@ -70,7 +73,7 @@
         if (_deleting != item.Id)
             _deleting = item.Id;
         else
-            Refresh(() => Store.Forget(Record.ConversationId, item.Id));
+            Refresh(() => Desk.ForgetMemory(Record.ConversationId, item.Id));
     }
 
     private void Refresh(Action? change = null)
@@ -80,7 +83,9 @@
         try
         {
             change?.Invoke();
-            _notes = Store.Memories(Record.ConversationId, Record.Target);
+            _version = Desk.MemoryVersion;
+            _skipped = false;
+            _notes = Store.Memories(Record.ConversationId, Record.Target, () => _skipped = true);
         }
         catch (InvalidDataException e) { _error = e.Message; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)

@@ -40,10 +40,8 @@ internal sealed record CompactionPlan(ContextCheckpoint Boundary, string? Focus)
         if (!olderTurns && !olderSteps.Any(s => s.Compaction is null))
             return null;
         // The latest response, including its private state, stays paired with its receipts outside the summary.
-        var facts = ConversationContext.BoundFacts(request.Context.Facts +
-            ConversationContext.Receipts(request.History.Take(through), request.Policy.FactChars), request.Policy.FactChars);
-        return new(new(request.Context.FirstTurn, request.Context.LastTurn, through, focus is not null,
-            projected?.EstimatedTokens, facts, request.Context.RecentExchange), focus);
+        return new(request.Context.Checkpoint(through, focus is not null, projected?.EstimatedTokens,
+            request.History.Take(through), request.Policy.FactChars), focus);
     }
 
     internal static string History(ModelRequest request, AgentStep? checkpoint)

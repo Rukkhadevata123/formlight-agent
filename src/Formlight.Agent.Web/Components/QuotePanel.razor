@@ -34,7 +34,7 @@
         </div>
         @if (_turn is not null)
         {
-            <textarea class="source-text" @key="(_number, _answer)" @ref="_body" readonly @onselect="() => _selection = null" aria-label="原文" spellcheck="false">@_text</textarea>
+            <textarea class="source-text" @key="(_turn.TurnId, _answer)" @ref="_body" readonly @onselect="CheckSelection" aria-label="原文" spellcheck="false">@_text</textarea>
             <small>共 @_text.Length.ToString("N0") 个字符，可选取其中一段，最多 @ConversationQuote.Limit 个字符。</small>
             <div class="quote-preview">
                 <button @onclick="Preview">预览选区</button>
@@ -70,6 +70,7 @@
     private string? _error;
     private bool _answer = true;
     private int _last, _number;
+    private long _preview;
 
     protected override void OnInitialized()
     {
@@ -89,6 +90,7 @@
 
     private void Back()
     {
+        _preview++;
         _source = null;
         _error = null;
         _turn = null;
@@ -114,6 +116,7 @@
 
     private void Read(bool initial)
     {
+        _preview++;
         _selection = null;
         _error = null;
         _turn = null;
@@ -141,17 +144,30 @@
 
     private void PreviewWhole()
     {
+        _preview++;
         _error = null;
         try { _selection = ConversationQuote.Select(_turn!, _answer); }
         catch (InvalidDataException e) { _error = e.Message; }
     }
 
+    private async Task CheckSelection()
+    {
+        // Chrome can deliver the select event after the click that already previewed this range.
+        if (_selection is not { } shown)
+            return;
+        var range = await Browser.SelectionAsync(_body);
+        if (ReferenceEquals(_selection, shown) && range is [var start, var end] &&
+            (start != shown.Start || end != shown.Start + shown.Text.Length))
+            _selection = null;
+    }
+
     private async Task Preview()
     {
+        var revision = ++_preview;
         var turn = _turn;
         var answer = _answer;
         var selection = await Browser.SelectionAsync(_body);
-        if (turn is null || turn != _turn || answer != _answer || selection is not [var start, var end])
+        if (turn is null || revision != _preview || selection is not [var start, var end])
             return;
         _error = null;
         _selection = null;

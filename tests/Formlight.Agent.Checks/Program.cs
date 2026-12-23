@@ -63,6 +63,11 @@ if (args.Length != 0)
 
 (string Name, Func<Task> Run)[] checks =
 [
+    (nameof(RecoveryChecks.ReadCheckpoints), RecoveryChecks.ReadCheckpoints),
+    (nameof(RecoveryChecks.FailedAdmission), RecoveryChecks.FailedAdmission),
+    (nameof(RecoveryChecks.FailedPublication), RecoveryChecks.FailedPublication),
+    (nameof(RecoveryChecks.IsolatedNotes), RecoveryChecks.IsolatedNotes),
+    (nameof(RecoveryChecks.LatestConstraint), RecoveryChecks.LatestConstraint),
     (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
     (nameof(ReliabilityChecks.RepeatedRejection), ReliabilityChecks.RepeatedRejection),
     (nameof(ReliabilityChecks.FinishAtBoundary), ReliabilityChecks.FinishAtBoundary),

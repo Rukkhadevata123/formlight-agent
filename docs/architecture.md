@@ -139,7 +139,11 @@ Web 使用与 [Folio](https://github.com/Rukkhadevata123/formlight-folio/tree/29
 
 ## 4. 在中断后核实结果
 
-[ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在分派前记录意图并暂记 `Uncertain`，取得结果后更新[对话快照](../src/Formlight.Agent.Core/ConversationStore.cs)。若执行结束后进程退出，记录可能停留在待核实状态。先看文件和恢复记录，再决定如何续接。
+[ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在分派 Bash、补丁提交和后台任务前，先把意图和 `Uncertain` 刷入[对话快照](../src/Formlight.Agent.Core/ConversationStore.cs)。只读操作和补丁预演的执行中状态只在内存里展示。每项操作取得回执后都更新快照。写操作与回执落盘之间若进程退出，请先检查文件和恢复记录，再决定如何续接。
+
+初始快照发布后，即使加载规则或绑定工具失败，Web 也会根据已发布的轮次更新对话索引并通知所有标签页。发布文件或分叉失败时只清理本次创建的临时文件，保留原异常和已有记录。
+
+压缩时，[历史投影](../src/Formlight.Agent.Core/ConversationContext.cs)为未知副作用警告、最新用户更正及其送达状态、执行结论单独留出空间。较旧或较长的工具回执使用剩余预算。新的摘要记录分别保存这些字段，原始工具输出无法通过模仿标签修改它们。
 
 本轮补充、下一轮排队和撤回共用轮次锁。补充指令在请求开始时锁定。请求中断时，跨轮历史将已锁定的补充标为对应请求未完成，保留可用的部分正文。仍在等待的消息不进入模型上下文。只有活跃宿主在本轮正常完成、释放工作会话并再次核对模型和目录后，才会启动一轮合并的后续请求。历史文件仅供恢复查看。
 
@@ -153,6 +157,6 @@ Web 使用与 [Folio](https://github.com/Rukkhadevata123/formlight-folio/tree/29
 | `RunId`、`CallId` | 关联执行实例与一次调用，核对耗时、退出码和清理状态 |
 | `ChangeId` | 查找补丁修改记录。一轮里可能有多次修改 |
 
-后台任务的接收记录、日志和产物由 [JobArchive](../src/Formlight.Agent.Web/Hosting/Jobs/JobArchive.cs) 保存。[JobRecord](../src/Formlight.Agent.Web/Hosting/Jobs/JobRecord.cs) 只把状态和需要的结果交给模型。普通 Bash 或补丁没有后台任务的查询机制，丢失回包后不会自动重发。
+后台任务的接收记录、日志和产物由 [JobArchive](../src/Formlight.Agent.Web/Hosting/Jobs/JobArchive.cs) 保存。[JobRecord](../src/Formlight.Agent.Web/Hosting/Jobs/JobRecord.cs) 持久化对话内的接收序号，只把状态和需要的结果交给模型。同毫秒接收的任务也按序号选择。顺序无法核实时要求指定任务 ID。普通 Bash 或补丁没有后台任务的查询机制，丢失回包后不会自动重发。
 
 复现这条调用链可以从[离线检查、本机编辑和后台任务](testing.md)开始。

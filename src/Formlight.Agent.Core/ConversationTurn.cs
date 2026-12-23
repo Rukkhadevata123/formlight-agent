@@ -10,6 +10,7 @@ public sealed class ConversationTurn : IDisposable
     private readonly Action<TurnRecord> _save;
     private readonly CancellationTokenSource _stop = new();
     private TurnRecord _record;
+    private ImmutableArray<AgentStep> _reading;
     private bool _started;
     private bool _sealed;
     private bool _finishRequested;
@@ -27,8 +28,15 @@ public sealed class ConversationTurn : IDisposable
         Policy = policy;
     }
 
-    /// <summary>Immutable view of the latest checkpoint. Until completion it describes the recovery state.</summary>
-    public TurnRecord Snapshot { get { lock (_gate) return _record; } }
+    /// <summary>Live view including an in-flight read. Only potentially mutating grants need durable recovery.</summary>
+    public TurnRecord Snapshot
+    {
+        get
+        {
+            lock (_gate)
+                return _reading.IsDefault ? _record : _record with { Result = _record.Result with { Steps = _reading } };
+        }
+    }
 
     internal ConversationContext Context { get; }
     internal HarnessPolicy Policy { get; }
@@ -169,14 +177,17 @@ public sealed class ConversationTurn : IDisposable
     private bool PendingInstruction => !_record.Instructions.IsEmpty &&
         _record.Instructions[^1].RequestNumber > _record.Result.RequestNumber;
 
-    // The grant and steering check share a lock. Once granted, recovery must assume this call ran.
-    internal bool TryDispatch(ImmutableArray<AgentStep> steps)
+    // A steer or queue during a read must not persist a false warning about unknown side effects.
+    internal bool TryDispatch(ImmutableArray<AgentStep> steps, bool mayWrite)
     {
         lock (_gate)
         {
             if (_finishRequested || PendingInstruction || _stop.IsCancellationRequested)
                 return false;
-            Save(_record with { Result = _record.Result with { Steps = steps } });
+            if (mayWrite)
+                Save(_record with { Result = _record.Result with { Steps = steps } });
+            else
+                _reading = steps;
             return true;
         }
     }
@@ -184,7 +195,10 @@ public sealed class ConversationTurn : IDisposable
     internal void Checkpoint(ImmutableArray<AgentStep> steps)
     {
         lock (_gate)
+        {
+            _reading = default;
             Save(_record with { Result = _record.Result with { Steps = steps } });
+        }
     }
 
     // Corrections accepted during summarization stay queued for the next request under this same lock.
@@ -204,6 +218,7 @@ public sealed class ConversationTurn : IDisposable
         lock (_gate)
         {
             _finished = _sealed = true;
+            _reading = default;
             if (result is not null)
                 Save(_record with { Result = result });
         }

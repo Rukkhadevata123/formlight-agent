@@ -1,9 +1,8 @@
 using Formlight.Agent.Cli;
 using Formlight.Agent.Web.Hosting;
 using Formlight.Execution;
-using static Formlight.Agent.Checks.DeskFixture;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.DeskFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -13,7 +12,7 @@ internal static class SelectionChecks
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var options = await ConfigureAsync(path, CancellationToken.None, "--root", files.First);
         var catalog = options.Providers;
         var primary = catalog.Choices().Single();
@@ -57,7 +56,7 @@ internal static class SelectionChecks
     {
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(CancellationToken.None);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var options = await ConfigureAsync(path, CancellationToken.None);
         var list = options.Workspaces;
         var model = options.Providers.Choices().Single();

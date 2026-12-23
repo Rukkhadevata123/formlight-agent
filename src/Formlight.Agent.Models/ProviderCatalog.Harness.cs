@@ -4,14 +4,14 @@ public sealed partial class ProviderCatalog
 {
     private static void ValidateHarness(Settings settings)
     {
-        settings.Harness?.Validate(false);
+        settings.Harness?.Validate(project: false);
         if (settings.ProjectHarness is null)
             return;
         foreach (var (id, project) in settings.ProjectHarness)
         {
             if (string.IsNullOrWhiteSpace(id) || project is null || !Path.IsPathFullyQualified(project.Root))
                 throw new InvalidDataException("工作区偏好需要目录身份和绝对路径。");
-            project.Settings.Validate(true);
+            project.Settings.Validate(project: true);
         }
     }
 
@@ -30,8 +30,8 @@ public sealed partial class ProviderCatalog
     /// <summary>Commit edited layers in one write, retaining unrelated edits and rejecting stale browser forms.</summary>
     public void SetHarness(HarnessSettings expected, HarnessOverrides? user = null, HarnessOverrides? project = null)
     {
-        user?.Validate(false);
-        project?.Validate(true);
+        user?.Validate(project: false);
+        project?.Validate(project: true);
         lock (_gate)
         {
             if (Harness(expected.Root, expected.DirectoryId) != expected)

@@ -1,5 +1,4 @@
-using Formlight.Agent.Web.Components;
-using static Formlight.Agent.Checks.ReplayFixture;
+using Formlight.Agent.Web.Components.Transcript;
 
 namespace Formlight.Agent.Checks;
 

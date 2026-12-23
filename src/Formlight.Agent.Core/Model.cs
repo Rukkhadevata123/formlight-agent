@@ -121,6 +121,9 @@ public enum TurnStatus
     RequestLimit
 }
 
+/// <summary>Usage coverage, latest confirmed report and total when all requests reported.</summary>
+public readonly record struct TurnUsage(int ReportCount, (int Number, TokenUsage Usage)? Latest, (long Input, long Output)? Total);
+
 /// <summary>The terminal request number and accepted steps, including any individual tool failures.</summary>
 public sealed record TurnResult(
     TurnStatus Status, int RequestNumber, ImmutableArray<AgentStep> Steps, string? Error = null, PartialAnswer? Partial = null)
@@ -172,12 +175,28 @@ public sealed record TurnResult(
         return Enumerable.Range(1, RequestNumber).Select(UsageAt).OfType<TokenUsage>();
     }
 
+    /// <summary>Read each reported request once, including rejected or interrupted responses.</summary>
+    public TurnUsage SummarizeUsage()
+    {
+        long input = 0, output = 0;
+        var count = 0;
+        (int, TokenUsage)? latest = null;
+        foreach (var number in Enumerable.Range(1, RequestNumber))
+        {
+            if (UsageAt(number) is not { } usage)
+                continue;
+            count++;
+            latest = (number, usage);
+            input += usage.Input;
+            output += usage.Output;
+        }
+        return new(count, latest, count == RequestNumber ? (input, output) : null);
+    }
+
     /// <summary>Count known usage without presenting an incomplete sum as the total.</summary>
     public (long Input, long Output)? TotalUsage()
     {
-        var reports = Reports().ToArray();
-        return reports.Length == RequestNumber
-            ? (reports.Sum(s => (long)s.Input), reports.Sum(s => (long)s.Output)) : null;
+        return SummarizeUsage().Total;
     }
 }
 

@@ -12,9 +12,18 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
                                             └→ MiniMcpWorkspaceSession → MCP（CLI 可选）
 ```
 
+沿这条链路阅读时，可以从下面几个目录开始。
+
+| 要查的问题 | 代码位置 |
+| --- | --- |
+| 一次请求如何结束、计量和分派 | [Core/Loop](../src/Formlight.Agent.Core/Loop) 保存单轮内部状态，公共请求、工具和历史记录类型留在 Core 根目录 |
+| 如何把模型协议映射成事件 | [Models/Responses](../src/Formlight.Agent.Models/Responses) 负责输入组装、预算、压缩和流解析，提供方配置与公开客户端留在 Models 根目录 |
+| 输入框如何判断能否发送 | [Composition](../src/Formlight.Agent.Web/Components/Composition) 保存当前标签页的草稿，统一计算普通发送、追加、排队和临时追问的限制 |
+| 历史和运行信息如何显示 | [Transcript](../src/Formlight.Agent.Web/Components/Transcript) 展示消息和工具回执，[Diagnostics](../src/Formlight.Agent.Web/Components/Diagnostics) 展示状态与用量，[Settings](../src/Formlight.Agent.Web/Components/Settings) 管理配置 |
+
 ## 1. 选定模型、目录和本轮的写入者
 
-[Web 入口](../src/Formlight.Agent.Web/Program.cs) 启动本机服务。[AgentDesk](../src/Formlight.Agent.Web/Hosting/AgentDesk.cs) 在宿主内持有活动轮次。浏览器通过 [DeskUpdates](../src/Formlight.Agent.Web/Hosting/DeskUpdates.cs) 观察变化。两个标签页可以查看同一轮，断线后重新读取快照。[CLI 入口](../src/Formlight.Agent.Cli/Program.cs) 则交给 [AskCommand](../src/Formlight.Agent.Cli/AskCommand.cs) 处理单次命令。
+[Web 入口](../src/Formlight.Agent.Web/Program.cs) 启动本机服务。[AgentDesk](../src/Formlight.Agent.Web/Hosting/AgentDesk.cs) 把对话摘要和对应的[活动轮次](../src/Formlight.Agent.Web/Hosting/ActiveTurn.cs)一起发布，结束后仅保留摘要。浏览器通过 [DeskUpdates](../src/Formlight.Agent.Web/Hosting/DeskUpdates.cs) 观察变化。两个标签页可以查看同一轮，断线后重新读取快照。[CLI 入口](../src/Formlight.Agent.Cli/Program.cs) 则交给 [AskCommand](../src/Formlight.Agent.Cli/AskCommand.cs) 处理单次命令。
 
 两个入口共用 [AgentHome](../src/Formlight.Agent.Hosting/AgentHome.cs)，从同一配置目录读取模型选择、对话和恢复路径。宿主先打开工作会话，再构造 [AgentRun](../src/Formlight.Agent.Hosting/AgentRun.cs)。它借用工作会话，自己持有对话的写入权，避免两个请求同时推进同一段对话。会话由外层宿主负责关闭。
 
@@ -36,9 +45,9 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 [临时追问](../src/Formlight.Agent.Hosting/SideQuestion.cs)只读最近问答。Web 和 CLI 在申请工作区之前分流，另建一个无工具、只请求一次的循环。它使用独立的取消信号、计时与计量对象。Web 把结果留在当前标签页，主线的更正、队列、历史写入和累计费用不参与。
 
-[会话引用与分叉](../src/Formlight.Agent.Core/ConversationTransfers.cs)共用对话 ID、轮次 ID 和序号定位来源。引用在发送前重读选区并比较原文，仅本轮作为背景使用。分叉在原对话写锁内创建新目录，按顺序写入文字副本和新的 ID，再一次改名发布。继承记录没有工具调用、预演授权或计费请求。回答和问题中回显的已知补丁预演编号也会移除。
+[会话引用与分叉](../src/Formlight.Agent.Core/ConversationStore.Transfers.cs)共用对话 ID、轮次 ID 和序号定位来源。引用在发送前重读选区并比较原文，仅本轮作为背景使用。分叉在原对话写锁内创建新目录，按顺序写入文字副本和新的 ID，再一次改名发布。继承记录没有工具调用、预演授权或计费请求。回答和问题中回显的已知补丁预演编号也会移除。
 
-[手动记忆](../src/Formlight.Agent.Core/ConversationMemory.cs)保存在来源对话目录的 `manual-notes` 中，沿用对话写锁与原子替换。删除对话时随目录一同移除。[请求组装](../src/Formlight.Agent.Hosting/TurnInputs.cs)按范围取最新的完整条目，预算为 1,024 token 与模型输入上限八分之一的较小值。每轮最多 8 条。记忆和引用都按背景文本处理，不改变工具授权，压缩请求不带原文，诊断保留来源与计量。
+[手动记忆](../src/Formlight.Agent.Core/ConversationStore.Memory.cs)保存在来源对话目录的 `manual-notes` 中，沿用对话写锁与原子替换。删除对话时随目录一同移除。[请求组装](../src/Formlight.Agent.Hosting/TurnInputs.cs)按范围取最新的完整条目，预算为 1,024 token 与模型输入上限八分之一的较小值。每轮最多 8 条。记忆和引用都按背景文本处理，不改变工具授权，压缩请求不带原文，诊断保留来源与计量。
 
 ### 指令如何进入本轮
 
@@ -48,7 +57,7 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 ## 2. 模型先提出操作，程序再执行
 
-[ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 通过 [ResponsesInput](../src/Formlight.Agent.Models/ResponsesInput.cs) 组装请求。[AgentInstructions](../src/Formlight.Agent.Models/AgentInstructions.cs) 组合基础约束、问答或编辑模式、可用工具和交付要求。同一模式的普通请求保持固定指令和工具定义不变。工作进展、验证状态、剩余次数、整轮时限与输入余量放在最后一条 `developer` 消息里。
+[ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 通过 [ResponsesInput](../src/Formlight.Agent.Models/Responses/ResponsesInput.cs) 组装请求。[AgentInstructions](../src/Formlight.Agent.Models/Responses/AgentInstructions.cs) 组合基础约束、问答或编辑模式、可用工具和交付要求。同一模式的普通请求保持固定指令和工具定义不变。工作进展、验证状态、剩余次数、整轮时限与输入余量放在最后一条 `developer` 消息里。
 
 | 请求 | 输入顺序 |
 | --- | --- |
@@ -56,9 +65,9 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 | 同轮续接 | 去掉上次预算的已有输入、原顺序模型输出、按调用 ID 配对的结果、本次更正、本次预算 |
 | 独立总结 | 本轮规则与技能目录、可选历史、问题、全部更正、逐项工具证据、本次预算。没有可调用工具或提供方私有续接项 |
 
-模型可能先请求读取 README 和检查测试入口。流式参数可以交错到达，[ModelResponse](../src/Formlight.Agent.Core/ModelResponse.cs) 按调用 ID 归并，限制为 32 个调用，文本、工具名、ID 和参数共享 4 Mi 个 UTF-16 代码单元的上限。
+模型可能先请求读取 README 和检查测试入口。流式参数可以交错到达，[ModelResponse](../src/Formlight.Agent.Core/Loop/ModelResponse.cs) 按调用 ID 归并，限制为 32 个调用，文本、工具名、ID 和参数共享 4 Mi 个 UTF-16 代码单元的上限。
 
-[AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 等到响应完整结束，才调用 `PrepareBatch` 为整批操作绑定工具。未知工具、重复 ID 或参数格式错误会阻止整批分派。参数已经拼成合法 JSON 时如果断流，同样不会执行。模型文本中的调用标记不会被解释成命令。
+[AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 通过 `CreateRequest` 组装本次输入，`ConsumeAsync` 读完整个流后才交给 [ToolBatch.Bind](../src/Formlight.Agent.Core/Loop/ToolBatch.cs) 校验。批次通过后由 `ExecuteAsync` 按顺序分派。未知工具、重复 ID 或参数格式错误会阻止整批分派。参数已经拼成合法 JSON 时如果断流，同样不会执行。模型文本中的调用标记不会被解释成命令。
 
 已知工具可以用 `ToolArgumentException` 指定可纠正的字段和安全提示，例如 `read_output` 的输出编号、字段或范围。发生这种错误时，整批执行零次。有误的项收到 `InvalidArguments`，其他项收到 `Skipped`。模型续接保留每个调用 ID 的配对，省略被拒批次的函数参数。新请求使用原有预算，模型可以更正或总结。同类错误按工具名和字段计入重复检测。未知工具、协议异常和未明确分类的参数错误仍会终止本轮。
 
@@ -85,9 +94,9 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 ### 如何决定继续修复还是收尾
 
-[请求指引](../src/Formlight.Agent.Models/AgentInstructions.cs)要求模型逐项核对原始要求、更正和工具结果，说明哪些事项未完成。每次请求开始时，循环用整轮计时器的单调时钟计算剩余秒数。适配器给出包含本次在内的请求数、可用工具批次和本次输入余量。估算包含续接项，在加入余量提示后只需重算指令。超过半程时提醒核对剩余要求。只剩三批工具或 90 秒时提醒缩小范围。最后一批工具、只剩 30 秒或输入紧张时，优先提示验证和收尾。时间与用量的硬限制仍单独生效。
+[请求指引](../src/Formlight.Agent.Models/Responses/AgentInstructions.cs)要求模型逐项核对原始要求、更正和工具结果，说明哪些事项未完成。每次请求开始时，循环用整轮计时器的单调时钟计算剩余秒数。适配器给出包含本次在内的请求数、可用工具批次和本次输入余量。估算包含续接项，在加入余量提示后只需重算指令。超过半程时提醒核对剩余要求。只剩三批工具或 90 秒时提醒缩小范围。最后一批工具、只剩 30 秒或输入紧张时，优先提示验证和收尾。时间与用量的硬限制仍单独生效。
 
-[TurnProgress](../src/Formlight.Agent.Core/TurnProgress.cs)按工具的实际执行顺序处理回执。它只把计数、状态和退出码用于生成指引。命令、文件内容和编译诊断留在工具结果里。模型根据具体诊断决定如何修复，写入仍需预演、确认和版本检查。每次确认补丁写入后，之前的验证都转为待验证。检查按工作目录和命令原文配对，复测只更新对应项。后台任务另有接收与完成记录。
+[TurnProgress](../src/Formlight.Agent.Core/Loop/TurnProgress.cs)按工具的实际执行顺序处理回执。它只把计数、状态和退出码用于生成指引。命令、文件内容和编译诊断留在工具结果里。模型根据具体诊断决定如何修复，写入仍需预演、确认和版本检查。每次确认补丁写入后，之前的验证都转为待验证。检查按工作目录和命令原文配对，复测只更新对应项。后台任务另有接收与完成记录。
 
 循环按批判断是否获得新信息。文件读取比较路径、范围和结果，前台命令比较工作目录、命令、验证标记和结果。比较时忽略调用 ID。已标记的验证命令重复返回同一非零退出码时，即使构建日志中的耗时改变，仍按相同失败处理。批中只要有新观察就不计为重复。达到 `repeatLimit` 后，下一次请求只允许总结。默认连续第一批重复会收到换策略提示，第二批重复后停止使用工具。确认写入或收到新的本轮更正会清空重复记录。更正与提前收尾共用轮次锁，已经接收的更正优先，实际达到请求上限时仍只剩总结。
 
@@ -104,7 +113,7 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 ### 模型如何补读长输出
 
-[ToolOutputs](../src/Formlight.Agent.Models/ToolOutputs.cs) 根据[请求预算](configuration.md)决定每项工具结果保留多少正文。普通结果保留首尾，`contextTruncated` 标明输入有省略。`omitted` 按字段给出半开区间 `[start, end)`，按过滤后文本从零计 UTF-16 偏移。日志中含 error、failed 或 exception 的行最多提示六个行号。过长的文件变更列表以文件数和 `changes` 引用替代。调用 ID、退出码、清理状态和写入回执随结果保留。
+[ToolOutputs](../src/Formlight.Agent.Models/Responses/ToolOutputs.cs) 根据[请求预算](configuration.md)决定每项工具结果保留多少正文。普通结果保留首尾，`contextTruncated` 标明输入有省略。`omitted` 按字段给出半开区间 `[start, end)`，按过滤后文本从零计 UTF-16 偏移。日志中含 error、failed 或 exception 的行最多提示六个行号。过长的文件变更列表以文件数和 `changes` 引用替代。调用 ID、退出码、清理状态和写入回执随结果保留。
 
 [read_output](../src/Formlight.Agent.Tools/ReadOutputTool.cs) 从 `ToolContext.History` 查找本轮早先批次的回执。工具只接受已保存的 `outputId` 和白名单字段，不按路径打开文件。前台使用执行端调用 ID，后台每次查询另分配快照 ID。读文件和日志可用从 1 开始、两端都包含的行号，行号相对于本次保存的内容。读差异可按精确路径和文件内从 1 开始的区块号选择。单页默认 4,096，最多 8,192 个 UTF-16 单元。若预算又缩短了这一页，下一页从实际发送的 `nextOffset` 开始。
 
@@ -114,7 +123,7 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 [会话历史](../src/Formlight.Agent.Core/ConversationContext.cs) 从最新一轮往前读取，遇到已完成的摘要就停止。每轮最多整理 12,288 个 UTF-16 单元，包含提问、回答、更正、执行事实和最近六次调用中的普通工具片段。另设约 2 Mi 个单元的历史读取上限。达到上限时，较早内容仍在本机，摘要只覆盖实际选中的范围。
 
-手动 `/compact` 和自动压缩共用 [CompactionPlan](../src/Formlight.Agent.Models/CompactionPlan.cs)。模型负责归纳目标、决策、理由、约束、未完成事项与下一步。程序另存用户更正、提交回执、标记为验证的命令与退出码、未确认的操作。单份写入记录最多取 3,072 个 UTF-16 单元，验证记录最多取 768 个。跨轮事实默认合计最多保留 6,144 个，超出时保留较新内容并标记省略。核对长路径、多文件修改时仍可展开原回执。
+手动 `/compact` 和自动压缩共用 [CompactionPlan](../src/Formlight.Agent.Models/Responses/CompactionPlan.cs)。模型负责归纳目标、决策、理由、约束、未完成事项与下一步。程序另存用户更正、提交回执、标记为验证的命令与退出码、未确认的操作。单份写入记录最多取 3,072 个 UTF-16 单元，验证记录最多取 768 个。跨轮事实默认合计最多保留 6,144 个，超出时保留较新内容并标记省略。核对长路径、多文件修改时仍可展开原回执。
 
 1. [模型适配器](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 估算即将发送的单次输入。开启自动压缩、有较早内容可压缩且达到触发比例（默认 80%）时，用当前请求名额生成摘要。最后一次答复保留给原任务，紧接压缩的下一次请求也不会再次自动压缩。
 2. 摘要请求复用当前模型，不提供工具。输入由已有摘要、历史片段、较早的本轮步骤、用户更正和可选保留重点组成。模型私有续接项不进入摘要。若历史超限，先缩短正文并保留历史首尾，在本机复算。
@@ -125,15 +134,17 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 ### 诊断与录制
 
-[请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)在循环内使用单调时钟测量耗时。每个输入项的来源和省略范围与 SDK 对象一起构造。[计数器](../src/Formlight.Agent.Models/InputTokenEstimate.cs)按序列化的内容分项估算，加入余量提示时只重新计量末条预算消息的文字。私有续接项参与计数，正文只由适配器在本轮持有。公开回报见 [PublishedReasoning](../src/Formlight.Agent.Models/PublishedReasoning.cs)。
+[TurnMeasurements](../src/Formlight.Agent.Core/Loop/TurnMeasurements.cs) 在循环内使用单调时钟测量耗时，生成[请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)。每个输入项的来源和省略范围与 SDK 对象一起构造。[计数器](../src/Formlight.Agent.Models/InputTokenEstimate.cs)按序列化的内容分项估算，加入余量提示时只重新计量末条预算消息的文字。私有续接项参与计数，正文只由适配器在本轮持有。公开回报见 [PublishedReasoning](../src/Formlight.Agent.Models/Responses/PublishedReasoning.cs)。
 
 [运行阶段](../src/Formlight.Agent.Core/RequestActivity.cs)把模型进展、工具参数、流关闭、校验、执行、保存和取消清理分开。阶段变化立即通知，连续同阶段事件按 250 毫秒节流。浏览器本地推进计时。中断时保存阶段和相对耗时，不写入进程内时钟值。请求用量独立于工具校验，拒绝整批时仍计入已回报的用量和价格。
 
-显式开启录制时，[片段提取](../src/Formlight.Agent.Models/RequestExcerpts.cs)只读取允许展示的字段。[事件记录器](../src/Formlight.Agent.Core/TurnRecording.cs)把调用 ID 换成请求内的序号，保留分片顺序、长度、工具名和回执状态。每次请求最多保留 2,048 个合并后的模型事件，另记实际回执。结束时随轮次保存，跨轮提示词不会带上录制。离线回放用占位内容驱动同一个响应解析器，核对调用和回执。它不构造工作会话，不执行工具，也不重发原请求。删除录制时取得对话写入权，原子替换该轮快照，只清掉录制字段。
+显式开启录制时，[片段提取](../src/Formlight.Agent.Models/Responses/RequestExcerpts.cs)只读取允许展示的字段。[事件记录器](../src/Formlight.Agent.Core/Loop/TurnRecorder.cs)把调用 ID 换成请求内的序号，保留分片顺序、长度、工具名和回执状态。每次请求最多保留 2,048 个合并后的模型事件，另记实际回执。结束时随轮次保存，跨轮提示词不会带上录制。离线回放用占位内容驱动同一个响应解析器，核对调用和回执。它不构造工作会话，不执行工具，也不重发原请求。删除录制时取得对话写入权，原子替换该轮快照，只清掉录制字段。
 
 ### 网页如何展示回答
 
-[AnswerMarkdown](../src/Formlight.Agent.Web/Components/AnswerMarkdown.cs) 用 Markdig 解析回答，禁用原始 HTML，移除外部图片并检查链接。流式正文先显示普通代码。完成或中断后，[MessageText](../src/Formlight.Agent.Web/Components/MessageText.razor) 把定稿交给[本地高亮脚本](../src/Formlight.Agent.Web/wwwroot/code.js)，只处理明确标注且受支持的语言，复制时读取代码文本。命令与工具输出单独展示。
+[Home](../src/Formlight.Agent.Web/Components/Pages/Home.razor.cs) 每次向前加载 12 轮。对话未变化时，它保留当前页面的展示对象，只读取更早的轮次。若其他标签页已经续问、删除录制或移除对话，旧页面会重新核对索引。工具回执可按不可变对象复用，仍在执行的调用和会更新差异覆盖范围的补丁会重新解析。
+
+[AnswerMarkdown](../src/Formlight.Agent.Web/Components/Transcript/AnswerMarkdown.cs) 用 Markdig 解析回答，禁用原始 HTML，移除外部图片并检查链接。流式正文先显示普通代码。完成或中断后，[MessageText](../src/Formlight.Agent.Web/Components/Transcript/MessageText.razor) 把定稿交给[本地高亮脚本](../src/Formlight.Agent.Web/wwwroot/code.js)，只处理明确标注且受支持的语言，复制时读取代码文本。命令与工具输出单独展示。
 
 Web 使用与 [Folio](https://github.com/Rukkhadevata123/formlight-folio/tree/29e4651b364b03a7b12da011dbb6737c1a55270b/src/theme/default/scripts/vendor) 相同的 [Highlight.js 11.11.1](../src/Formlight.Agent.Web/wwwroot/vendor/highlight.min.js) 静态文件。更新时一并核对[许可证](../src/Formlight.Agent.Web/wwwroot/vendor/highlight-LICENSE.txt)，并运行[浏览器验收](testing.md#浏览器验收)。
 
@@ -147,7 +158,7 @@ Web 使用与 [Folio](https://github.com/Rukkhadevata123/formlight-folio/tree/29
 
 本轮补充、下一轮排队和撤回共用轮次锁。补充指令在请求开始时锁定。请求中断时，跨轮历史将已锁定的补充标为对应请求未完成，保留可用的部分正文。仍在等待的消息不进入模型上下文。只有活跃宿主在本轮正常完成、释放工作会话并再次核对模型和目录后，才会启动一轮合并的后续请求。历史文件仅供恢复查看。
 
-整轮取消按轮次锁首次接受的原因记录。[模型计时器](../src/Formlight.Agent.Core/TimeLimits.cs) 分别监控请求总时长与输出停滞。整轮尚未取消时，最先触发的模型计时器记录原因并取消请求。比如先达到空闲时限，即使清理连接期间请求和整轮也相继超时，仍会看到 `StreamIdle`。如果整轮先取消，则保留整轮的停止原因。工具的退出码、超时、清理和待核实状态单独保留。见[时间预算](configuration.md)。
+整轮取消按轮次锁首次接受的原因记录。[模型计时器](../src/Formlight.Agent.Core/Loop/ModelDeadline.cs) 分别监控请求总时长与输出停滞。整轮尚未取消时，最先触发的模型计时器记录原因并取消请求。比如先达到空闲时限，即使清理连接期间请求和整轮也相继超时，仍会看到 `StreamIdle`。如果整轮先取消，则保留整轮的停止原因。工具的退出码、超时、清理和待核实状态单独保留。见[时间预算](configuration.md)。
 
 | 标识 | 用途 |
 | --- | --- |

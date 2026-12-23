@@ -201,9 +201,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
         const string omitted = "[older facts omitted]\n";
         if (limit <= omitted.Length)
             return "";
-        var start = text.Length - limit + omitted.Length;
-        if (char.IsLowSurrogate(text[start]))
-            start++;
+        var start = Utf16Text.SuffixStart(text, text.Length - limit + omitted.Length);
         return omitted + text[start..];
     }
 
@@ -228,9 +226,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
             }
             else if (correction.Length > room)
             {
-                var prefix = room / 2;
-                if (char.IsHighSurrogate(correction[prefix - 1]))
-                    prefix--;
+                var prefix = Utf16Text.PrefixEnd(correction, room / 2);
                 correction = correction[..prefix] + Tail(correction[prefix..], room - prefix);
             }
             return new(Tail(Details, remaining - correction.Length), outcome, correction, Uncertain);
@@ -254,9 +250,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
         if (value.Length <= size)
             return value;
         const string marker = " [truncated]\n";
-        var count = size - marker.Length;
-        if (char.IsHighSurrogate(value[count - 1]))
-            count--;
+        var count = Utf16Text.PrefixEnd(value, size - marker.Length);
         return value[..count] + marker;
     }
 }

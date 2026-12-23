@@ -41,6 +41,6 @@ public static class SideQuestion
 
     private static string Clip(string value)
     {
-        return value.Length <= 1024 ? value : value[..(char.IsHighSurrogate(value[1023]) ? 1023 : 1024)] + "…";
+        return Utf16Text.Shorten(value, 1024);
     }
 }

@@ -3,9 +3,8 @@ using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Web.Hosting;
-using static Formlight.Agent.Checks.DeskFixture;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.DeskFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -21,7 +20,7 @@ internal static class AttachmentChecks
         File.WriteAllText(Path.Combine(files.First, FileName), "alpha\r\n中文🌲\r\nomega\n");
         File.WriteAllText(Path.Combine(files.Second, FileName), "alpha\r\n中文🌲\r\nomega\n");
         File.WriteAllText(Path.Combine(files.First, "说明 文档.txt"), "wrong file");
-        var options = await ConfigureAsync(Path.Combine(files.Home, "settings.json"), default,
+        var options = await ConfigureAsync(files.Settings, default,
             "--root", files.First, "--workspace", "other", files.Second);
         var checkout = options.Workspaces.Find("local")!;
         var paths = WorkspaceFiles.Discover(checkout, options.Providers.ProtectedPaths(), default).Paths;
@@ -56,7 +55,7 @@ internal static class AttachmentChecks
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
-        var options = await ConfigureAsync(Path.Combine(files.Home, "settings.json"), default, "--root", files.First);
+        var options = await ConfigureAsync(files.Settings, default, "--root", files.First);
         var registry = options.Providers;
         var image = new PngInput(Convert.FromBase64String(Png));
         Reject(() => new PngInput(new byte[PngInput.MaxBytes + 1]));
@@ -84,7 +83,7 @@ internal static class AttachmentChecks
     {
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(default);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         File.WriteAllText(Path.Combine(files.First, FileName), "unselected-top\r\nxxSELECTED-ONLYyy\r\nunselected-bottom");
         var options = await ConfigureAsync(path, default, "--root", files.First);
         var root = options.Workspaces.Find("local")!;
@@ -148,7 +147,7 @@ internal static class AttachmentChecks
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
         File.WriteAllText(Path.Combine(files.First, "note.txt"), "CURRENT-SOURCE");
-        var options = await ConfigureAsync(Path.Combine(files.Home, "settings.json"), default, "--root", files.First);
+        var options = await ConfigureAsync(files.Settings, default, "--root", files.First);
         var registry = options.Providers;
         registry.ConfigureModel(registry.Choices().Single(), "test", "", null, settings: new(new(InputModalities: "text,image")));
         registry.SetLimits(registry.Choices().Single(), 4096, 1024, new(), 4, null);
@@ -171,14 +170,6 @@ internal static class AttachmentChecks
             resumed.Split("CURRENT-SOURCE").Length == 2 && resumed.Split(Png).Length == 2,
             "Compaction consumed, duplicated or lost this turn's selections.");
     }
-
-    private static void Reject(Action action)
-    {
-        try { action(); }
-        catch (InvalidDataException) { return; }
-        throw new InvalidOperationException("Accepted an invalid attachment.");
-    }
-
     private static async Task RejectAsync(Func<Task> action)
     {
         try { await action(); }

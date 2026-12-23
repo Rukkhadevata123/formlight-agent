@@ -2,9 +2,8 @@ using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
-using static Formlight.Agent.Checks.DeskFixture;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.DeskFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -13,12 +12,10 @@ internal static class ConversationFeatureChecks
     internal static async Task AsideIsolation()
     {
         using var files = new WorkspaceFixture();
-        Directory.CreateDirectory(files.First);
-        var path = Path.Combine(files.Home, "settings.json");
-        var options = await ConfigureAsync(path, default, "--root", files.First);
+        var path = files.Settings;
+        var options = await ConfigureLocalAsync(files);
         var choice = options.Providers.Choices().Single();
-        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new ResponseGate();
         var charged = UsageAnswer(new
         {
             input_tokens = 23,
@@ -29,17 +26,11 @@ internal static class ConversationFeatureChecks
         }, "SIDE-ANSWER");
         var transport = new ResponseFixture(Answer("MAIN-ANSWER"), charged, Answer("NEXT"))
         {
-            BeforeResponse = (index, token) =>
-            {
-                if (index != 0)
-                    return Task.CompletedTask;
-                running.SetResult();
-                return finish.Task.WaitAsync(token);
-            }
+            BeforeResponse = gate.BeforeResponse
         };
         await using var desk = Open(options, transport);
         var id = await desk.StartAsync(new("MAIN-QUESTION", "local", choice, true, null, null, false));
-        await running.Task;
+        await gate.WaitAsync();
         var turn = desk.Current(id)!.Turn.TurnId;
         Expect(SideQuestion.Parse(" /btw  为什么 ") == "为什么" && SideQuestion.Parse("/btwice") is null &&
             !desk.Queue(id, turn, "/btw private") && !desk.Interrupt(id, turn, "/btw private") &&
@@ -47,13 +38,18 @@ internal static class ConversationFeatureChecks
         var before = JsonSerializer.Serialize(desk.Read(id, 1));
         var reply = await desk.AskAsideAsync(id, turn, choice, "SIDE-QUESTION", null, default);
         var wire = transport.Requests[1].GetRawText();
+        var users = transport.Requests[1].GetProperty("input").EnumerateArray()
+            .Where(part => part.TryGetProperty("role", out var role) && role.ValueEquals("user"))
+            .Select(part => part.GetProperty("content")[0].GetProperty("text").GetString()).ToArray();
+        Expect(users is [var background, "SIDE-QUESTION"] && background!.Contains("MAIN-QUESTION", StringComparison.Ordinal),
+            "Aside background and question were merged, reordered or given an unexpected role.");
         Expect(reply is { Status: TurnStatus.Completed, RequestNumber: 1, Steps: [{ Text: "SIDE-ANSWER" }] } &&
             CostSummary.Include(reply).Totals is [{ Currency: "CNY", Reported: true, Amount: 0.03m }] &&
             reply.TotalUsage() == (23, 7) && reply.Diagnostics!.Requests[0].Input!.Parts.Any(p => p.Source == InputSource.Quote) &&
             !transport.Requests[1].TryGetProperty("tools", out _) && wire.Contains("MAIN-QUESTION", StringComparison.Ordinal) &&
             !wire.Contains("QUEUED", StringComparison.Ordinal) && JsonSerializer.Serialize(desk.Read(id, 1)) == before &&
             desk.Current(id)!.Turn.FollowUps.Length == 1, "Aside modified or leaked the running turn.");
-        finish.SetResult();
+        gate.Release();
         await FinishedAsync(desk, id, default);
         Expect(desk.Read(id, 3) is [{ Answer: "MAIN-ANSWER", Instructions.IsEmpty: true },
         { FromQueue: true, Prompt: "QUEUED", PriorCosts: { Missing: 1, Totals.IsEmpty: true } }] && transport.Requests.Count == 3 &&
@@ -72,9 +68,8 @@ internal static class ConversationFeatureChecks
     internal static async Task BranchAndQuote()
     {
         using var files = new WorkspaceFixture();
-        Directory.CreateDirectory(files.First);
-        var path = Path.Combine(files.Home, "settings.json");
-        var options = await ConfigureAsync(path, default, "--root", files.First);
+        var path = files.Settings;
+        var options = await ConfigureLocalAsync(files);
         var choice = options.Providers.Choices().Single();
         var store = options.Home.Store;
         const string patch = """{"patch":"*** Begin Patch\n*** Add File: fork.txt\n+pending\n*** End Patch\n"}""";
@@ -140,7 +135,7 @@ internal static class ConversationFeatureChecks
     {
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(default);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var options = await ConfigureAsync(path, default, "--root", files.First, "--workspace", "other", files.Second);
         var choice = options.Providers.Choices().Single();
         var transport = new ResponseFixture(Answer("Seed"), Answer("Here"), Answer("Shared"), Answer("Other"));
@@ -178,7 +173,7 @@ internal static class ConversationFeatureChecks
         var confirmed = desk.Threads().Single(t => t.Id == id);
         desk.ForgetMemory(id, personal.Id);
         Expect(store.Memories(id, first.Target) is [{ Scope: MemoryScope.Workspace }], "Removal affected another note.");
-        RejectDelete(() => desk.Delete(confirmed, original));
+        Reject(() => desk.Delete(confirmed, original));
         desk.Delete(confirmed, store.NotesForDeletion(id));
         Expect(store.Memories(fork, first.Target).Length == 0, "Deleted source left a workspace memory behind.");
     }
@@ -186,9 +181,8 @@ internal static class ConversationFeatureChecks
     internal static async Task ConversationCli()
     {
         using var files = new WorkspaceFixture();
-        Directory.CreateDirectory(files.First);
-        var path = Path.Combine(files.Home, "settings.json");
-        var options = await ConfigureAsync(path, default, "--root", files.First);
+        var path = files.Settings;
+        var options = await ConfigureLocalAsync(files);
         var service = new ResponseFixture(Answer("leftRIGHT"), Answer("quoted"));
         using var http = new HttpClient(service);
         var cli = new AskCommand(http);
@@ -215,12 +209,5 @@ internal static class ConversationFeatureChecks
         var sent = service.Requests[1].GetRawText();
         Expect(service.Requests.Count == 2 && sent.Contains("RIGHT", StringComparison.Ordinal) &&
             !sent.Contains("leftRIGHT", StringComparison.Ordinal), "CLI quote or offline commands sent extra data.");
-    }
-
-    private static void Reject(Action change)
-    {
-        try { change(); }
-        catch (InvalidDataException) { return; }
-        throw new InvalidOperationException("Stale or invalid conversation operation was accepted.");
     }
 }

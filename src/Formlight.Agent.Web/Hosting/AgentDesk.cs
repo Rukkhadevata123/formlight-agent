@@ -1,4 +1,3 @@
-using System.Text;
 using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
@@ -6,62 +5,6 @@ using Formlight.Agent.Tools;
 using Formlight.Agent.Web.Hosting.Jobs;
 
 namespace Formlight.Agent.Web.Hosting;
-
-/// <summary>Sidebar item without tool payloads.</summary>
-public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, string Project, DateTimeOffset Updated,
-    string? Model, bool Active, string? Error = null, int Revision = 0);
-
-/// <summary>Current turn with transient model text.</summary>
-public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer,
-    bool FinishRequested, RequestActivity? Activity)
-{
-    internal string Stage => Activity?.Phase switch
-    {
-        _ when Cancelling => "正在停止",
-        RequestPhase.Writing when Turn.Result.Diagnostics?.Requests.LastOrDefault()?.Input?.Compaction is not null
-            => "正在压缩上下文",
-        var phase => Label(phase)
-    };
-
-    internal string? BudgetHint
-    {
-        get
-        {
-            if (Cancelling || Activity is not { } stage)
-                return null;
-            if (FinishRequested)
-            {
-                return stage.Phase switch
-                {
-                    RequestPhase.Executing => "当前工具完成后总结",
-                    RequestPhase.Waiting or RequestPhase.Reasoning or RequestPhase.Arguments => "等当前响应结束后收尾",
-                    _ => "已请求收尾，不再启动新工具"
-                };
-            }
-            if (!CanSteer)
-                return "本次只做总结";
-            var left = stage.Limit - stage.Number;
-            return left <= 3 ? $"剩余 {left} 次请求，含总结" : null;
-        }
-    }
-
-    internal static string Label(RequestPhase? phase)
-    {
-        return phase switch
-        {
-            RequestPhase.Waiting => "等待模型",
-            RequestPhase.Reasoning => "模型推理中",
-            RequestPhase.Writing => "正在回答",
-            RequestPhase.Arguments => "接收工具参数",
-            RequestPhase.Draining => "等待响应流关闭",
-            RequestPhase.Validating => "校验响应",
-            RequestPhase.Executing => "执行工具",
-            RequestPhase.Saving => "保存检查点",
-            RequestPhase.Cancelling => "等待取消清理",
-            _ => "准备输入"
-        };
-    }
-}
 
 internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
     Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false, TurnInputs? Inputs = null);
@@ -76,9 +19,16 @@ internal sealed class AgentDesk : IAsyncDisposable
     // Readers must not race a directory rename. Always acquire this before _gate when both are needed.
     private readonly Lock _history = new();
     private readonly SemaphoreSlim _admission = new(1, 1);
-    private readonly Dictionary<Guid, ConversationSummary> _threads = [];
+
+    // Publish the summary and its live owner together. A completed entry holds no execution state.
+    private sealed class Entry(ConversationSummary summary, ActiveTurn? owner = null)
+    {
+        internal ConversationSummary Summary { get; } = summary with { Active = owner is not null };
+        internal ActiveTurn? Owner => owner;
+    }
+
+    private readonly Dictionary<Guid, Entry> _threads = [];
     private readonly Dictionary<string, List<ConversationSummary>> _unregistered = [];
-    private readonly Dictionary<Guid, Running> _active = [];
     private readonly ConversationStore _store;
     private readonly HttpClient _http;
     private readonly CancellationTokenSource _shutdown;
@@ -112,13 +62,13 @@ internal sealed class AgentDesk : IAsyncDisposable
             }
             if (options.Workspaces.Find(item.Target.ProjectId)?.Identity == identity)
             {
-                _threads.Add(item.ConversationId, Describe(item, false));
+                _threads.Add(item.ConversationId, new(Describe(item)));
             }
             else
             {
                 if (!_unregistered.TryGetValue(identity, out var pending))
                     _unregistered.Add(identity, pending = []);
-                pending.Add(Describe(item, false));
+                pending.Add(Describe(item));
             }
         }
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromDays(1) };
@@ -143,7 +93,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                 lock (_gate)
                 {
                     foreach (var item in pending.Where(t => t.Project == selected.Id))
-                        _threads.TryAdd(item.Id, item);
+                        _threads.TryAdd(item.Id, new(item));
                 }
                 _unregistered.Remove(preview.Identity);
             }
@@ -164,7 +114,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         finally { _admission.Release(); }
     }
 
-    private ConversationSummary Describe(TurnRecord record, bool active)
+    private ConversationSummary Describe(TurnRecord record)
     {
         var prompt = record.Prompt.Trim();
         if (ContextCheckpoint.Focus(prompt) is not null)
@@ -172,16 +122,22 @@ internal sealed class AgentDesk : IAsyncDisposable
             prompt = _store.Recent(record.ConversationId).Skip(1)
                 .FirstOrDefault(r => ContextCheckpoint.Focus(r.Prompt) is null)?.Prompt.Trim() ?? prompt;
         }
-        var title = prompt.Length > 80 ? prompt[..(char.IsHighSurrogate(prompt[79]) ? 79 : 80)] + "…" : prompt;
+        var title = Utf16Text.Shorten(prompt, 80);
         if (record.Inherited is not null)
             title = $"分支 · {title}";
-        return new(record.ConversationId, record.TurnId, title, record.Target.ProjectId, record.StartedAt, record.Model, active);
+        return new(record.ConversationId, record.TurnId, title, record.Target.ProjectId, record.StartedAt, record.Model, false);
     }
 
     internal ConversationSummary[] Threads()
     {
         lock (_gate)
-            return [.. _threads.Values.OrderByDescending(t => t.Updated)];
+            return [.. _threads.Values.Select(t => t.Summary).OrderByDescending(t => t.Updated)];
+    }
+
+    internal (ConversationSummary[] Threads, ActiveView? Active) View(Guid? selected)
+    {
+        lock (_gate)
+            return (Threads(), selected.HasValue ? Current(selected.Value) : null);
     }
 
     internal TurnRecord[] Read(Guid id, int count)
@@ -201,10 +157,21 @@ internal sealed class AgentDesk : IAsyncDisposable
     internal ActiveView? Current(Guid id)
     {
         lock (_gate)
+            return _threads.GetValueOrDefault(id)?.Owner?.View();
+    }
+
+    // Page backwards from a known sequence only while the visible records are still current.
+    internal TurnRecord[]? ReadEarlier(ConversationSummary expected, int before, int count)
+    {
+        lock (_history)
         {
-            return _active.TryGetValue(id, out var run)
-                ? new(run.Turn.Snapshot, run.Draft.ToString(), run.Cancelling, run.Turn.CanSteer,
-                    run.Turn.FinishRequested, run.Activity) : null;
+            lock (_gate)
+            {
+                if (_threads.GetValueOrDefault(expected.Id)?.Summary != expected)
+                    return null;
+            }
+            var start = Math.Max(1, before - count);
+            return [.. Enumerable.Range(start, before - start).Select(n => _store.At(expected.Id, n))];
         }
     }
 
@@ -225,12 +192,12 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (!_threads.TryGetValue(location.ConversationId, out var source) || source.Active)
+                if (!_threads.TryGetValue(location.ConversationId, out var source) || source.Owner is not null)
                     throw new InvalidDataException("请等原对话结束后再创建分支。");
             }
             branch = _store.Fork(location);
             lock (_gate)
-                _threads.Add(branch.ConversationId, Describe(branch, false));
+                _threads.Add(branch.ConversationId, new(Describe(branch)));
         }
         Updates.Signal();
         return branch.ConversationId;
@@ -242,10 +209,10 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (!_threads.TryGetValue(conversation, out var current) || current.Active)
+                if (!_threads.TryGetValue(conversation, out var current) || current.Owner is not null)
                     throw new InvalidDataException("请等本轮结束后再删除录制。");
                 _store.DeleteRecording(conversation, turn);
-                _threads[conversation] = current with { Revision = current.Revision + 1 };
+                _threads[conversation] = new(current.Summary with { Revision = current.Summary.Revision + 1 });
             }
         }
         Updates.Signal();
@@ -280,12 +247,12 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (!_threads.TryGetValue(expected.Id, out var current) || current.Active || current.LastTurn != expected.LastTurn)
+                if (!_threads.TryGetValue(expected.Id, out var current) || current.Owner is not null || current.Summary.LastTurn != expected.LastTurn)
                     throw new InvalidDataException("对话正在运行或已更新，请重新确认。");
-                if (Jobs.HasActive(current.Id))
+                if (Jobs.HasActive(expected.Id))
                     throw new InvalidDataException("后台任务仍在运行，请先停止任务或等待完成。");
-                _store.Delete(current.Id, current.LastTurn, notes);
-                _threads.Remove(current.Id);
+                _store.Delete(expected.Id, expected.LastTurn, notes);
+                _threads.Remove(expected.Id);
             }
             MemoriesChanged();
             Jobs.Delete(expected.Id);
@@ -296,7 +263,7 @@ internal sealed class AgentDesk : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (!_active.TryGetValue(conversation, out var run) || run.Cancelling)
+            if (_threads.GetValueOrDefault(conversation)?.Owner is not { } run || run.Cancelling)
                 return false;
             if (instruction is not null)
             {
@@ -318,7 +285,7 @@ internal sealed class AgentDesk : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (!_active.TryGetValue(conversation, out var run) || !run.Turn.FinishEarly(expected))
+            if (_threads.GetValueOrDefault(conversation)?.Owner is not { } run || !run.Turn.FinishEarly(expected))
                 return false;
         }
         Updates.Signal();
@@ -329,7 +296,7 @@ internal sealed class AgentDesk : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (!_active.TryGetValue(conversation, out var run) || SideQuestion.Parse(prompt) is not null ||
+            if (_threads.GetValueOrDefault(conversation)?.Owner is not { } run || SideQuestion.Parse(prompt) is not null ||
                 !run.Turn.Queue(expected, prompt))
             {
                 return false;
@@ -343,7 +310,7 @@ internal sealed class AgentDesk : IAsyncDisposable
     {
         string? text;
         lock (_gate)
-            text = _active.GetValueOrDefault(conversation)?.Turn.Withdraw(expected, message);
+            text = _threads.GetValueOrDefault(conversation)?.Owner?.Turn.Withdraw(expected, message);
         if (text is not null)
             Updates.Signal();
         return text;
@@ -354,7 +321,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         return AdmitAsync(input, null);
     }
 
-    private async Task<Guid> AdmitAsync(Submission input, Running? predecessor)
+    private async Task<Guid> AdmitAsync(Submission input, ActiveTurn? predecessor)
     {
         if (string.IsNullOrWhiteSpace(input.Prompt) || input.Prompt.Length > MaxPromptCharacters ||
             input.ConversationId.HasValue != input.ExpectedTurn.HasValue)
@@ -368,8 +335,8 @@ internal sealed class AgentDesk : IAsyncDisposable
             lock (_gate)
             {
                 if (input.ConversationId is { } id && (!_threads.TryGetValue(id, out var previous) ||
-                    previous.LastTurn != input.ExpectedTurn || previous.Project != input.Project ||
-                    _active.GetValueOrDefault(id) != predecessor))
+                    previous.Summary.LastTurn != input.ExpectedTurn || previous.Summary.Project != input.Project ||
+                    previous.Owner != predecessor))
                 {
                     throw new InvalidDataException("对话已更新，请核对最新一轮。");
                 }
@@ -396,12 +363,11 @@ internal sealed class AgentDesk : IAsyncDisposable
                     Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs);
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
                     (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn);
-                var entry = Describe(agent.Turn.Snapshot, true);
-                var run = new Running(agent, input.Provider, workspace);
+                var entry = Describe(agent.Turn.Snapshot);
+                var run = new ActiveTurn(agent, input.Provider, workspace);
                 lock (_gate)
                 {
-                    _active[entry.Id] = run;
-                    _threads[entry.Id] = entry;
+                    _threads[entry.Id] = new(entry, run);
                     run.Completion = ExecuteAsync(entry.Id, run, session, lease);
                 }
                 Updates.Signal();
@@ -421,7 +387,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                 finally
                 {
                     if (published is not null)
-                        RecoverAdmission(published, predecessor);
+                        RecoverAdmission(published);
                 }
                 throw;
             }
@@ -432,7 +398,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         }
     }
 
-    private void RecoverAdmission(TurnRecord record, Running? predecessor)
+    private void RecoverAdmission(TurnRecord record)
     {
         // Begin already advanced the durable sequence. Even a queued successor can fail before RunAsync.
         var id = record.ConversationId;
@@ -440,15 +406,13 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (predecessor is not null)
-                    _active.Remove(id);
-                _threads[id] = Describe(record, false) with { Error = "初始化未完成，请检查配置后重新发送。" };
+                _threads[id] = new(Describe(record) with { Error = "初始化未完成，请检查配置后重新发送。" });
             }
         }
         Updates.Signal();
     }
 
-    private async Task ExecuteAsync(Guid id, Running run, IWorkspaceSession session, WorkspaceSlot.Lease lease)
+    private async Task ExecuteAsync(Guid id, ActiveTurn run, IWorkspaceSession session, WorkspaceSlot.Lease lease)
     {
         // Leave the submitting circuit's synchronization context before starting the model stream.
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
@@ -497,22 +461,16 @@ internal sealed class AgentDesk : IAsyncDisposable
         }
         lock (_gate)
         {
-            if (_active.GetValueOrDefault(id) != run)
+            if (!_threads.TryGetValue(id, out var entry) || entry.Owner != run)
                 return;
-            _active.Remove(id);
-            _threads[id] = _threads[id] with { Active = false, Error = failure };
+            _threads[id] = new(entry.Summary with { Error = failure });
         }
         Updates.Signal();
 
         void Progress(int _, string? fragment)
         {
             lock (_gate)
-            {
-                if (fragment is null)
-                    run.Draft.Clear();
-                else
-                    run.Draft.Append(fragment);
-            }
+                run.Progress(fragment);
             Updates.Signal();
         }
     }
@@ -524,23 +482,11 @@ internal sealed class AgentDesk : IAsyncDisposable
         await _admission.WaitAsync();
         Task[] running;
         lock (_gate)
-            running = [.. _active.Values.Select(run => run.Completion)];
+            running = [.. _threads.Values.Select(entry => entry.Owner?.Completion).OfType<Task>()];
         await Task.WhenAll(running);
         await Jobs.DrainAsync();
         _http.Dispose();
         _admission.Dispose();
         _shutdown.Dispose();
-    }
-
-    private sealed class Running(AgentRun agent, ProviderChoice provider, Checkout workspace)
-    {
-        internal AgentRun Agent => agent;
-        internal ProviderChoice Provider => provider;
-        internal Checkout Workspace => workspace;
-        internal ConversationTurn Turn => agent.Turn;
-        internal StringBuilder Draft { get; } = new();
-        internal Task Completion { get; set; } = Task.CompletedTask;
-        internal bool Cancelling { get; set; }
-        internal RequestActivity? Activity { get; set; }
     }
 }

@@ -1,4 +1,5 @@
 using System.Text;
+using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Execution;
 
@@ -20,7 +21,7 @@ internal sealed record LogWindow(string Head, string Tail, long Cursor, bool Inc
 
     private static string Suffix(string text, int offset)
     {
-        return offset < text.Length && char.IsLowSurrogate(text[offset]) ? text[(offset + 1)..] : text[offset..];
+        return text[Utf16Text.SuffixStart(text, offset)..];
     }
 }
 
@@ -55,9 +56,7 @@ internal sealed class JobLog(string path, OutputRedactor filter) : IDisposable
             return;
         if (_cursor < HeadSize)
         {
-            var take = Math.Min(value.Length, HeadSize - _head.Length);
-            if (char.IsHighSurrogate(value[take - 1]))
-                take--;
+            var take = Utf16Text.PrefixEnd(value, Math.Min(value.Length, HeadSize - _head.Length));
             _head.Append(value, 0, take);
             _tail.Append(value.AsSpan(take));
         }

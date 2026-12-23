@@ -16,6 +16,10 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 
 [离线检查](../tests/Formlight.Agent.Checks/ReplayChecks.cs)使用确定性输入，失败时返回非零退出码。CI 在 Windows 和 Linux 上运行相同的检查和两个 CLI 示例。完整清单见[检查入口](../tests/Formlight.Agent.Checks/Program.cs)。
 
+[Fixtures](../tests/Formlight.Agent.Checks/Fixtures) 中的 `ReplayFixture` 直接提供模型事件，`ResponseFixture` 模拟 HTTP 端点，让真实 SDK 处理请求和流。需要停在某次请求时，用 `ResponseGate` 等待到达并显式放行。工作区夹具提供隔离目录和异常退出子进程。[Integration](../tests/Formlight.Agent.Checks/Integration) 集中放置本机执行、浏览器、后台任务和 MiniMcp 联调代码。默认执行范围以入口登记的用例为准。
+
+[PresentationChecks](../tests/Formlight.Agent.Checks/PresentationChecks.cs) 核对有缺报时的计量、追加与排队的输入限制、历史分页和录制删除后的刷新。
+
 [SelectionChecks](../tests/Formlight.Agent.Checks/SelectionChecks.cs) 对照 Web 和 CLI 发到模拟端点的模型 ID 和思考档位，覆盖省略参数、显式关闭、无效选择与删除。工作区检查覆盖空列表启动、目录占用、重试、空闲释放、重启、原路径替换和历史绑定。
 
 | 检查 | 关键断言 |
@@ -91,7 +95,7 @@ Turn Completed (model requests: 2)
 
 ## 对照编辑预算
 
-在 Windows 或 Linux 上运行[预算评估](../tests/Formlight.Agent.Checks/BudgetEvaluation.cs)。它也随 `--local` 运行，两者选一个即可。模型端点使用预设的 Responses 事件，SDK、工作区、补丁和 Bash 都在本机实际运行，无需模型密钥。
+在 Windows 或 Linux 上运行[预算评估](../tests/Formlight.Agent.Checks/Integration/BudgetEvaluation.cs)。它也随 `--local` 运行，两者选一个即可。模型端点使用预设的 Responses 事件，SDK、工作区、补丁和 Bash 都在本机实际运行，无需模型密钥。
 
 ```sh
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --evaluate
@@ -111,8 +115,8 @@ Web 另在首次请求途中修改配置，验证正在运行的编辑仍以 9 �
 
 同一命令还会运行两项验证。
 
-- [RepairAsync](../tests/Formlight.Agent.Checks/EditingChecks.cs) 在临时 .NET 项目编译出 `CS0103`，检查下一次请求包含诊断和修复提示。预演并提交修复后，原检查变成待验证。重跑同一条构建命令，核对源文件、退出码和 `Sample.dll`。
-- [FailedChecksAsync](../tests/Formlight.Agent.Checks/ProgressChecks.cs) 用一条返回 `17` 的验证命令和一次成功的目录查询，检查查询成功后失败记录仍在。重复相同失败后第 5 次请求只做总结，原上限为 12 次。这一轮回答正常完成，验证失败数仍为 1。
+- [RepairAsync](../tests/Formlight.Agent.Checks/Integration/EditingChecks.cs) 在临时 .NET 项目编译出 `CS0103`，检查下一次请求包含诊断和修复提示。预演并提交修复后，原检查变成待验证。重跑同一条构建命令，核对源文件、退出码和 `Sample.dll`。
+- [FailedChecksAsync](../tests/Formlight.Agent.Checks/Integration/ProgressChecks.cs) 用一条返回 `17` 的验证命令和一次成功的目录查询，检查查询成功后失败记录仍在。重复相同失败后第 5 次请求只做总结，原上限为 12 次。这一轮回答正常完成，验证失败数仍为 1。
 
 ## 在两个真实工作区回放
 
@@ -123,7 +127,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --loc
 bash eng/check-minimcp.sh
 ```
 
-[本机检查](../tests/Formlight.Agent.Checks/LocalChecks.cs)直接调用执行库。另可用 `--folio PATH` 对 Folio `29e4651` 的快照做确定性回放，核对测试注册、源码行和断言。这项检查使用预设回答，不评估模型的判断能力。
+[本机检查](../tests/Formlight.Agent.Checks/Integration/LocalChecks.cs)直接调用执行库。另可用 `--folio PATH` 对 Folio `29e4651` 的快照做确定性回放，核对测试注册、源码行和断言。这项检查使用预设回答，不评估模型的判断能力。
 
 [脚本](../eng/check-minimcp.sh)将 [MiniMcp 2.2.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.2.0) 的框架依赖版下载到 `artifacts/`，校验 SHA-256 后解压 CLI。已有该版本时，可直接指定发布包里的 DLL，跳过下载。
 
@@ -133,25 +137,25 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --min
 
 新版检查要求预演返回版本，覆盖带版本正常写入、过期删除被拒、重新预演成功、提交后丢失回包仍标为 `Uncertain`。如需对照 [2.1.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.1.0)，用 `--minimcp-legacy /path/to/old/cli/minimcp.dll` 单独验证旧宿主的读取、Bash、预演和拒绝提交。旧版不能通过新版的验收。
 
-[集成检查](../tests/Formlight.Agent.Checks/MiniMcpChecks.cs)启动独立的本机服务，临时生成凭据、回环端口、恢复目录和两个带中文路径的项目，结束后移除测试目录。它不读取日用配置。Bash 仍以当前系统账号运行，临时目录只用于隔离测试数据。
+[集成检查](../tests/Formlight.Agent.Checks/Integration/MiniMcpChecks.cs)启动独立的本机服务，临时生成凭据、回环端口、恢复目录和两个带中文路径的项目，结束后移除测试目录。它不读取日用配置。Bash 仍以当前系统账号运行，临时目录只用于隔离测试数据。
 
 - [宿主](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)在同一个 MCP 客户端上核对工作区和 Git 状态，为不同对话分别开会话。[工具](../src/Formlight.Agent.Tools/WorkspaceTools.cs)按本轮模式绑定到宿主选择的会话。项目、工作区和会话标识由适配器填写。
-- [工作区回放](../tests/Formlight.Agent.Checks/WorkspaceChecks.cs)交错读取同名文件，核对范围、换行、失败原因和调用 ID。Bash 返回 `Completed` 时仍须检查 `exitCode`，超时则保留已有输出和清理状态。
+- [工作区回放](../tests/Formlight.Agent.Checks/Integration/WorkspaceChecks.cs)交错读取同名文件，核对范围、换行、失败原因和调用 ID。Bash 返回 `Completed` 时仍须检查 `exitCode`，超时则保留已有输出和清理状态。
 - 取消执行中的请求会关闭该工作会话，等待排队或运行中的操作收尾。下一次任务由宿主新开会话。关闭回包丢失时，原命令的结果仍可单独核实。
 - 测试让命令向文件追加一次内容，再模拟回包丢失。Agent 将结果标为 `Uncertain`，跳过后续调用并中断本轮。测试检查文件只写入一次。认证失败或读取目标不符也会停止本轮。
-- [补丁对照](../tests/Formlight.Agent.Checks/PatchChecks.cs)在测试目录中比较预演、写入、冲突、文件字节与测试输出。[编辑检查](../tests/Formlight.Agent.Checks/EditingChecks.cs)让两个临时 .NET 项目分别编译，核对产物、修改记录、取消和重新绑定。
+- [补丁对照](../tests/Formlight.Agent.Checks/PatchChecks.cs)在测试目录中比较预演、写入、冲突、文件字节与测试输出。[编辑检查](../tests/Formlight.Agent.Checks/Integration/EditingChecks.cs)让两个临时 .NET 项目分别编译，核对产物、修改记录、取消和重新绑定。
 - `LargePatchBuildAsync` 在输入上限 12,000 token 下预演三文件补丁，先取中间文件的第二区块，再补齐缺口。核对重叠区间只统计一次，完成提交、源文件读回、实际编译和独立总结。相同的 20,000 字符 Bash 输出分别验证本机补全和 MiniMcp 截断。
 
 ## 后台构建
 
-[编译关卡](../tests/Formlight.Agent.Checks/JobChecks.cs)在 `CoreCompile` 等待期间发起一次临时追问并取消另一次，同时从已完成的轮次分叉。核对原任务继续运行且最终产物可下载，新分支查不到原任务。
+[编译关卡](../tests/Formlight.Agent.Checks/Integration/JobChecks.cs)在 `CoreCompile` 等待期间发起一次临时追问并取消另一次，同时从已完成的轮次分叉。核对原任务继续运行且最终产物可下载，新分支查不到原任务。
 
 ```sh
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --jobs
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --long-build
 ```
 
-[常规构建](../tests/Formlight.Agent.Checks/JobChecks.cs) 使用真实的临时 .NET 项目，核对不同目录独立运行、同一目录排队和取消、同一任务只启动一次、重启后仍能读取原 DLL。[故障检查](../tests/Formlight.Agent.Checks/JobFailureChecks.cs) 验证接收回包丢失、进程退出、日志截断和凭据过滤。`--long-build` 单独让构建等待超过 3 分钟，验证前台轮次结束后后台构建仍能继续。日常 CI 只运行 `--jobs`。
+[常规构建](../tests/Formlight.Agent.Checks/Integration/JobChecks.cs) 使用真实的临时 .NET 项目，核对不同目录独立运行、同一目录排队和取消、同一任务只启动一次、重启后仍能读取原 DLL。[故障检查](../tests/Formlight.Agent.Checks/Integration/JobFailureChecks.cs) 验证接收回包丢失、进程退出、日志截断和凭据过滤。`--long-build` 单独让构建等待超过 3 分钟，验证前台轮次结束后后台构建仍能继续。日常 CI 只运行 `--jobs`。
 
 ## 专业工具报告
 
@@ -159,7 +163,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --lon
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --geometry
 ```
 
-[几何检查](../tests/Formlight.Agent.Checks/GeometryChecks.cs) 在 CLI 和 Web 中读取同一份 [OCCT 与 Slang 对照数据](../tests/Formlight.Agent.Checks/Fixtures/nurbs-grid.json)，核对单位、误差最大值、采样位置和折痕处的法向数量。默认使用保存的实机数据和脚本化回答，不需要 GPU，也不能据此评价真实模型的数值分析能力。
+[几何检查](../tests/Formlight.Agent.Checks/Integration/GeometryChecks.cs) 在 CLI 和 Web 中读取同一份 [OCCT 与 Slang 对照数据](../tests/Formlight.Agent.Checks/Fixtures/nurbs-grid.json)，核对单位、误差最大值、采样位置和折痕处的法向数量。默认使用保存的实机数据和脚本化回答，不需要 GPU，也不能据此评价真实模型的数值分析能力。
 
 ![Web 回放固定报告的结果](images/geometry.png)
 

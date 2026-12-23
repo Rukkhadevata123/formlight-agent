@@ -1,7 +1,6 @@
 using Formlight.Agent.Cli;
 using Formlight.Agent.Models;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -11,7 +10,7 @@ internal static class ProviderChecks
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var catalog = new ProviderCatalog(path);
         var stale = new ProviderCatalog(path);
         catalog.Save("first", "https://provider.invalid/api", "one", "first-secret", false, true);

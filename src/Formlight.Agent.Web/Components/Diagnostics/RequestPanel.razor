@@ -1,0 +1,200 @@
+<DeskPanel Title="请求诊断" Css="request-panel" Closed="Closed">
+    <p>@Details.Record.Model · @Details.Record.StartedAt.ToLocalTime().ToString("MM-dd HH:mm")</p>
+    <div class="request-tabs" aria-label="本轮模型请求">
+        @for (var i = 1; i <= Result.RequestNumber; i++)
+        {
+            var number = i;
+            <button @key="number" aria-pressed="@(Number == number ? "true" : "false")"
+                    @onclick="() => _selected = number">第 @number 次</button>
+        }
+    </div>
+    @if (Request is null)
+    {
+        <p>这次请求没有诊断记录。</p>
+    }
+    @if (Details.Record.Result.Steps.ElementAtOrDefault(Number - 1)?.Compaction is { } compact)
+    {
+        var after = Result.Diagnostics?.Requests.ElementAtOrDefault(Number)?.Input?.EstimatedTokens;
+        <section>
+            <h3>@(compact.Manual ? "手动压缩" : "自动压缩")</h3>
+            <div class="kv"><span>原请求估算</span><span>@(compact.BeforeTokens?.ToString("N0") ?? "超过上限")</span></div>
+            @if (after is { } count)
+            {
+                <div class="kv"><span>下一次请求估算</span><span>@count.ToString("N0")</span></div>
+            }
+            <small>本次请求只生成摘要，原始对话与工具结果仍保存在本机。</small>
+        </section>
+    }
+    <section>
+        <h3>思考强度</h3>
+        <div class="effort-report">
+            <div>本轮设置<strong>@(Details.Record.ReasoningEffort ?? "未指定")</strong></div>
+            <div>请求体<strong>@(Request?.Input is { } prepared ? prepared.Effort ?? "已省略" : "未记录")</strong></div>
+            <div>服务端回报<strong>@(Request?.Report?.Effort ?? "未回报")</strong></div>
+        </div>
+        @if (Request is { Input: { } input, Report.Effort: { } reported } && input.Effort != reported)
+        {
+            <p class="accent">服务端回报与请求参数不同。</p>
+        }
+        <small>部分服务会原样返回请求中的思考等级。</small>
+        <ReasoningView Report="Request?.Report"/>
+    </section>
+    @if (Request?.Input is { } budget)
+    {
+        <section>
+            <h3>第 @Number 次输入</h3>
+            <InputBudget Input="budget"/>
+            <small>仅计算本次请求。新一轮会选取历史摘要和近期记录，输入占比可能下降。</small>
+            @{ var breakdown = Breakdown(budget); }
+            <div class="breakdown" aria-hidden="true">
+                @foreach (var slice in breakdown.Where(s => s.Count != 0))
+                {
+                    <i style="@($"flex-grow:{slice.Count};background:{slice.Color}")"></i>
+                }
+            </div>
+            <div class="budget-grid">
+                @foreach (var slice in breakdown)
+                {
+                    <div><i style="@($"background:{slice.Color}")"></i>@slice.Name <span>@slice.Count.ToString("N0")</span></div>
+                }
+            </div>
+            <small>剩余输入 @((budget.InputLimit - budget.EstimatedTokens).ToString("N0")) · 预留输出 @budget.OutputLimit.ToString("N0") token</small>
+            @foreach (var (index, part) in budget.Parts.Index().Where(p => p.Item.Note is not null && p.Item.Origin is null))
+            {
+                <small class="omission">第 @(index + 1) 项 · @Label(part.Source) · @part.Note</small>
+            }
+        </section>
+        @if (budget.Parts.Any(p => p.Origin is not null))
+        {
+            <section class="guidance">
+                <h3>指令与技能 <small>估算 token</small></h3>
+                @foreach (var part in budget.Parts.Where(p => p.Origin is not null))
+                {
+                    <div class="guide-row">
+                        <span>@Origin(part.Origin!)</span>
+                        <strong>@part.Tokens.ToString("N0")</strong>
+                        @if (part.Note is not null) { <small>@part.Note</small> }
+                    </div>
+                }
+                <small>技能目录只列名称和说明。读取的正文与资料计入工具证据。</small>
+            </section>
+        }
+    }
+    @if (!Details.Record.Settings.IsEmpty)
+    {
+        <HarnessReport Items="Details.Record.Settings" Title="本轮生效配置" />
+    }
+    @if (Result.Recording?.Requests.ElementAtOrDefault(Number - 1) is { } captured)
+    {
+        <RecordingView @key="Number" Turn="Details.Record" Number="Number" Capture="captured" />
+    }
+    else if (Result.Recording is null)
+    {
+        <small>未保存录制。发送前可在输入框开启「录制本轮」。</small>
+    }
+    <section>
+        <h3>服务端用量 <small>token</small></h3>
+        <div class="kv"><span>本次输入 / 输出</span><span>@Pair(Usage?.Input, Usage?.Output)</span></div>
+        <div class="kv"><span>缓存读取 / 写入</span><span>@Pair(Usage?.CachedInput, Usage?.CacheWrite)</span></div>
+        <div class="kv"><span>输出中的推理用量</span><span>@(Usage?.ReasoningOutput?.ToString("N0") ?? "—")</span></div>
+        <div class="kv"><span>整轮累计输入 / 输出</span><span>@Pair(Details.Usage?.Input, Details.Usage?.Output)</span></div>
+        <small>缓存和推理用量仅在大于零时显示。</small>
+        @if (Usage?.Cost is { } cost)
+        {
+            <div class="kv"><span>本次费用 · @(cost.Reported ? "服务端回报" : "估算")</span><span>@cost.Currency @cost.Total.ToString("G29")</span></div>
+            @if (!cost.Reported)
+            {
+                <small>输入 @cost.Input?.ToString("G29") · 缓存 @cost.Cache?.ToString("G29") · 输出 @cost.Output?.ToString("G29")</small>
+            }
+        }
+        else
+        {
+            <div class="kv"><span>本次费用</span><span>未知</span></div>
+        }
+    </section>
+    <section>
+        <h3>请求与执行</h3>
+        @if (Request is { } state)
+        {
+            <div class="kv"><span>模型请求</span><span>@(state.ResponseReceived || state.Usage is not null ? "已收到回报" : state.TransportStarted ? "已交给传输层" : "无发送记录")</span></div>
+            @if (state.Interrupted is { } interrupted)
+            {
+                <div class="kv"><span>结束时所在阶段</span><span>@ActiveView.Label(interrupted.Phase) · @TurnDetails.Time(interrupted.ElapsedMs)</span></div>
+                @if (interrupted.SinceEventMs is { } since)
+                {
+                    <div class="kv"><span>距最后模型进展</span><span>@TurnDetails.Time(since)</span></div>
+                }
+            }
+            @if (state.BatchAccepted is { } accepted)
+            {
+                <div class="kv"><span>工具批次</span><span>@(accepted ? $"校验通过 · 已分派 {state.Dispatched} 项" : "校验未通过 · 整批未执行")</span></div>
+            }
+        }
+        <h3>本次耗时</h3>
+        <div class="kv"><span>请求准备到首段正文</span><span>@TurnDetails.Time(Request?.FirstTextMs)</span></div>
+        <div class="kv"><span>模型请求</span><span>@TurnDetails.Time(Request?.DurationMs)</span></div>
+        @if (Usage?.Output is { } output && Request?.DurationMs is > 0 and var ms)
+        {
+            <div class="kv"><span>平均输出速度（含等待）</span><span>@((output * 1000d / ms).ToString("N1")) token/s</span></div>
+        }
+        @if (Number > 0 && Details.Steps.Length >= Number)
+        {
+            @foreach (var call in Details.Steps[Number - 1])
+            {
+                <div class="kv"><span>@call.Name · @call.Status</span><span>@TurnDetails.Time(call.Exchange.DurationMs)</span></div>
+            }
+        }
+    </section>
+</DeskPanel>
+
+@code {
+    [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
+    [Parameter] public EventCallback Closed { get; set; }
+    private int? _selected;
+    private TurnResult Result => Details.Record.Result;
+    private int Number => _selected ?? Result.RequestNumber;
+    private RequestDiagnostics? Request => Number > 0 ? Result.Diagnostics?.Requests.ElementAtOrDefault(Number - 1) : null;
+    private TokenUsage? Usage => Details.Record.Result.UsageAt(Number);
+
+    private static string Pair(long? a, long? b) => $"{a?.ToString("N0") ?? "—"} / {b?.ToString("N0") ?? "—"}";
+
+    private static string Origin(string source)
+    {
+        if (source == "skill index")
+            return "技能目录";
+        if (source.StartsWith("project/", StringComparison.Ordinal))
+            return source == "project/AGENTS.md" ? "项目 · AGENTS.md" : "项目 · .agents/skills/" + source[8..];
+        return source.StartsWith("global/", StringComparison.Ordinal) ? "全局 · " + source[7..] : source;
+    }
+
+    internal static string Label(InputSource source) => source switch
+    {
+        InputSource.Instructions => "系统指令",
+        InputSource.Tools => "工具定义",
+        InputSource.Project => "指令与技能目录",
+        InputSource.Prompt => "当前问题",
+        InputSource.Source => "文件引用",
+        InputSource.Image => "图片",
+        InputSource.Quote => "会话引用",
+        InputSource.Memory => "手动记忆",
+        InputSource.Correction => "本轮更正",
+        InputSource.History => "历史摘要",
+        InputSource.Evidence => "工具证据",
+        InputSource.Budget => "动态预算",
+        InputSource.Private => "私有续接",
+        _ => "模型消息与调用"
+    };
+
+    private static (string Name, int Count, string Color)[] Breakdown(RequestPrepared b)
+    {
+        string[] colors = ["var(--hot)", "#9474bf", "#838891", "#c38a38", "#5688ad", "#3c9c85", "#c87792", "#6b9fab", "#988879", "#6880cf", "#498674", "#a77cbe", "#387eae", "#b87045"];
+        if (b.Parts.IsEmpty)
+        {
+            return [("工具结果", b.ToolOutputs, colors[0]), ("消息与续接", b.Messages, colors[1]),
+                ("指令", b.Instructions, colors[2]), ("工具定义", b.Tools, colors[3])];
+        }
+        return [.. Enum.GetValues<InputSource>().Where(s => s is not (InputSource.Source or InputSource.Image or InputSource.Quote or InputSource.Memory) ||
+            b.Parts.Any(p => p.Source == s)).Select(source =>
+            (Label(source), b.Parts.Where(p => p.Source == source).Sum(p => p.Tokens), colors[(int)source]))];
+    }
+}

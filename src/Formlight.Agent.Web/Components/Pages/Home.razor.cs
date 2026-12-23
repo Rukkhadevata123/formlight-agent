@@ -1,6 +1,9 @@
 using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
+using Formlight.Agent.Web.Components.Composition;
+using Formlight.Agent.Web.Components.Diagnostics;
+using Formlight.Agent.Web.Components.Transcript;
 using Formlight.Agent.Web.Hosting;
 using Formlight.Execution;
 using Microsoft.AspNetCore.Components;
@@ -15,7 +18,8 @@ public partial class Home
     private readonly CancellationTokenSource _leaving = new();
     private Task? _watch;
     private long _version;
-    private int _count = 12;
+    private const int PageSize = 12;
+    private int _count = PageSize;
     private ConversationSummary[] _threads = [];
     private ConversationSummary? _thread;
     private ActiveView? _active;
@@ -91,15 +95,14 @@ public partial class Home
     private void Refresh(bool reset = false)
     {
         var before = _thread;
-        _threads = Desk.Threads();
+        (_threads, _active) = Desk.View(ConversationId);
         _thread = _threads.FirstOrDefault(t => t.Id == ConversationId);
-        _active = _thread is null ? null : Desk.Current(_thread.Id);
         if (!ReferenceEquals(_running?.Record, _active?.Turn))
             _running = _active is null ? null : new TurnDetails(_active.Turn, running: true, previous: _running);
         _providers = Desk.Providers.Choices();
         if (reset)
         {
-            _count = 12;
+            _count = PageSize;
             _error = null;
             _project = _thread?.Project ?? _nextProject ?? Desk.Options.InitialProject ?? _project;
             _nextProject = null;
@@ -129,8 +132,14 @@ public partial class Home
 
     private void Older()
     {
-        _count += 12;
-        ReadHistory();
+        if (_thread is null || _history.Length == 0)
+            return;
+        _count += PageSize;
+        var earlier = Desk.ReadEarlier(_thread, _history[0].Record.Sequence, PageSize);
+        if (earlier is null)
+            Refresh();
+        else
+            _history = [.. earlier.Select(r => new TurnDetails(r)), .. _history];
     }
 
     private void CloseDrawer()

@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
-using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
 

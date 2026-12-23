@@ -73,8 +73,8 @@ public sealed record SourcePreview(WorkspaceBinding Target, SourceReference Loca
         var stop = end ?? Text.Length;
         if (File.Truncated && end is null)
             throw new InvalidDataException("预览未显示全文，请缩小行范围或选择一段文字。");
-        if (start < 0 || stop <= start || stop > Text.Length || char.IsLowSurrogate(Text[start]) ||
-            stop < Text.Length && char.IsLowSurrogate(Text[stop]))
+        if (start < 0 || stop <= start || stop > Text.Length || !Utf16Text.IsBoundary(Text, start) ||
+            !Utf16Text.IsBoundary(Text, stop))
         {
             throw new InvalidDataException("请选择一段完整文字。");
         }

@@ -2,9 +2,8 @@ using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
-using static Formlight.Agent.Checks.DeskFixture;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.DeskFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -16,7 +15,7 @@ internal static class HarnessChecks
     {
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(default);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var options = await ConfigureAsync(path, default, "--root", files.First, "--workspace", "other", files.Second);
         var catalog = options.Providers;
         var first = options.Workspaces.Find("local")!;
@@ -79,7 +78,7 @@ internal static class HarnessChecks
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var options = await ConfigureAsync(path, default, "--root", files.First);
         var root = options.Workspaces.Find("local")!;
         var catalog = options.Providers;
@@ -219,15 +218,5 @@ internal static class HarnessChecks
         var recent = model.Requests.Single().Context.Recent;
         Expect(recent.Length <= 12 * 1024 && recent.Contains("fact-6", StringComparison.Ordinal),
             "Optional recent text displaced the newest correction in a compacted turn.");
-    }
-
-    private static void Reject(Action change)
-    {
-        try
-        {
-            change();
-            throw new InvalidOperationException("Expected invalid or stale settings to be rejected.");
-        }
-        catch (InvalidDataException) { }
     }
 }

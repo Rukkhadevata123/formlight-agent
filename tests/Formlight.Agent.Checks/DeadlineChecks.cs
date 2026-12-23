@@ -1,8 +1,7 @@
 using System.Runtime.CompilerServices;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
-using static Formlight.Agent.Checks.DeskFixture;
-using static Formlight.Agent.Checks.ReplayFixture;
+using static Formlight.Agent.Checks.Fixtures.DeskFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -13,7 +12,7 @@ internal static class DeadlineChecks
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
         Directory.CreateDirectory(files.Second);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var options = await ConfigureAsync(path, default, "--root", files.First);
         var original = options.Providers.Choices().Single();
         options.Providers.SetLimits(original, original.MaxInputTokens, original.MaxOutputTokens, new(30, 20, 1),

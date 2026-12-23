@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Formlight.Agent.Core;
 
 namespace Formlight.Agent.Models;
 
@@ -29,8 +30,7 @@ public sealed class OutputRedactor(string key)
             var start = Math.Max(0, value.Length - key.Length + 1);
             while (start < value.Length && !key.AsSpan().StartsWith(value.AsSpan(start), StringComparison.Ordinal))
                 start++;
-            if (start > 0 && char.IsHighSurrogate(value[start - 1]))
-                start--;
+            start = Utf16Text.PrefixEnd(value, start);
             pending = value[start..];
             value = value[..start];
         }

@@ -4,8 +4,7 @@ using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
 using Formlight.Agent.Tools.Local;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -199,7 +198,7 @@ internal static class ReliabilityChecks
     {
         foreach (var complete in new[] { false, true })
         {
-            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var stop = new CancellationTokenSource();
             var stream = new HeldStream(complete ? Answer("Visible.") : "");
             var fixture = new ResponseFixture
             {
@@ -210,11 +209,11 @@ internal static class ReliabilityChecks
             RequestActivity? last = null;
             loop.Activity += item => last = item;
             var run = loop.RunAsync("Wait.", stop.Token);
-            if (await Task.WhenAny(run, stream.Waiting.Task).WaitAsync(stop.Token) == run)
-                throw new InvalidOperationException($"Stream ended before read ({complete}, {last?.Phase}, {await run}).");
+            var reached = await Task.WhenAny(run, stream.Waiting.Task, Task.Delay(TimeSpan.FromSeconds(5), stop.Token));
             var waiting = last?.Phase;
             await stop.CancelAsync();
             var result = await run;
+            Expect(reached == stream.Waiting.Task, $"Stream did not reach the held read ({complete}, {waiting}, {result.Status}).");
             Expect(waiting == (complete ? RequestPhase.Draining : RequestPhase.Waiting) &&
                 result is { Status: TurnStatus.Cancelled, StopReason: StopReason.User } &&
                 result.Diagnostics!.Requests.Single().Interrupted?.Phase == waiting &&

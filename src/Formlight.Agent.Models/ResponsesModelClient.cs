@@ -3,6 +3,7 @@ using System.ClientModel.Primitives;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Formlight.Agent.Core;
+using Formlight.Agent.Models.Responses;
 using OpenAI.Responses;
 
 namespace Formlight.Agent.Models;

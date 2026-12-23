@@ -1,9 +1,8 @@
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
-using static Formlight.Agent.Checks.DeskFixture;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.DeskFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -12,7 +11,7 @@ internal static class ModelChecks
     internal static async Task Discovery()
     {
         using var files = new WorkspaceFixture();
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var catalog = (await ConfigureAsync(path, default)).Providers;
         var primary = catalog.Choices().Single();
         catalog.ConfigureModel(primary, "small", "", null);
@@ -76,7 +75,7 @@ internal static class ModelChecks
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         var options = await ConfigureAsync(path, default, "--root", files.First);
         var catalog = options.Providers;
         var rates = new TokenRates("USD", 2, 10, 1);

@@ -71,10 +71,10 @@ public static partial class WorkspaceTools
                 ? FileRange(text, data.GetProperty("changes"), query.File, query.Hunk)
                 : WorkspaceText.Lines(text, query.StartLine ?? 1, query.EndLine);
             var start = query.Offset ?? first;
-            if (first < 0 || start < first || start >= last || char.IsLowSurrogate(text[start]))
+            if (first < 0 || start < first || start >= last || !Utf16Text.IsBoundary(text, start))
                 return new(ToolStatus.Failed, "Range unavailable in the saved output. Check file, hunk, line or UTF-16 offset.");
             var end = Math.Min(last, start + query.Length);
-            if (end < text.Length && char.IsLowSurrogate(text[end]))
+            if (!Utf16Text.IsBoundary(text, end))
                 end--;
             if (end == start)
                 return new(ToolStatus.Failed, "Use length >= 2 to read a UTF-16 surrogate pair.");

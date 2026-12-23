@@ -3,7 +3,6 @@ using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools.Local;
-using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -13,7 +12,7 @@ internal static class HostingChecks
     {
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
-        var settings = Path.Combine(files.Home, "settings.json");
+        var settings = files.Settings;
         var home = new AgentHome(settings);
         var providers = home.OpenProviders();
         providers.Save("example", "https://provider.invalid/api", "test", "dummy-fixture", false, true);

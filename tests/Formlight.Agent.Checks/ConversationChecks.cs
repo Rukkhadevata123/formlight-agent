@@ -1,11 +1,9 @@
-using System.Diagnostics;
 using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
-using Formlight.Agent.Web.Components;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using Formlight.Agent.Web.Components.Transcript;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -271,15 +269,8 @@ internal static class ConversationChecks
     internal static async Task RestartAfterWrite()
     {
         using var files = new WorkspaceFixture();
-        var child = new ProcessStartInfo("dotnet")
-        {
-            ArgumentList = { typeof(ConversationChecks).Assembly.Location, "--crash-probe" },
-            WorkingDirectory = files.Home,
-            CreateNoWindow = true,
-            InheritedHandles = []
-        };
-        var status = await Process.RunAsync(child);
-        Expect(status.ExitCode == 45, $"Unexpected child exit: {status.ExitCode}.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await files.ExpectCrashAsync("--crash-probe", 45, timeout.Token);
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         var record = store.Latest().Single();
         Expect(record.NeedsReview && record.Result.Status == TurnStatus.Interrupted && record.FollowUps is [{ Text: "never-auto-send" }] &&

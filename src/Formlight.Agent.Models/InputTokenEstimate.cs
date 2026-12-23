@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Formlight.Agent.Core;
+using Formlight.Agent.Models.Responses;
 using Microsoft.ML.Tokenizers;
 
 namespace Formlight.Agent.Models;
@@ -16,9 +17,7 @@ public static class InputTokenEstimate
         while (!text.IsEmpty && count <= limit)
         {
             token.ThrowIfCancellationRequested();
-            var length = Math.Min(text.Length, 4096);
-            if (length < text.Length && char.IsHighSurrogate(text[length - 1]))
-                length--;
+            var length = text.Length <= 4096 ? text.Length : Utf16Text.PrefixEnd(text, 4096);
             count += Encoding.Value.CountTokens(text[..length]);
             text = text[length..];
         }
@@ -35,13 +34,13 @@ public static class InputTokenEstimate
         while (high > low + 1)
         {
             var middle = (low + high) / 2;
-            var end = char.IsHighSurrogate(text[middle - 1]) ? middle - 1 : middle;
+            var end = Utf16Text.PrefixEnd(text, middle);
             if (CountText(text.AsSpan(0, end), budget, token) <= budget)
                 low = middle;
             else
                 high = middle;
         }
-        return text[..(low > 0 && char.IsHighSurrogate(text[low - 1]) ? low - 1 : low)];
+        return text[..Utf16Text.PrefixEnd(text, low)];
     }
 
     // The last developer message is the only changed string. Count its delta, including the final hint.

@@ -1,4 +1,8 @@
+global using Formlight.Agent.Checks.Fixtures;
+global using static Formlight.Agent.Checks.Fixtures.CheckAssert;
+global using static Formlight.Agent.Checks.Fixtures.ReplayFixture;
 using Formlight.Agent.Checks;
+using Formlight.Agent.Checks.Integration;
 
 if (args is ["--crash-job"])
 {
@@ -69,6 +73,9 @@ if (args.Length != 0)
     (nameof(RecoveryChecks.IsolatedNotes), RecoveryChecks.IsolatedNotes),
     (nameof(RecoveryChecks.LatestConstraint), RecoveryChecks.LatestConstraint),
     (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
+    (nameof(PresentationChecks.UsageCoverage), PresentationChecks.UsageCoverage),
+    (nameof(PresentationChecks.DraftDelivery), PresentationChecks.DraftDelivery),
+    (nameof(PresentationChecks.EarlierHistory), PresentationChecks.EarlierHistory),
     (nameof(ReliabilityChecks.RepeatedRejection), ReliabilityChecks.RepeatedRejection),
     (nameof(ReliabilityChecks.FinishAtBoundary), ReliabilityChecks.FinishAtBoundary),
     (nameof(ReliabilityChecks.LateSteering), ReliabilityChecks.LateSteering),

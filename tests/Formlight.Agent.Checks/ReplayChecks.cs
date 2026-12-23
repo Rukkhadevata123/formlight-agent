@@ -1,7 +1,6 @@
 using System.Globalization;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
-using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -109,9 +108,10 @@ internal static class ReplayChecks
         ];
         var model = new RecordingModel(batch);
         var pending = new AgentLoop(model, [reader]).RunAsync("question", stop.Token);
-        await reader.Entered.Task;
+        var reached = await Task.WhenAny(reader.Entered.Task, pending, Task.Delay(TimeSpan.FromSeconds(5), stop.Token));
         await stop.CancelAsync();
         var turn = await pending;
+        Expect(reached == reader.Entered.Task, "The blocked read never started.");
 
         Expect(turn.Status == TurnStatus.Cancelled && reader.ObservedCancellation, "The running read missed cancellation.");
         Expect(model.Requests.Count == 1 && reader.Started is ["first", "blocked"], "Work started after cancellation.");

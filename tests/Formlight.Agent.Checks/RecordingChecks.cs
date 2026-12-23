@@ -1,8 +1,7 @@
 using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -13,7 +12,7 @@ internal static class RecordingChecks
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
         File.WriteAllText(Path.Combine(files.First, "guide.txt"), "session_id: keep-me-private");
-        var path = Path.Combine(files.Home, "settings.json");
+        var path = files.Settings;
         await DeskFixture.ConfigureAsync(path, default);
         var service = new ResponseFixture(Answer("Previous answer."), ToolStream("external-call-id", "read_file",
             """{"path":"guide.txt"}"""), Start(0, "partial-call") + Fragment(0, "partial-call", """{"path":"partial-argument"""));

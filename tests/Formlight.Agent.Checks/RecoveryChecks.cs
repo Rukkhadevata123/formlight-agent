@@ -3,9 +3,8 @@ using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
 using Formlight.Agent.Web.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
-using static Formlight.Agent.Checks.DeskFixture;
-using static Formlight.Agent.Checks.ReplayFixture;
-using static Formlight.Agent.Checks.ResponseFixture;
+using static Formlight.Agent.Checks.Fixtures.DeskFixture;
+using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
 
@@ -16,8 +15,7 @@ internal static class RecoveryChecks
     internal static async Task FailedAdmission()
     {
         using var files = new WorkspaceFixture();
-        Directory.CreateDirectory(files.First);
-        var options = await ConfigureAsync(Path.Combine(files.Home, "settings.json"), default, "--root", files.First);
+        var options = await ConfigureLocalAsync(files);
         var choice = options.Providers.Choices().Single();
         var transport = new ResponseFixture(Answer("Ready"), Answer("Continued"));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -145,7 +143,7 @@ internal static class RecoveryChecks
                 "One invalid sidecar contaminated another workspace.");
         }
         File.WriteAllText(path, "{");
-        RejectDelete(() => store.Delete(second.ConversationId, second.TurnId));
+        Reject(() => store.Delete(second.ConversationId, second.TurnId));
 
         async Task<TurnRecord> Seed(WorkspaceBinding binding)
         {

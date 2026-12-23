@@ -170,6 +170,7 @@ public sealed class ToolDisplay
     };
     internal string Status { get; }
     internal bool Pending { get; }
+    internal bool PartialSearch { get; }
     internal bool Attention { get; }
     internal bool Verification { get; }
     internal string? Output { get; }
@@ -278,17 +279,21 @@ public sealed class ToolDisplay
                 if (web.ReusedFrom is { } original)
                     Receipt += $" · 原回执 {original}";
                 if (data.GetProperty("truncated").GetBoolean())
-                    Status += Name == "web_fetch" ? " · 正文截断" : " · 已筛选";
+                    Status += Name == "web_fetch" ? " · 正文截断" : " · 结果有省略";
                 return;
             }
             if (Name is "find_files" or "search_text")
             {
                 Status = $"{data.GetProperty("count")} 项";
-                if (data.GetProperty("scanLimited").GetBoolean())
+                var limited = data.GetProperty("scanLimited").GetBoolean();
+                var skipped = data.GetProperty("skipped").GetInt32();
+                var truncated = data.GetProperty("truncated").GetBoolean();
+                PartialSearch = limited || skipped > 0 || truncated;
+                if (limited)
                     Status += " · 扫描受限";
-                if (data.GetProperty("skipped").GetInt32() > 0)
-                    Status += $" · 跳过 {data.GetProperty("skipped")}";
-                if (data.GetProperty("truncated").GetBoolean())
+                if (skipped > 0)
+                    Status += $" · 跳过 {skipped}";
+                if (truncated)
                     Status += " · 仅部分结果";
                 return;
             }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
+using Formlight.Agent.Models;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
@@ -64,6 +65,7 @@ internal static class WebChecks
         var options = Configure(files);
         var calls = 0;
         var step = 0;
+        Guid original = default;
         var service = new ResponseFixture
         {
             Web = (request, ct) => { calls++; return PublicDocument(request, ct); },
@@ -85,11 +87,12 @@ internal static class WebChecks
                         return ToolStream("page", "web_fetch", Fetch);
                     case 3:
                         var page = JsonElement.Parse(LastOutput(input));
+                        original = page.GetProperty("outputId").GetGuid();
                         Expect(page.GetProperty("contextTruncated").GetBoolean() && page.GetProperty("data").GetProperty("truncated").GetBoolean(),
                             "Missing page or budget truncation.");
                         return ToolStream("middle", "read_output", JsonSerializer.Serialize(new
                         {
-                            output_id = page.GetProperty("outputId").GetGuid(),
+                            output_id = original,
                             field = "content",
                             start_line = 3,
                             end_line = 3
@@ -98,7 +101,9 @@ internal static class WebChecks
                         Expect(LastOutput(input).Contains("MIDDLE-MARKER", StringComparison.Ordinal), "Saved page unavailable.");
                         return ToolStream("again", "web_fetch", Fetch);
                     case 5:
-                        Expect(LastOutput(input).Contains("reusedFrom", StringComparison.Ordinal), "Missing cache reference.");
+                        var cached = JsonElement.Parse(LastOutput(input)).GetProperty("data");
+                        Expect(cached.GetProperty("reusedFrom").GetGuid() == original && cached.GetProperty("truncated").GetBoolean(),
+                            "Reusing the page lost its identity or truncation.");
                         return Answer($"[Source]({Link})");
                     default:
                         Expect(!enabled && !wire.Contains("MIDDLE-MARKER", StringComparison.Ordinal), "Web grant or page persisted.");
@@ -172,6 +177,29 @@ internal static class WebChecks
             && receipts[4].Content.Contains("429", StringComparison.Ordinal) && receipts[5].Content.Contains("timed out", StringComparison.Ordinal)
             && receipts[^1].Content.Contains("exhausted", StringComparison.Ordinal) &&
             WebUsage.From(result) is { Searches: 6, Unknown: 1, EstimatedCny: 0 }, $"Wrong limits: {error}");
+
+        var nested = $"https://example.org/view?source={Link}";
+        foreach (var (prompt, allowed) in new[] { (nested, false), ($"{Link}?other=1 then [docs]({Link})", true),
+            ($"请阅读：{Link}。", true), ($"https://example.org/({Link})", false), ($"{Link}?extra=1", false) })
+        {
+            var sends = 0;
+            using var lookup = new HttpClient(new ResponseFixture(ToolStream("fetch", "web_fetch", Fetch), Answer("Done."))
+            {
+                Web = (request, ct) => { sends++; return PublicDocument(request, ct); }
+            });
+            var exitCode = await new AskCommand(lookup).RunAsync([.. options, "--web", "docs", prompt], TextWriter.Null, error, token);
+            Expect(exitCode == 0 && sends == (allowed ? 1 : 0), $"Wrong URL grant for {prompt}: {sends} calls.");
+        }
+
+        using var search = new HttpClient(new ResponseFixture
+        {
+            Web = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { results = new[] { new { url = Link, summary = new string('a', 801) } } })
+            })
+        });
+        var client = await new ProviderCatalog(files.Settings).OpenWebAsync("docs", search, new("dummy-fixture"), token);
+        Expect((await client.LookupAsync(false, "example", token)).Truncated, "Shortened search snippet reported as complete.");
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var cancelling = new HttpClient(new ResponseFixture(ToolStream("fetch", "web_fetch", Fetch))

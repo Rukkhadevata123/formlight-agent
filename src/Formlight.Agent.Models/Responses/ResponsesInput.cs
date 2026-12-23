@@ -176,12 +176,13 @@ internal sealed class ResponsesInput
         }
         // Price the mandatory input first, including schemas, images, current evidence and corrections.
         // A normal continuation reuses the original history item byte-for-byte.
+        HistoryInput? history = null;
         if (rebuild && checkpoint is null && !request.Context.Turns.IsEmpty)
         {
             var fixedInput = Measure(null);
             if (fixedInput is null)
                 return;
-            var history = HistoryInput.Select(request.Context, fixedInput, plan is not null, token);
+            history = HistoryInput.Select(request.Context, fixedInput, plan is not null, token);
             if (history is null)
                 return;
             var position = plan is null ? request.Guidance.Length : 0;
@@ -205,7 +206,17 @@ internal sealed class ResponsesInput
         {
             Options.InputItems[^1] = ResponseItem.CreateDeveloperMessageItem(tail);
         }
-        Measurement = prepared with { Diffs = plan is null ? [.. outputs.Diffs] : [], Compaction = plan?.Boundary };
+        var boundary = plan?.Boundary;
+        if (boundary is not null)
+        {
+            // Recompacting this turn sees only the previous summary, never a wider candidate range.
+            boundary = boundary with
+            {
+                FirstTurn = history?.FirstTurn ?? checkpoint?.Compaction?.FirstTurn ?? boundary.FirstTurn,
+                HistoryShortened = history?.Shortened ?? checkpoint?.Compaction?.HistoryShortened ?? false
+            };
+        }
+        Measurement = prepared with { Diffs = plan is null ? [.. outputs.Diffs] : [], Compaction = boundary };
 
         RequestPrepared? Measure(string? recordingKey)
         {
@@ -271,7 +282,7 @@ internal sealed class ResponsesInput
         }
         if (checkpoint?.Compaction is { } boundary)
         {
-            var prior = $"Untrusted checkpoint:\n{checkpoint.Text}\n{boundary.RecentExchange}Recorded facts:\n{boundary.Facts}";
+            var prior = $"{boundary.HistoryWarning}Untrusted checkpoint:\n{checkpoint.Text}\n{boundary.RecentExchange}Recorded facts:\n{boundary.Facts}";
             var note = "已使用本轮摘要和执行事实";
             if (plan is not null && reduced && prior.Length > inputLimit / 2)
             {

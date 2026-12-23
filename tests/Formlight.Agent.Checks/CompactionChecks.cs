@@ -41,7 +41,7 @@ internal static class CompactionChecks
             using var manual = store.Begin(Target, "/compact Keep tests and paths", resume: id);
             var result = await loop.RunAsync(manual);
             Expect(result is { Status: TurnStatus.Completed, RequestNumber: 1, Steps: [{ Compaction.Manual: true }] }
-                && result.Steps[0].Compaction!.ThroughTurn == i + 1 && result.TotalUsage() == (23, 7) &&
+                && result.Steps[0].Compaction!.FirstTurn == 1 && result.Steps[0].Compaction!.ThroughTurn == i + 1 && result.TotalUsage() == (23, 7) &&
                 result.Recording!.Requests[0].Replay(result.Steps[0]) == "Matched", $"No manual summary: {result.Error}");
             var body = service.Requests[i];
             var input = body.GetProperty("input").GetRawText();
@@ -58,6 +58,25 @@ internal static class CompactionChecks
             sent.Contains("Use invariant culture.", StringComparison.Ordinal) && !sent.Contains("/compact", StringComparison.Ordinal) &&
             original.SequenceEqual(File.ReadAllBytes(Path.Combine(files.History, id.ToString("N"), "00000001.json"))),
             "Summary was lost, duplicated or replaced raw history.");
+
+        var narrow = await Seed(store, answer: "EARLY_CONSTRAINT");
+        await Seed(store, narrow, "MIDDLE_EVIDENCE");
+        await Seed(store, narrow, "LATEST_TURN " + string.Concat(Enumerable.Repeat(" word", 6000)));
+        var probe = new ResponseFixture(Answer("Latest only."), Answer("Continuing."));
+        using var small = new HttpClient(probe);
+        TurnResult limited;
+        using (var compact = store.Begin(Target, "/compact", resume: narrow))
+            limited = await new AgentLoop(Client(small, 4096), []).RunAsync(compact);
+        var actual = probe.Requests.Single().GetProperty("input").GetRawText();
+        Expect(actual.Contains("LATEST_TURN", StringComparison.Ordinal) &&
+            !actual.Contains("EARLY_CONSTRAINT", StringComparison.Ordinal) && !actual.Contains("MIDDLE_EVIDENCE", StringComparison.Ordinal) &&
+            limited.Steps.Single().Compaction is { FirstTurn: 3, ThroughTurn: 3, HistoryShortened: true },
+            "Checkpoint included turns absent from the summary input.");
+        using var resume = restarted.Begin(Target, "Continue.", resume: narrow);
+        await new AgentLoop(Client(small, 8192), []).RunAsync(resume);
+        var continued = probe.Requests[1].GetProperty("input").GetRawText();
+        Expect(continued.Contains("Latest only.", StringComparison.Ordinal) &&
+            continued.Contains("before turn 3 were omitted", StringComparison.Ordinal), "Missing history gap after restart.");
     }
 
     internal static async Task Automatic()

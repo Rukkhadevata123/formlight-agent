@@ -41,7 +41,9 @@ internal sealed record ComposerDraft(DraftText Message, DraftAttachments Attachm
         var restored = ForTurn(new(text), review, editing);
         if (Message.Length == 0 && Attachments.IsEmpty)
             return restored;
-        var compatible = Mode == restored.Mode && Target == review && !Message.Aside && !Message.Compact;
+        // Appending text would turn a standalone continuation into a new task and lose its inherited scope.
+        var compatible = Mode == restored.Mode && Target == review &&
+            Message.ContinueFrom is null && !Message.Aside && !Message.Compact;
         return compatible ? Append(text) : null;
     }
 

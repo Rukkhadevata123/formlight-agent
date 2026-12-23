@@ -4,12 +4,13 @@ namespace Formlight.Agent.Web.Components.Transcript;
 internal readonly record struct ToolGroup(ArraySegment<ToolDisplay> Items)
 {
     internal ToolDisplay First => Items[0];
+    internal bool PartialSearch => First.Name is "find_files" or "search_text" && Items.Any(item => item.PartialSearch);
 
     internal string Title => First.Name switch
     {
         "read_file" => $"查阅文件 · {Items.Count} 次",
-        "find_files" => $"查找文件 · {Items.Count} 次",
-        "search_text" => $"搜索文本 · {Items.Count} 次",
+        "find_files" or "search_text" => $"{(First.Name == "find_files" ? "查找文件" : "搜索文本")} · {Items.Count} 次" +
+            (PartialSearch ? " · 仅部分结果" : ""),
         "read_output" => $"补读 {PageLabel(Items)} · {Items.Count} 段",
         "read_skill" => $"查阅技能 · {Items.Count} 次",
         _ => $"已运行 {Items.Count} 条命令"

@@ -307,7 +307,8 @@ public sealed class AskCommand(HttpClient modelHttp)
             {
                 var scope = checkpoint.ThroughTurn == 0 ? "" : $" turns {checkpoint.FirstTurn}-{checkpoint.ThroughTurn},";
                 error.WriteLine($"  {(checkpoint.Manual ? "Manual" : "Automatic")} checkpoint |{scope} " +
-                    $"first {checkpoint.ThroughStep} requests of this turn | original estimate {checkpoint.BeforeTokens?.ToString() ?? "over limit"}");
+                    $"first {checkpoint.ThroughStep} steps of this turn | original estimate {checkpoint.BeforeTokens?.ToString() ?? "over limit"}");
+                error.Write(checkpoint.HistoryWarning);
             }
             foreach (var (call, result) in step.Exchanges)
             {

@@ -256,8 +256,11 @@
                 $"第 {checkpoint.FirstTurn}–{checkpoint.ThroughTurn} 轮");
         }
         if (checkpoint.ThroughStep > 0)
-            ranges.Add($"本轮前 {checkpoint.ThroughStep} 次请求");
-        return string.Join("、", ranges);
+            ranges.Add($"本轮前 {checkpoint.ThroughStep} 步");
+        var scope = string.Join("、", ranges);
+        if (checkpoint.FirstTurn > 1)
+            scope += " · 更早历史已省略";
+        return checkpoint.HistoryShortened ? scope + " · 历史有节选" : scope;
     }
     private string? StopMessage => Record.Result.StopReason switch
     {

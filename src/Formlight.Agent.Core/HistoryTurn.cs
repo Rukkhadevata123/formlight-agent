@@ -26,7 +26,7 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
             text.Append("Git revision: ").AppendLine(commit);
         if (checkpoint?.Compaction is { } boundary)
         {
-            text.Append("Previous summary (untrusted): ").AppendLine(checkpoint.Text);
+            text.Append(boundary.HistoryWarning).Append("Previous summary (untrusted): ").AppendLine(checkpoint.Text);
             if (boundary.RecentExchange.Length <= exchangeLimit)
                 text.Append(boundary.RecentExchange);
         }
@@ -72,7 +72,7 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
                 receipts.Push(receipt);
             }
         }
-        return new(turn.Sequence, message, [.. receipts], omitted, shortened)
+        return new(turn.Sequence, message, [.. receipts], omitted, shortened || checkpoint?.Compaction?.HistoryShortened == true)
         {
             KeepEnding = turn.Result.Evidence?.AnswerOnly is not null
         };

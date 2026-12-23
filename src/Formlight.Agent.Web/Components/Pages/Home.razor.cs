@@ -274,7 +274,7 @@ public partial class Home
         var review = compact ? null : item.Turn.Review?.Target;
         if (Drafts[key].Restore(item.Text, review, !compact && item.Turn.Editing) is not { } restored)
         {
-            _error = "当前草稿的模式或审查范围不同。请先复制或发送草稿，再清空输入框恢复消息。";
+            _error = "无法合并到当前草稿。请先复制或发送草稿，再清空输入框恢复消息。";
             return;
         }
         Drafts[key] = restored;

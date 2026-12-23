@@ -64,6 +64,9 @@ internal static class PresentationChecks
         drafts.Sent(key, drafts[key]);
         Expect(drafts[key] == ComposerDraft.Empty, "Successful review leaked its settings into the next turn.");
         var branch = new ReviewTarget(Branch: "main");
+        var continuation = ComposerDraft.Empty with { Message = new("继续", turn.TurnId) };
+        Expect(continuation.Restore("check logs", null) is null,
+            "Merging into a continuation could discard its implicit review scope.");
         var restored = drafts[key].Restore("check", branch)!;
         Expect(restored.Target == branch && restored.Restore("again", branch)?.Message.Text == "check\n\nagain" &&
             restored.Restore("unrelated", null) is null && submitted.Restore("branch", branch) is null &&

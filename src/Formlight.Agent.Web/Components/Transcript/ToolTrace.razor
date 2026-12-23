@@ -16,7 +16,15 @@
                 <summary>
                     <Icon Name="@first.Icon" />
                     <span class="argument">@group.Title</span>
-                    <small class="success">@(first.Name == "bash" ? "全部通过" : "已完成")</small><Icon Name="down" />
+                    @if (group.PartialSearch)
+                    {
+                        <Icon Name="warn" />
+                    }
+                    else
+                    {
+                        <small class="success">@(first.Name == "bash" ? "全部通过" : "已完成")</small>
+                    }
+                    <Icon Name="down" />
                 </summary>
                 @foreach (var call in group.Items)
                 {

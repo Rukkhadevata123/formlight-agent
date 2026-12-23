@@ -1,15 +1,16 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 
 namespace Formlight.Agent.Hosting;
 
 // One instance per admitted turn. ToolBatch dispatches sequentially, including calls in the same response.
-internal sealed class WebTools(DeepSeekWebClient client, string prompt)
+internal sealed partial class WebTools(DeepSeekWebClient client, string prompt)
 {
     private int _sent;
-    private readonly Dictionary<(bool Fetch, string Value), (Guid Id, WebReceipt Receipt)> _saved = [];
-    private readonly HashSet<string> _links = [];
+    private readonly Dictionary<(bool Fetch, string Value), (Guid Id, WebReceipt Receipt, bool Truncated)> _saved = [];
+    private readonly HashSet<string> _links = PromptLinks(prompt);
 
     internal IAgentTool[] Create()
     {
@@ -51,18 +52,27 @@ internal sealed class WebTools(DeepSeekWebClient client, string prompt)
 
     private bool AllowedUrl(string url)
     {
-        if (!client.AcceptsUrl(url))
-            return false;
-        if (_links.Contains(url))
-            return true;
+        return _links.Contains(url) && client.AcceptsUrl(url);
+    }
 
-        // Match a whole link. Never authorize a model-supplied query suffix or a different host sharing a prefix.
-        var index = prompt.IndexOf(url, StringComparison.Ordinal);
-        if (index < 0)
-            return false;
-        var end = index + url.Length;
-        return (index == 0 || !char.IsAsciiLetterOrDigit(prompt[index - 1])) &&
-            (end == prompt.Length || char.IsWhiteSpace(prompt[end]) || ")]>，。！？、；”\"'`".Contains(prompt[end]));
+    // Consume the outer URL first, including any URLs embedded in its path or query.
+    [GeneratedRegex("""https?://[^\s<>"`“”，。！？、；（）]+""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LinkTokens();
+
+    private static HashSet<string> PromptLinks(string text)
+    {
+        HashSet<string> links = [];
+        foreach (var match in LinkTokens().EnumerateMatches(text))
+        {
+            var before = match.Index == 0 ? ' ' : text[match.Index - 1];
+            if (!char.IsWhiteSpace(before) && !"([<\"'`“（：".Contains(before))
+                continue;
+            var link = text.AsSpan(match.Index, match.Length);
+            if ((before, link[^1]) is ('(', ')') or ('[', ']') or ('\'', '\''))
+                link = link[..^1];
+            links.Add(link.ToString());
+        }
+        return links;
     }
 
     private bool AllowedQuery(string query)
@@ -88,7 +98,7 @@ internal sealed class WebTools(DeepSeekWebClient client, string prompt)
         if (_saved.TryGetValue(key, out var previous))
         {
             var cached = previous.Receipt with { ReusedFrom = previous.Id, EstimatedCny = 0m };
-            return Result(fetch, value, new(cached, ""), token);
+            return Result(fetch, value, new(cached, "", previous.Truncated), token);
         }
         if (_sent >= TurnInputs.WebLimit)
             return new(ToolStatus.Failed, "Web call budget exhausted. Answer using existing evidence.");
@@ -97,7 +107,7 @@ internal sealed class WebTools(DeepSeekWebClient client, string prompt)
         var result = Result(fetch, value, response, token);
         if (result.Status == ToolStatus.Completed)
         {
-            _saved.Add(key, (result.OutputId!.Value, response.Receipt));
+            _saved.Add(key, (result.OutputId!.Value, response.Receipt, response.Truncated));
             foreach (var source in response.Receipt.Sources)
                 _links.Add(source.Url);
         }

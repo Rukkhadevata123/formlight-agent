@@ -2,6 +2,7 @@ using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
+using Formlight.Agent.Web.Components.Transcript;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks;
@@ -53,6 +54,9 @@ internal static class OutputChecks
         using var turn = store.Begin(session.Target, "Find a match.", policy: new(ToolItemTokens: 80));
         var result = await new AgentLoop(Client(http), WorkspaceTools.Create(session), 6).RunAsync(turn, token);
         Expect(result.Status == TurnStatus.Completed && service.Requests.Count == 4, $"Search paging failed: {result.Error}");
+        var search = new TurnDetails(turn.Snapshot).Calls.Single(c => c.Name == "search_text");
+        Expect(ToolGroup.Collect([search, search]).Single().Title.Contains("部分结果", StringComparison.Ordinal),
+            "Folding searches hid incomplete results.");
     }
 
     internal static async Task ReadCoverage(CancellationToken token)

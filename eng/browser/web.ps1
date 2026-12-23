@@ -1,4 +1,6 @@
-$null = Invoke-BrowserCommand $a Emulation.clearDeviceMetricsOverride
+# The preceding review leaves a second tab in front and this tab at mobile width.
+$null = Invoke-BrowserCommand $a Page.bringToFront
+$null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
 $null = Invoke-Page $a "document.querySelector('.new').click()"
 Wait-PageState $a "!!document.querySelector('.welcome textarea')"
 Select-Workspace $a $root -Recent
@@ -24,7 +26,8 @@ $null = Invoke-Page $a "document.querySelector('[data-web=docs]').click()"
 Wait-PageState $a "!!document.querySelector('.web-grant') && !document.querySelector('.panel')"
 Send-Prompt $a 'web-lookup-check 查阅公开参考文档。'
 Wait-PageState $a "!!document.querySelector('.facts') && !document.querySelector('.web-grant') && document.querySelectorAll('.web-sources a').length===1"
-$null = Invoke-Page $a "document.querySelector('.web-sources summary').click();if(!document.querySelector('.inspecting'))document.querySelector('.open-details').click()"
+$null = Invoke-Page $a "document.querySelector('.web-sources summary').click();document.querySelector('.hidden-details .toggle-details')?.click()"
+Wait-PageState $a "document.querySelector('.web-sources').open && document.querySelector('.inspector').offsetWidth>240"
 Wait-PageState $a "document.querySelector('.web-usage')?.innerText.includes('0.01') && document.querySelector('.web-sources a')?.href==='https://docs.example.org/source' && document.querySelector('.web-sources').innerText.includes('已读正文')"
 Save-View $a 'web-sources'
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=360;height=780;deviceScaleFactor=1;mobile=$true}

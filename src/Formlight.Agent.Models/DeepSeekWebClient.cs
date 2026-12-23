@@ -132,6 +132,7 @@ public sealed class DeepSeekWebClient
             throw new JsonException();
         var sources = ImmutableArray.CreateBuilder<WebSource>();
         List<string> snippets = [];
+        var shortened = false;
         foreach (var hit in results.EnumerateArray().Take(5))
         {
             if (Field(hit, "url") is not { } url || !AcceptsUrl(url) || sources.Any(s => s.Url == url))
@@ -141,11 +142,14 @@ public sealed class DeepSeekWebClient
             if (string.IsNullOrWhiteSpace(summary))
                 summary = Field(hit, "snippet") ?? "";
             // Put variable-length links inside the pageable body as well as the local source ledger.
-            snippets.Add($"[{sources.Count}] {sources[^1].Title}\n{url}\n{Utf16Text.Shorten(Clean(summary), 800)}");
+            var clean = Clean(summary);
+            var snippet = Utf16Text.Shorten(clean, 800);
+            shortened |= snippet != clean;
+            snippets.Add($"[{sources.Count}] {sources[^1].Title}\n{url}\n{snippet}");
         }
         var count = results.GetArrayLength();
         return new(new(Provider, sources.ToImmutable(), count == 0 ? 0m : UnitPrice),
-            string.Join('\n', snippets), sources.Count < count);
+            string.Join('\n', snippets), shortened || sources.Count < count);
     }
 
     private string Title(JsonElement item, string url)

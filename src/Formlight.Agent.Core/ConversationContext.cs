@@ -17,6 +17,14 @@ public sealed record ContextCheckpoint(int FirstTurn, int ThroughTurn, int Throu
     /// <summary>Unknown effects still require verification, never automatic replay.</summary>
     public bool Uncertain { get; init; }
 
+    /// <summary>The supplied history omitted parts of the selected exchanges or their receipts.</summary>
+    public bool HistoryShortened { get; init; }
+
+    /// <summary>Preserve gaps when a later request uses this checkpoint instead of the source turns.</summary>
+    [JsonIgnore]
+    public string HistoryWarning => FirstTurn > 1 ? $"Earlier turns before turn {FirstTurn} were omitted.\n" :
+        HistoryShortened ? "The summarized history was shortened.\n" : "";
+
     /// <summary>Combined text within the configured fact budget.</summary>
     [JsonIgnore]
     public string Facts => Split().Text;

@@ -6,19 +6,7 @@
     <div class="inspector-content">
         @if (Details.Calls.Length > 0)
         {
-            <section>
-                <h2><Icon Name="list"/>本轮工具 <small>@Details.Calls.Length 次</small></h2>
-                <div class="activity-list">
-                    @foreach (var call in Details.Calls)
-                    {
-                        <button @key="call.Anchor" class="activity" data-reveal="@call.Anchor" title="@(call.Name == "read_file" ? call.Argument : call.Summary)">
-                            <Icon Name="@call.Icon"/>
-                            <span>@(call.Name == "read_file" ? Path.GetFileName(call.Argument) : call.Name)</span>
-                            <small class="@(call.Attention ? "danger" : call.Pending ? "accent" : "")">@call.Status</small>
-                        </button>
-                    }
-                </div>
-            </section>
+            <ToolActivity @key="(typeof(ToolActivity), Details.Record.TurnId)" Calls="Details.Calls" />
         }
         @if (Details.Calls.Any(c => c.Patch?.Commit?.State == "Committed"))
         {

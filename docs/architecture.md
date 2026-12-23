@@ -136,9 +136,13 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 
 ### 模型如何补读长输出
 
-[ToolOutputs](../src/Formlight.Agent.Models/Responses/ToolOutputs.cs) 根据[请求预算](configuration.md)决定每项工具结果保留多少正文。普通结果保留首尾，`contextTruncated` 标明输入有省略。`omitted` 按字段给出半开区间 `[start, end)`，按过滤后文本从零计 UTF-16 偏移。日志中含 error、failed 或 exception 的行最多提示六个行号。过长的文件变更列表以文件数和 `changes` 引用替代。调用 ID、退出码、清理状态和写入回执随结果保留。
+[ToolOutputs](../src/Formlight.Agent.Models/Responses/ToolOutputs.cs) 按[请求预算](configuration.md)分配正文。先满足需求较小的结果，剩余空间按权重分配。普通结果保留首尾，补读页保留连续前缀。若整个 SDK 请求超过窗口，先在本机按超出的估算量缩减本批正文并再次计量。重新组装不执行工具，也不请求模型。
 
-[read_output](../src/Formlight.Agent.Tools/ReadOutputTool.cs) 从 `ToolContext.History` 查找本轮早先批次的回执。工具只接受已保存的 `outputId` 和白名单字段，不按路径打开文件。前台使用执行端调用 ID，后台每次查询另分配快照 ID。读文件和日志可用从 1 开始、两端都包含的行号，行号相对于本次保存的内容。读差异可按精确路径和文件内从 1 开始的区块号选择。单页默认 4,096，最多 8,192 个 UTF-16 单元。若预算又缩短了这一页，下一页从实际发送的 `nextOffset` 开始。
+`contextTruncated` 标明输入有省略。`omitted` 按字段给出半开区间 `[start, end)`，按过滤后文本从零计 UTF-16 偏移。日志中含 error、failed 或 exception 的行最多提示六个行号，预算允许时在 `diagnostics` 中附带脱敏片段，每行最多 240 个 UTF-16 单元。过长的文件变更列表以文件数和 `changes` 引用替代。调用 ID、退出码、清理状态和写入回执随结果保留。
+
+[OutputCoverage](../src/Formlight.Agent.Models/Responses/OutputCoverage.cs) 只引用当前模型输入中已经出现的正文。对同一路径的完整读取，逐字比较重叠的整行。首尾重叠至少 128 个 UTF-16 单元、总行数相同且剩余正文能放下时，`data.reused` 标明来源调用与行范围，`contentStartLine` 标明新增内容的起始行。内容变化时按新结果分配。补读页完全落在同一快照同一字段的已发送范围内时，以来源和区间代替重复正文。独立总结、压缩和压缩后重建各自从空范围开始，引用不增加差异覆盖。本机回执保持原样。
+
+[read_output](../src/Formlight.Agent.Tools/ReadOutputTool.cs) 从 `ToolContext.History` 查找本轮早先批次的回执。工具只接受已保存的 `outputId` 和白名单字段，不按路径打开文件。前台使用执行端调用 ID，后台每次查询另分配快照 ID。读文件和日志可用从 1 开始、两端都包含的行号，行号相对于本次保存的内容。读差异可按精确路径和文件内从 1 开始的区块号选择。单页默认及上限均为 8,192 个 UTF-16 单元。若预算缩短了这一页，下一页从实际发送的 `nextOffset` 开始。连一个完整字符都放不下时，游标停在起点，并提示减少同批补读数量。
 
 [VisibleDiff](../src/Formlight.Agent.Core/Model.cs) 合并已接收完整响应的请求里出现的差异区间。提交前的统计截止于模型提出提交的那次请求。同一批里的补读结果只能进入后续请求，不能补记为提交前已经发送。模型可以在仍有缺口时提出提交。执行端始终独立核对版本。
 

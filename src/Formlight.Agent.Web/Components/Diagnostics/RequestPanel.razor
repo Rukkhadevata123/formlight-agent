@@ -59,12 +59,25 @@
                 }
             </div>
             <small>剩余输入 @((budget.InputLimit - budget.EstimatedTokens).ToString("N0")) · 预留输出 @budget.OutputLimit.ToString("N0") token</small>
-            @foreach (var (index, part) in budget.Parts.Index().Where(p => p.Item.Note is not null && p.Item.Origin is null))
+            @{ var notes = budget.Parts.Index().Where(p => p.Item.Note is not null && p.Item.Origin is null).ToArray(); }
+            @foreach (var (index, part) in notes.Where(p => p.Item.Source != InputSource.Evidence))
             {
                 var label = part.Source == InputSource.History
                     ? $"历史上下文 · {part.Tokens:N0} token"
                     : $"第 {index + 1} 项 · {Label(part.Source)}";
                 <small class="omission">@label · @part.Note</small>
+            }
+            @{ var evidence = notes.Where(p => p.Item.Source == InputSource.Evidence).ToArray(); }
+            @if (evidence.Length > 3)
+            {
+                <details class="tool-timings" @key="Number">
+                    <summary>工具输出的省略与复用 · @evidence.Length 项</summary>
+                    @EvidenceNotes(evidence)
+                </details>
+            }
+            else
+            {
+                @EvidenceNotes(evidence)
             }
         </section>
         @if (budget.Parts.Any(p => p.Origin is not null))
@@ -146,9 +159,19 @@
         }
         @if (Number > 0 && Details.Steps.Length >= Number)
         {
-            @foreach (var call in Details.Steps[Number - 1])
+            @foreach (var group in ToolGroup.Collect(Details.Steps[Number - 1]))
             {
-                <div class="kv"><span>@call.Name · @call.Status</span><span>@TurnDetails.Time(call.Exchange.DurationMs)</span></div>
+                if (group.Items.Count == 1)
+                {
+                    @Timing(group.First)
+                }
+                else
+                {
+                    <details class="tool-timings">
+                        <summary>@group.Title</summary>
+                        @foreach (var call in group.Items) { @Timing(call) }
+                    </details>
+                }
             }
         }
     </section>
@@ -162,6 +185,24 @@
     private int Number => _selected ?? Result.RequestNumber;
     private RequestDiagnostics? Request => Number > 0 ? Result.Diagnostics?.Requests.ElementAtOrDefault(Number - 1) : null;
     private TokenUsage? Usage => Details.Record.Result.UsageAt(Number);
+
+    private static RenderFragment EvidenceNotes((int Index, InputPart Item)[] notes)
+    {
+        return @<text>
+            @foreach (var (index, part) in notes)
+            {
+                <small class="omission">第 @(index + 1) 项 · @Label(part.Source) · @part.Note</small>
+            }
+        </text>;
+    }
+
+    private static RenderFragment Timing(ToolDisplay call)
+    {
+        return @<div class="kv">
+            <span>@call.Label · @call.Detail</span>
+            <span>@TurnDetails.Time(call.Exchange.DurationMs)</span>
+        </div>;
+    }
 
     private static string Pair(long? a, long? b) => $"{a?.ToString("N0") ?? "—"} / {b?.ToString("N0") ?? "—"}";
 

@@ -213,7 +213,8 @@ internal static class GuidanceChecks
         using var files = new WorkspaceFixture();
         Directory.CreateDirectory(files.First);
         var settings = Profile(files);
-        Skill(files.Home, "build", "build code", new string('x', 8000) + "\nUNIQUE-PAGE\n" + new string('y', 8000));
+        var padding = string.Concat(Enumerable.Repeat("a1b2", 2000));
+        Skill(files.Home, "build", "build code", padding + "\nUNIQUE-PAGE\n" + padding);
         var service = new ResponseFixture
         {
             Respond = request =>

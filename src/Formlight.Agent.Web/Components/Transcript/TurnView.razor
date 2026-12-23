@@ -71,9 +71,9 @@
             </details>
         }
         else if (!string.IsNullOrWhiteSpace(step.Item.Text)) { <MessageText Text="@step.Item.Text"/> }
-        @if (!step.Item.Exchanges.IsEmpty)
+        @if (Details.Traces[step.Index].Length > 0)
         {
-            <ToolTrace @key="step.Index" Calls="Details.Steps[step.Index]" Conversation="Record.ConversationId" />
+            <ToolTrace @key="step.Index" Calls="Details.Traces[step.Index]" Conversation="Record.ConversationId" />
         }
     }
     @foreach (var note in Record.Instructions.Where(i => i.RequestNumber > Record.Result.Steps.Length))

@@ -77,8 +77,9 @@ internal static class AgentInstructions
         };
         var background = jobs && !summary ? Jobs + "\n" : "";
         var paging = pages && !summary
-            ? "For contextTruncated use read_output(output_id=outputId, field, offset=start) on omitted [start,end) ranges. " +
-              "Check diagnosticLines first. Execution truncation may leave unsaved data.\n" : "";
+            ? "Use diagnostics and reused ranges from earlier callIds first. Only read missing evidence. " +
+              "For contextTruncated use read_output(output_id=outputId, field, offset=start, length=min(8192,end-start)) within omitted [start,end). " +
+              "Follow nextOffset only as needed. Execution truncation may leave unsaved data.\n" : "";
         return Base + "\n" + mode + "\n" + background + paging + Delivery;
     }
 

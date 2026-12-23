@@ -30,7 +30,7 @@ internal static class EditingChecks
         var patch = $$"""
             *** Begin Patch
             *** Add File: A.txt
-            +{{new string('x', 3800)}}
+            +{{string.Concat(Enumerable.Repeat("a100", 950))}}
             *** Update File: Sample.cs
             @@
             -namespace Original;
@@ -100,7 +100,7 @@ internal static class EditingChecks
         await using var host = new LocalWorkspaceHost(await files.CatalogAsync(token));
         await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
-        using var turn = store.Begin(session.Target, "Build a large patch.", editing: true);
+        using var turn = store.Begin(session.Target, "Build a large patch.", editing: true, policy: new(PriorityToolTokens: 2600));
         var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 6).RunAsync(turn, token);
         Expect(result.Status == TurnStatus.Completed && result.Evidence is { Commits: 1, Passed: 1 } &&
             File.Exists(Path.Combine(files.First, "build", "Sample.dll")), $"Large patch request {index}: {result.Error}");
@@ -333,6 +333,8 @@ internal static class EditingChecks
             apiKeyFile = key,
             maxRequests = 4
         }));
+        var catalog = new Models.ProviderCatalog(settings);
+        catalog.SetHarness(catalog.Harness(null, null), new(PriorityToolTokens: 1024));
         string[] select = ["--root", files.First, "--settings", settings];
         // Probe with a temporary credential only. Bash can read same-account files outside the checkout.
         var command = """{"command":"test -z \"$FORMLIGHT_TEST_KEY\" && cat ../credential; cat large.txt; echo tail-marker; exit 7"}""";

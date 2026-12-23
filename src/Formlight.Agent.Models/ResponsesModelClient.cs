@@ -97,6 +97,8 @@ public sealed class ResponsesModelClient : IModelClient
     {
         token.ThrowIfCancellationRequested();
         var input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token);
+        if (input.SmallerBudget is { } smaller)
+            input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token, budget: smaller);
         var plan = CompactionPlan.Select(request, input.Measurement, _maxInputTokens);
         if (plan is not null)
             input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token, plan: plan);

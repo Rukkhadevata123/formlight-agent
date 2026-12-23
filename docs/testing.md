@@ -83,8 +83,9 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `RequestMeasurements` | 核对各次输入估算、服务端用量、请求设置与回报的差异 |
 | `ChangedDiffIsEvidence` | 预演删除后外部又改了文件。断言文件仍在，冲突送达模型，未生成差异相同的标记 |
 | `LargePatchSummary` | 输入上限 4,096 token，最终总结省略大型补丁参数正文。本机仍保留原补丁和预演差异 |
-| [`RecoverLog`](../tests/Formlight.Agent.Checks/OutputChecks.cs) | 编译错误在第 20,000 个字符之后。按行补读脱敏日志，拒绝跨轮和跨工作区引用 |
-| `PageLimits` | 同批查询和验证按权重分配预算。文件被替换后仍按游标读取原快照，拒绝落在代理对中间的偏移。检查本机采集上限 |
+| [`RecoverLog`](../tests/Formlight.Agent.Checks/OutputChecks.cs) | 编译错误在第 20,000 个字符之后。核对首批脱敏诊断片段，再按行补读原文，拒绝跨轮和跨工作区引用 |
+| `ReadCoverage` | 短结果把余量让给长文件。跨请求复用重叠的完整行，同路径内容变化后发送新结果，原始记录保持完整 |
+| `PageLimits` | 同批查询和验证按权重分配预算。文件被替换后仍按游标读取原快照，已发送的整页只引用原范围，拒绝落在代理对中间的偏移。检查本机采集上限 |
 | `PartialPreview` | 44 个文件的变更列表和差异分别分页。提交版本核对通过，同批补读没有计入提交前的可见范围 |
 | `PatchHistory` | 对照预演后读六次再提交、提交并验证失败后再读六次。压缩后核对八文件补丁的末项长路径和退出码 17 |
 | [`Manual`](../tests/Formlight.Agent.Checks/CompactionChecks.cs) | 连续两次带重点的 `/compact`，核对模型请求无工具、摘要覆盖、用量、离线回放、重启和原件字节 |

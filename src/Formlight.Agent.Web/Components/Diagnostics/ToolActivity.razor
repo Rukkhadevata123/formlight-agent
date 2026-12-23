@@ -1,0 +1,60 @@
+<section class="activity-panel">
+    <h2><Icon Name="list"/>本轮工具 <small>@Calls.Length 次</small></h2>
+    @if (_older > 0)
+    {
+        <button class="activity-more" aria-expanded="@(_all ? "true" : "false")" @onclick="() => _all = !_all">
+            @(_all ? "收起较早记录" : $"查看较早的 {_older} 项")
+        </button>
+    }
+    <div class="activity-list">
+        @foreach (var (index, group) in _groups.Index())
+        {
+            var first = group.First;
+            if (!_all && CanHide(index, first))
+                continue;
+            @if (group.Items.Count > 1)
+            {
+                var expanded = _expanded.Contains(first.Anchor);
+                <button @key="(first.Anchor, true)" class="activity activity-group" aria-expanded="@(expanded ? "true" : "false")"
+                        @onclick="() => Toggle(first.Anchor)">
+                    <Icon Name="@first.Icon"/><span>@group.Title</span><Icon Name="down"/>
+                </button>
+                if (!expanded)
+                    continue;
+            }
+            @foreach (var call in group.Items)
+            {
+                <button @key="call.Anchor" class="activity @(group.Items.Count > 1 ? "activity-page" : "")"
+                        data-reveal="@call.Anchor" title="@(call.Name == "read_file" ? call.Argument : call.Summary)">
+                    <Icon Name="@call.Icon"/><span>@call.Label</span>
+                    <small class="@(call.Attention ? "danger" : call.Pending ? "accent" : "")">@call.Detail</small>
+                </button>
+            }
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ToolDisplay[] Calls { get; set; } = [];
+    private readonly HashSet<string> _expanded = [];
+    private ToolGroup[] _groups = [];
+    private bool _all;
+    private int _older;
+
+    protected override void OnParametersSet()
+    {
+        _groups = [.. ToolGroup.Collect(Calls, sidebar: true)];
+        _older = _groups.Index().Count(pair => CanHide(pair.Index, pair.Item.First));
+    }
+
+    private bool CanHide(int index, ToolDisplay call)
+    {
+        return index < _groups.Length - 6 && !call.Pending && !call.Attention && !_expanded.Contains(call.Anchor);
+    }
+
+    private void Toggle(string anchor)
+    {
+        if (!_expanded.Remove(anchor))
+            _expanded.Add(anchor);
+    }
+}

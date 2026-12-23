@@ -163,6 +163,15 @@ nav > small { display: block; margin: 1rem .9rem; }
 .review-options input { min-width: 100px; flex: 1; padding: 6px 9px; font-size: 13px; }
 .inspector .icon { width: 16px; color: var(--quiet); }
 .activity-list { max-height: 30dvh; overflow: auto; }
+.activity-panel .activity { transition: none; }
+.activity-panel .activity-more { color: var(--accent); font-size: 12px; padding: 2px 4px 6px; }
+.activity-group .icon:last-child { margin-left: auto; width: 14px; rotate: -90deg; }
+.activity-group[aria-expanded=true] .icon:last-child { rotate: 0deg; }
+.activity-panel .activity-page { padding-left: 16px; }
+.activity-panel .activity-page small { max-width: 52%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.tool-timings summary { cursor: pointer; font-size: 12.5px; color: var(--soft); padding: 6px 0; overflow-wrap: anywhere; }
+.tool-timings summary::after { content: " ＋"; color: var(--accent); }
+.tool-timings[open] summary::after { content: " －"; }
 .activity, .file-row { display: flex; align-items: center; justify-content: start; width: 100%; padding: 7px 3px; gap: 8px; font-size: 13px; }
 .activity small { flex: none; font-size: 11px; }
 .kv { font-size: 12.5px; padding: 6px 0; display: flex; justify-content: space-between; gap: 12px; }

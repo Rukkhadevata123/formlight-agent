@@ -136,6 +136,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
     ("tools", [
         new(HostingChecks.TurnOwnership),
         new(OutputChecks.RecoverLog),
+        new(OutputChecks.ReadCoverage),
         new(OutputChecks.PageLimits),
         new(OutputChecks.PartialPreview),
         new(EditingChecks.PatchHistory)

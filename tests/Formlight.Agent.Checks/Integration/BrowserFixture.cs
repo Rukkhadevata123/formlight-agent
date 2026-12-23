@@ -61,6 +61,19 @@ internal static class BrowserFixture
             Expect(!body.TryGetProperty("tools", out _), "Temporary question exposed tools.");
             return Answer("这个命令会等待编译完成。临时追问可以同时进行。");
         }
+        if (input.GetRawText().Contains("paging-check", StringComparison.Ordinal))
+        {
+            var outputs = input.EnumerateArray().Where(item => item.TryGetProperty("output", out _)).ToArray();
+            if (outputs.Length == 0)
+                return ToolStream("source", "read_file", """{"path":"pages.txt"}""");
+            if (outputs.Length > 7)
+                return Answer("已核对各段输出，其中一处超出范围。");
+            var id = JsonElement.Parse(outputs[0].GetProperty("output").GetString()!).GetProperty("callId").GetGuid();
+            var firstPage = outputs.Length - 1;
+            var pages = Enumerable.Range(firstPage, firstPage == 0 ? 6 : 19).Select(i => Function($"page-{i}", "read_output",
+                JsonSerializer.Serialize(new { output_id = id, field = "content", offset = i == 12 ? 50000 : 2000 + i * 100, length = 100 }))).ToArray();
+            return string.Concat(pages.Select((page, i) => Start(i, $"page-{firstPage + i}", "read_output") + Finish(i, page))) + Completed(pages);
+        }
         if (input.GetRawText().Contains("finish-check", StringComparison.Ordinal))
         {
             if (!body.TryGetProperty("tools", out _))

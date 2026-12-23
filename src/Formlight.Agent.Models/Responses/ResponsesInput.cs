@@ -13,20 +13,23 @@ internal sealed class ResponsesInput
     private sealed record Item(ResponseItem Value, InputSource Source, string? Note = null, string? Origin = null,
         int ImageTokens = 0);
 
-    private sealed class Continuation(ResponsesModelClient owner, Item[] items, int lastResponse) : ModelContinuation
+    private sealed class Continuation(ResponsesModelClient owner, Item[] items, int lastResponse, OutputCoverage coverage) : ModelContinuation
     {
         internal ResponsesModelClient Owner => owner;
         internal Item[] Items => items;
         internal int LastResponse => lastResponse;
+        internal OutputCoverage Coverage => coverage;
     }
 
     private readonly ResponsesModelClient _owner;
     private readonly List<Item> _items = [];
+    private readonly OutputCoverage _coverage;
     internal CreateResponseOptions Options { get; }
     internal RequestPrepared? Measurement { get; }
+    internal int? SmallerBudget { get; private set; }
 
     internal ResponsesInput(ResponsesModelClient owner, ModelRequest request, string model, int inputLimit, int outputLimit,
-        string key, CancellationToken token, bool reduced = false, CompactionPlan? plan = null)
+        string key, CancellationToken token, bool reduced = false, CompactionPlan? plan = null, int? budget = null)
     {
         _owner = owner;
         var editing = request.Tools.Any(t => t.Name == "apply_patch");
@@ -42,7 +45,9 @@ internal sealed class ResponsesInput
         if (plan is not null)
             exchanges = [.. exchanges.Where(e => e.Result.SkillSource is null)];
         var policy = request.Policy.ForWindow(inputLimit, outputLimit);
-        var outputs = new ToolOutputs(exchanges, policy, reduced, token);
+        var prior = standalone || restart ? null : (request.Continuation as Continuation)?.Coverage;
+        var outputs = new ToolOutputs(exchanges, policy, budget ?? policy.ToolBatchTokens / (reduced ? 4 : 1), prior, token);
+        _coverage = outputs.Coverage;
         Options = new()
         {
             Model = model,
@@ -87,9 +92,9 @@ internal sealed class ResponsesInput
                 }
             }
             _items.AddRange(restart ? previous.Items[previous.LastResponse..] : previous.Items);
-            foreach (var exchange in exchanges)
+            foreach (var (index, exchange) in exchanges.Index())
             {
-                var (text, note) = outputs.Render(exchange);
+                var (text, note) = outputs.Render(index);
                 _items.Add(new(ResponseItem.CreateFunctionCallOutputItem(exchange.Call.Id, text), InputSource.Evidence, note, exchange.Result.SkillSource));
             }
         }
@@ -133,8 +138,19 @@ internal sealed class ResponsesInput
         {
             var sources = _items.Select(i => new InputPart(i.Source, i.ImageTokens, i.Note, i.Origin))
                 .Append(new(InputSource.Budget, 0)).ToArray();
-            return InputTokenEstimate.MeasureWithinLimit(ModelReaderWriter.Write(Options), inputLimit,
+            // Count through a tool-body overrun once, including the actual SDK envelopes, so a
+            // narrow window only discards the excess instead of reducing every result fourfold.
+            var extra = budget is null && !reduced ? Math.Min(outputs.Spent, int.MaxValue - inputLimit) : 0;
+            var measured = InputTokenEstimate.MeasureWithinLimit(ModelReaderWriter.Write(Options), inputLimit + extra,
                 sources, recordingKey, token, customSummary);
+            if (measured is null)
+                return null;
+            if (extra == 0)
+                return measured;
+            if (measured.EstimatedTokens <= inputLimit)
+                return measured with { InputLimit = inputLimit };
+            SmallerBudget = Math.Max(0, outputs.Spent - (measured.EstimatedTokens - inputLimit) - 64);
+            return null;
         }
     }
 
@@ -155,16 +171,16 @@ internal sealed class ResponsesInput
             }
             _items.Add(new(item, source, note));
         }
-        return new Continuation(_owner, [.. _items], lastResponse);
+        return new Continuation(_owner, [.. _items], lastResponse, _coverage);
     }
 
     // Build a standalone synthesis without live tool pairs or opaque continuation data.
     private void AddEvidence(ToolExchange[] exchanges, ToolOutputs outputs, bool reduced)
     {
-        foreach (var exchange in exchanges)
+        foreach (var (index, exchange) in exchanges.Index())
         {
             var (call, result) = exchange;
-            var (output, note) = outputs.Render(exchange, historical: true);
+            var (output, note) = outputs.Render(index, historical: true);
             var arguments = call.Arguments;
             if (call.Name == "apply_patch" && arguments != "{}" && (reduced || Encoding.UTF8.GetByteCount(arguments) > 8192))
             {

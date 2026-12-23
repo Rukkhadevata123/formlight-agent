@@ -286,9 +286,14 @@ internal static class ResponsesChecks
         Expect(result.Status == TurnStatus.Completed && fixture.Requests.Count == 2, $"Summary over budget: {result.Error}");
         var summary = fixture.Requests[1].GetProperty("input").GetRawText();
         var saved = store.Latest().Single().Result.Steps[0].Exchanges.Single();
-        Expect(result.Diagnostics!.Requests[1].Input!.Parts.Any(p => p.Source == InputSource.Evidence &&
+        var ranges = result.VisibleDiff(saved.Result.OutputId!.Value, 2);
+        var original = JsonElement.Parse(saved.Result.Content).GetProperty("data").GetProperty("diff").GetString()!;
+        Expect(ranges is [{ Start: 0 }, _] && ranges[0].End > 0 && ranges[0].End < ranges[1].Start &&
+            ranges[1].End == original.Length && ranges[1].Start < original.Length &&
+            result.Diagnostics!.Requests[1].Input!.Parts.Any(p => p.Source == InputSource.Evidence &&
             p.Note?.Contains("省略补丁正文", StringComparison.Ordinal) == true &&
-            p.Note.Contains("diff[3072..", StringComparison.Ordinal)), "Missing summary omission boundaries.");
+            p.Note.Contains($"diff[{ranges[0].End}..{ranges[1].Start})", StringComparison.Ordinal)),
+            "Missing summary omission boundaries.");
         Expect(summary.Contains("patchOmitted", StringComparison.Ordinal) && summary.Contains(file, StringComparison.Ordinal)
             && !summary.Contains("*** Begin Patch", StringComparison.Ordinal) && !File.Exists(Path.Combine(files.First, file))
             && JsonElement.Parse(saved.Call.Arguments).GetProperty("patch").GetString() == patch
@@ -388,6 +393,20 @@ internal static class ResponsesChecks
         Expect(close is { Status: TurnStatus.Completed, Diagnostics.Requests: [{ Input.EstimatedTokens: <= 4096 }] } &&
             Guidance(near.Requests.Single()).Contains("Limit tool output", StringComparison.Ordinal),
             "A nearly full request must include a warning within the configured limit.");
+
+        var tight = new ResponseFixture(ToolStream("read", "read_file", ReadFirst), Answer("Enough."));
+        using var tightHttp = new HttpClient(tight);
+        var outputId = Guid.NewGuid();
+        var data = new { content = string.Concat(Enumerable.Repeat(" line", 2000)) };
+        var receipt = JsonSerializer.Serialize(new { callId = outputId, data });
+        var longRead = WorkspaceTools.ReadFile((_, _, _, _) =>
+            Task.FromResult(new ToolResult(ToolStatus.Completed, receipt) { OutputId = outputId }));
+        var fitted = await new AgentLoop(Client(tightHttp, 4096), [longRead], 3)
+            .RunAsync(string.Concat(Enumerable.Repeat(" a", 2500)));
+        Expect(fitted.Status == TurnStatus.Completed && tight.Requests.Count == 2 &&
+            fitted.Diagnostics!.Requests[1].Input is { EstimatedTokens: <= 4096, ToolOutputs: > 500 and < 1400 } &&
+            LastOutput(tight.Requests[1].GetProperty("input")).Contains("contextTruncated", StringComparison.Ordinal),
+            $"Tool did not fit remaining input: {fitted.Error}, {fitted.Diagnostics?.Requests.Last().Input?.ToolOutputs} tokens.");
 
         var call = Function("a", "read_file", ReadFirst);
         var privateItem = new

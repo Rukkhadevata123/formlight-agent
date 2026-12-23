@@ -9,6 +9,7 @@ public sealed class TurnDetails
 {
     internal TurnRecord Record { get; }
     internal ToolDisplay[][] Steps { get; }
+    internal ToolDisplay[][] Traces { get; }
     internal ToolDisplay[] Calls { get; }
     internal TurnUsage Tokens { get; }
     internal (long Input, long Output)? Usage => Tokens.Total;
@@ -60,6 +61,15 @@ public sealed class TurnDetails
                 $"tool-{record.TurnId:N}-{index}-{n}", running && index + 1 == record.Result.RequestNumber))];
         }
         Calls = [.. Steps.SelectMany(s => s)];
+        Traces = JoinPageBatches();
+        var sources = new Dictionary<Guid, ToolDisplay>();
+        foreach (var call in Calls)
+        {
+            if (call.PageSource is { } source && sources.TryGetValue(source, out var origin))
+                call.PageLabel = origin.Label;
+            if (call.Exchange.Result.OutputId is { } output)
+                sources[output] = call;
+        }
         foreach (var (index, batch) in Steps.Index())
         {
             foreach (var call in batch.Where(c => c.Patch is not null))
@@ -93,6 +103,42 @@ public sealed class TurnDetails
             _ => record.Result.Status.ToString()
         };
     }
+
+    // Several consecutive requests may fetch one page each. Preserve message, correction,
+    // reasoning and checkpoint boundaries, and leave Steps intact for per-request diagnostics.
+    private ToolDisplay[][] JoinPageBatches()
+    {
+        var traces = Steps;
+        for (var i = 0; i < Steps.Length; i++)
+        {
+            if (Steps[i].LastOrDefault()?.Name is not ("read_output" or "read_skill"))
+                continue;
+            var end = i + 1;
+            while (end < Steps.Length && ContinuesLookup(end))
+                end++;
+            if (end > i + 1)
+            {
+                if (ReferenceEquals(traces, Steps))
+                    traces = (ToolDisplay[][])Steps.Clone();
+                traces[i] = [.. Steps[i..end].SelectMany(batch => batch)];
+                Array.Fill(traces, [], i + 1, end - i - 1);
+                i = end - 1;
+            }
+        }
+        return traces;
+    }
+
+    private bool ContinuesLookup(int index)
+    {
+        var next = Steps[index].FirstOrDefault()?.Name;
+        if (next is not ("read_output" or "read_skill") || next != Steps[index - 1][^1].Name)
+            return false;
+        var step = Record.Result.Steps[index];
+        var report = Record.Result.Diagnostics?.Requests.ElementAtOrDefault(index)?.Report;
+        return string.IsNullOrWhiteSpace(step.Text) && step.Compaction is null &&
+            report?.Summary is null && report?.PublicText is null &&
+            !Record.Instructions.Any(note => note.RequestNumber == index + 1);
+    }
 }
 
 /// <summary>A tool result as recorded, without inferring success from the transport alone.</summary>
@@ -103,6 +149,17 @@ public sealed class ToolDisplay
     internal string Name => Exchange.Call.Name;
     internal string Argument { get; }
     internal string Summary { get; }
+    internal Guid? PageSource { get; }
+    internal string? PageLabel { get; set; }
+    internal string Detail => PageSource is not null && !Attention && !Pending ? Summary : Status;
+    internal string Label => Name switch
+    {
+        "read_file" => Path.GetFileName(Argument),
+        "read_skill" when Exchange.Result.SkillSource is { } path => Path.GetFileName(path) == "SKILL.md"
+            ? Path.GetFileName(Path.GetDirectoryName(path)) ?? path : Path.GetFileName(path),
+        "read_output" when PageLabel is not null => $"补读 · {PageLabel}",
+        _ => Name
+    };
     internal string Status { get; }
     internal bool Pending { get; }
     internal bool Attention { get; }
@@ -150,6 +207,12 @@ public sealed class ToolDisplay
             _ => call.Arguments
         };
         Summary = Utf16Text.Shorten(Argument, 180);
+        if (Name == "read_output" && args.TryGetProperty("output_id", out var input) &&
+            input.ValueKind == JsonValueKind.String && input.TryGetGuid(out var source))
+        {
+            PageSource = source;
+            Summary = args.TryGetProperty("offset", out var offset) ? $"偏移 {offset}" : "工具输出";
+        }
 
         // Dispatch checkpoints mark the remaining calls as skipped in case the host dies.
         Pending = activeBatch && result.Status is ToolStatus.Uncertain or ToolStatus.Skipped;
@@ -192,7 +255,10 @@ public sealed class ToolDisplay
         {
             Output = content.GetString();
             if (Name == "read_output")
+            {
+                PageSource = data.GetProperty("outputId").GetGuid();
                 Summary = $"{data.GetProperty("field")} [{data.GetProperty("start")}, {data.GetProperty("end")})";
+            }
         }
         else if (Name is "apply_patch" or "commit_patch" && data.TryGetProperty("diff", out _))
         {

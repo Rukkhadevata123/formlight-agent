@@ -5,35 +5,90 @@ using Formlight.Agent.Core;
 
 namespace Formlight.Agent.Models.Responses;
 
-// Allocate the variable bodies separately from receipts, which must survive even a tiny budget.
-// The SDK request, including every status, identifier and omission marker, is measured again as a whole.
-internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy, bool reduced, CancellationToken token)
+// Variable bodies share a budget. Receipts, omission ranges and call IDs are measured again
+// with the full SDK request and must survive even when a body gets no space.
+internal sealed class ToolOutputs
 {
-    // Plain tool text inside an SDK string. The SDK handles escaping for the actual transport.
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly string[] Fields = ["stdout", "stderr", "content", "diff"];
-    private readonly int _weight = exchanges.Sum(Weight);
-    private readonly int _budget = policy.ToolBatchTokens / (reduced ? 4 : 1);
+    private readonly CancellationToken _token;
+    private readonly Body[] _bodies;
     internal List<DiffRange> Diffs { get; } = [];
+    internal OutputCoverage Coverage { get; }
+    internal int Spent { get; private set; }
 
-    private static int Weight(ToolExchange exchange)
+    private sealed record Field(string Name, string Value, int Tokens);
+    private sealed class Body(ToolExchange exchange)
     {
-        return exchange.Call.Name is "apply_patch" or "commit_patch" or "read_output" or "read_skill" ||
-            exchange.Result.Status != ToolStatus.Completed ||
+        internal ToolExchange Exchange => exchange;
+        internal string Text => exchange.Result.CompactContent ?? exchange.Result.Content;
+        internal int Weight { get; } = exchange.Call.Name is "apply_patch" or "commit_patch" or "read_output" or "read_skill" ||
+            exchange.Result.Status != ToolStatus.Completed || exchange.Result.HistorySummary is not null ||
             exchange.Result.Observation is ToolObservation.Command { Verify: true } or ToolObservation.Command { ExitCode: not 0 }
             ? 2 : 1;
+        internal JsonObject? Root { get; set; }
+        internal Field[] Fields { get; set; } = [];
+        internal bool ReusedPage { get; set; }
+        internal int Limit { get; set; }
     }
 
-    internal (string Text, string? Note) Render(ToolExchange exchange, bool historical = false)
+    internal ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy, int budget, OutputCoverage? previous,
+        CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        var (call, result) = exchange;
-        var text = result.CompactContent ?? result.Content;
-        if (!text.StartsWith('{') || result.OutputId is null && call.Name != "read_output")
-            return (text, null);
-        var root = JsonNode.Parse(text)!.AsObject();
-        if (root["data"] is not JsonObject data)
-            return (text, null);
+        _token = token;
+        Coverage = previous?.Fork() ?? new();
+        _bodies = new Body[exchanges.Length];
+        foreach (var (index, exchange) in exchanges.Index())
+        {
+            token.ThrowIfCancellationRequested();
+            var body = _bodies[index] = new(exchange);
+            if (!body.Text.StartsWith('{') || exchange.Result.OutputId is null && exchange.Call.Name != "read_output")
+                continue;
+            body.Root = JsonNode.Parse(body.Text)!.AsObject();
+            if (body.Root["data"] is not JsonObject data)
+                continue;
+            if (exchange.Call.Name == "read_output" && Coverage.ReusePage(data))
+            {
+                body.ReusedPage = true;
+                continue;
+            }
+            var max = body.Weight == 1 ? policy.ToolItemTokens : policy.PriorityToolTokens;
+            body.Fields = [.. Fields.Where(name => data[name] is JsonValue)
+                .Select(name =>
+                {
+                    var value = data[name]!.GetValue<string>();
+                    return new Field(name, value, Cost(value, max, token));
+                }).OrderBy(field => field.Tokens)];
+            var demand = body.Fields.Sum(f => f.Tokens);
+            if (data["changes"] is JsonArray changes)
+                demand += InputTokenEstimate.CountText(changes.ToJsonString(), max, token);
+            body.Limit = Math.Min(max, demand);
+        }
+
+        // Satisfy small results first, then divide the remaining tokens by weight.
+        // Allocate before rendering so a short result at the end can benefit the first.
+        var weight = _bodies.Sum(body => body.Weight);
+        foreach (var body in _bodies.OrderBy(body => 2 * body.Limit / body.Weight))
+        {
+            var share = budget * body.Weight / weight;
+            if (body.Limit > share)
+            {
+                foreach (var pending in _bodies)
+                    pending.Limit = Math.Min(pending.Limit, budget * pending.Weight / weight);
+                break;
+            }
+            weight -= body.Weight;
+            budget -= body.Limit;
+        }
+    }
+
+    internal (string Text, string? Note) Render(int index, bool historical = false)
+    {
+        _token.ThrowIfCancellationRequested();
+        var body = _bodies[index];
+        var (call, result) = body.Exchange;
+        if (body.Root is not { } root || root["data"] is not JsonObject data)
+            return (body.Text, null);
 
         List<string> notes = [];
         if (result.CompactContent is not null)
@@ -44,51 +99,66 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
                 ? "执行回执已截断，本机已补全" : "执行端已截断，未采集部分不可补读");
         }
 
-        var weight = Weight(exchange);
-        var itemLimit = weight == 1 ? policy.ToolItemTokens : policy.PriorityToolTokens;
-        var remaining = Math.Min(itemLimit, _budget * weight / _weight);
-        var omitted = new JsonArray();
         var page = call.Name == "read_output";
-        var fields = Fields.Where(name => data[name] is JsonValue)
-            .Select(name => (Name: name, Value: data[name]!.GetValue<string>())).OrderBy(p => p.Value.Length).ToArray();
-        remaining -= ProjectChanges(data, fields.Length == 0 ? remaining : remaining / 2, omitted, notes);
-
-        foreach (var (index, field) in fields.Index())
+        var remaining = body.Limit;
+        var omitted = new JsonArray();
+        if (body.ReusedPage || page && Coverage.ReusePage(data))
         {
-            var (name, value) = field;
-            var limit = remaining / (fields.Length - index);
-            var cap = page ? 8192 : 4096;
-            var (head, tail, cost) = Fit(value, limit, cap, page);
+            notes.Add($"已发送 {data["field"]}[{data["start"]}..{data["end"]})，省略重复正文");
+            return Rendered();
+        }
+        if (call.Name == "read_file" && body.Fields is [{ Name: "content" } file] &&
+            Coverage.ReuseLines(data, file.Value, remaining, _token))
+        {
+            Spent += Cost(data["content"]!.GetValue<string>(), remaining, _token);
+            notes.Add("已省略与先前读取相同的行");
+            return Rendered();
+        }
+
+        remaining -= ProjectChanges(data, body.Fields.Length == 0 ? remaining : remaining / 2, omitted, notes);
+        foreach (var (position, field) in body.Fields.Index())
+        {
+            var (name, value, _) = field;
+            var limit = remaining / (body.Fields.Length - position);
+            var (head, tail, cost) = Fit(field, limit, page);
             remaining -= cost;
             if (page && head == 0 && tail > 0)
             {
-                if (!historical)
-                    throw new InvalidDataException("Insufficient input budget for an output page. Request fewer pages together.");
-                // The page was already delivered. Preserve its original extent, never claim fresh coverage.
                 data.Remove(name);
                 data["contentOmitted"] = true;
-                notes.Add($"历史补读页正文已省略 · {data["field"]}[{data["start"]}..{data["end"]})");
-                return (root.ToJsonString(Plain), string.Join("，", notes));
+                if (historical)
+                {
+                    notes.Add($"历史补读页正文已省略 · {data["field"]}[{data["start"]}..{data["end"]})");
+                }
+                else
+                {
+                    var start = data["start"]!.GetValue<int>();
+                    data["end"] = start;
+                    data["nextOffset"] = start;
+                    data["hint"] = "No text fits. Request fewer pages in one batch.";
+                    notes.Add("补读页预算不足，游标未前移");
+                }
+                return Rendered();
             }
             if (head < tail)
             {
                 if (page)
                     ShortenPage(data, value, head, notes);
                 else
-                    Omit(data, name, value, head, tail, omitted, notes);
+                    remaining -= Omit(data, name, value, head, tail, omitted, notes, remaining);
             }
-            if (name == "diff" && result.OutputId is { } id)
+            if (result.OutputId is { } id)
             {
-                if (head > 0)
-                    Diffs.Add(new(id, 0, head, value.Length));
-                if (tail < value.Length)
-                    Diffs.Add(new(id, tail, value.Length, value.Length));
+                Remember(id, name, 0, head, value.Length);
+                Remember(id, name, tail, value.Length, value.Length);
+                if (call.Name == "read_file" && head == tail)
+                    Coverage.RememberFile(data, result);
             }
         }
-        if (page && data["field"]!.GetValue<string>() == "diff")
+        if (page)
         {
-            Diffs.Add(new(data["outputId"]!.GetValue<Guid>(), data["start"]!.GetValue<int>(),
-                data["end"]!.GetValue<int>(), data["total"]!.GetValue<int>()));
+            Remember(data["outputId"]!.GetValue<Guid>(), data["field"]!.GetValue<string>(),
+                data["start"]!.GetValue<int>(), data["end"]!.GetValue<int>(), data["total"]!.GetValue<int>());
         }
         if (omitted.Count > 0)
         {
@@ -96,7 +166,22 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
             root["omitted"] = omitted;
             root["contextTruncated"] = true;
         }
-        return (root.ToJsonString(Plain), notes.Count == 0 ? null : string.Join("，", notes));
+        Spent += body.Limit - remaining;
+        return Rendered();
+
+        (string, string?) Rendered()
+        {
+            return (root.ToJsonString(Plain), notes.Count == 0 ? null : string.Join("，", notes));
+        }
+    }
+
+    private void Remember(Guid id, string field, int start, int end, int total)
+    {
+        if (start >= end)
+            return;
+        Coverage.Remember(id, field, start, end);
+        if (field == "diff")
+            Diffs.Add(new(id, start, end, total));
     }
 
     private int ProjectChanges(JsonObject data, int limit, JsonArray omitted, List<string> notes)
@@ -104,7 +189,7 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
         if (data["changes"] is not JsonArray changes)
             return 0;
         var index = changes.ToJsonString();
-        var cost = InputTokenEstimate.CountText(index, limit, token);
+        var cost = InputTokenEstimate.CountText(index, limit, _token);
         if (cost <= limit)
             return cost;
         data["changeCount"] = changes.Count;
@@ -123,7 +208,8 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
         notes.Add($"补读页缩短至 {data["field"]}[{start}..{start + kept})");
     }
 
-    private static void Omit(JsonObject data, string name, string value, int head, int tail, JsonArray omitted, List<string> notes)
+    private int Omit(JsonObject data, string name, string value, int head, int tail, JsonArray omitted,
+        List<string> notes, int remaining)
     {
         data[name] = value[..head] + "\n[omitted]\n" + value[tail..];
         var gap = new JsonObject
@@ -133,32 +219,83 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
             ["end"] = tail,
             ["total"] = value.Length
         };
+        var used = 0;
         if (name is "stdout" or "stderr")
-            gap["diagnosticLines"] = DiagnosticLines(value, head, tail);
+        {
+            var diagnostics = new JsonArray();
+            var lines = DiagnosticLines(value, head, tail);
+            foreach (var (number, line) in lines)
+            {
+                var cost = Cost(line, remaining - used, _token);
+                if (used + cost > remaining)
+                    continue;
+                diagnostics.Add(new JsonObject { ["line"] = number, ["text"] = line });
+                used += cost;
+            }
+            gap["diagnosticLines"] = new JsonArray([.. lines.Select(item => JsonValue.Create(item.Number))]);
+            if (diagnostics.Count > 0)
+                gap["diagnostics"] = diagnostics;
+        }
         omitted.Add(gap);
         notes.Add($"模型输入省略 {name}[{head}..{tail})");
+        return used;
     }
 
-    private (int Head, int Tail, int Tokens) Fit(string value, int budget, int cap, bool page)
+    // Stop counting long fields once the item cannot fit. Escape the inner JSON once.
+    internal static int Cost(ReadOnlySpan<char> value, int limit, CancellationToken token)
     {
-        // Keep pages contiguous so nextOffset can never skip unseen text. Avoid splitting surrogate pairs.
-        for (var size = Math.Min(value.Length, cap); size > 0; size /= 2)
+        Span<char> escaped = stackalloc char[4096];
+        var total = 0;
+        while (!value.IsEmpty && total <= limit)
         {
-            var head = page || size == value.Length ? size : size - size / 4;
-            var tail = Utf16Text.SuffixStart(value, value.Length - (size - head));
-            head = Utf16Text.PrefixEnd(value, head);
-            var kept = value[..head] + value[tail..];
-            var cost = InputTokenEstimate.CountText(JsonEncodedText.Encode(kept, Plain.Encoder).ToString(), budget, token);
-            if (head > 0 && cost <= budget)
-                return (head, tail, cost);
+            Plain.Encoder!.Encode(value, escaped, out var consumed, out var written);
+            total += InputTokenEstimate.CountText(escaped[..written], limit - total, token);
+            value = value[consumed..];
         }
-        return (0, value.Length, 0);
+        return total;
     }
 
-    // Locations only. The matching line remains in its original stream until requested.
-    private static JsonArray DiagnosticLines(string value, int first, int last)
+    private (int Head, int Tail, int Tokens) Fit(Field field, int budget, bool page)
     {
-        var matches = new JsonArray();
+        var value = field.Value;
+        if (field.Tokens <= budget)
+            return (value.Length, value.Length, field.Tokens);
+
+        // Leave room for a middle diagnostic in a long command log. Pages must be contiguous.
+        if (field.Name is "stdout" or "stderr")
+            budget -= Math.Min(192, budget / 8);
+        var low = 0;
+        var high = value.Length;
+        var best = (0, value.Length, 0);
+        while (high - low > Math.Max(1, low / 32))
+        {
+            var size = low + (high - low) / 2;
+            var prefix = page ? size : size - size / 4;
+            var head = Utf16Text.PrefixEnd(value, prefix);
+            var tail = Utf16Text.SuffixStart(value, value.Length - (size - prefix));
+            if (head == 0)
+            {
+                low = size;
+                continue;
+            }
+            var cost = Cost(value.AsSpan(0, head), budget, _token);
+            cost += Cost(value.AsSpan(tail), budget - cost, _token);
+            if (cost <= budget)
+            {
+                low = size;
+                best = (head, tail, cost);
+            }
+            else
+            {
+                high = size;
+            }
+        }
+        return best;
+    }
+
+    private static List<(int Number, string Text)> DiagnosticLines(string value, int first, int last)
+    {
+        var matches = new List<(int, string)>();
         var number = 0;
         var start = 0;
         foreach (var line in value.AsSpan().Split('\n'))
@@ -172,7 +309,7 @@ internal sealed class ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy
                  text.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
                  text.Contains("exception", StringComparison.OrdinalIgnoreCase)))
             {
-                matches.Add(number);
+                matches.Add((number, text[..Utf16Text.PrefixEnd(text, Math.Min(text.Length, 240))].TrimEnd().ToString()));
             }
             start += text.Length + 1;
         }

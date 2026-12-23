@@ -1,5 +1,22 @@
 $null = Invoke-Page $a "document.querySelector('.new').click()"
 Wait-PageState $a "!!document.querySelector('.welcome textarea')"
+$activeRoot = Invoke-Page $a "document.querySelector('.workspace-picker').title"
+if ($activeRoot -notin $root,$second) { throw 'Unexpected browser fixture workspace' }
+[IO.File]::WriteAllText((Join-Path $activeRoot 'pages.txt'), 'a1b2' * 2000)
+Send-Prompt $a 'paging-check 请核对工具输出中的错误'
+Wait-PageState $a "!!document.querySelector('.facts') && document.querySelectorAll('.tool-group:not([open])').length===2 && !!document.querySelector('.tool[open][data-call=page-12]')"
+Wait-PageState $a "document.querySelectorAll('.activity').length===4 && document.querySelectorAll('.activity-group').length===2 && document.querySelector('.activity .danger')?.innerText==='Failed'"
+if (Invoke-Page $a "document.querySelector('.inspector').getBoundingClientRect().width===0") {
+    $null = Invoke-Page $a "document.querySelector('.toggle-details').click()"
+}
+Save-View $a 'pages'
+$null = Invoke-Page $a "document.querySelector('.activity-group').click()"
+Wait-PageState $a "document.querySelectorAll('.activity-page').length===12 && document.querySelector('.activity-page').textContent.includes('pages.txt')"
+$null = Invoke-Page $a "document.querySelector('.activity-page').click()"
+Wait-PageState $a "!!document.querySelector('.tool-group[open] .tool[open][data-call=page-0]') && document.querySelector('.tool[data-call=page-0] .output').textContent.includes('a1b2')"
+'PASS 25 output pages collapse around a visible failure, sidebar reveal opens the precise receipt'
+$null = Invoke-Page $a "document.querySelector('.new').click()"
+Wait-PageState $a "!!document.querySelector('.welcome textarea')"
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=360;height=780;deviceScaleFactor=1;mobile=$true}
 $activeRoot = Invoke-Page $a "document.querySelector('.workspace-picker').title"
 if ($activeRoot -notin $root,$second) { throw 'Unexpected browser fixture workspace' }

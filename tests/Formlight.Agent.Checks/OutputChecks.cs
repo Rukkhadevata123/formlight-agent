@@ -8,12 +8,55 @@ namespace Formlight.Agent.Checks;
 
 internal static class OutputChecks
 {
+    internal static async Task ReadCoverage(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        var file = Path.Combine(files.First, "ranges.txt");
+        var shared = new string('x', 5100) + "🌿\r\n";
+        File.WriteAllText(file, "first\n" + shared + "last\n");
+        const string next = """{"path":"ranges.txt","start_line":2}""";
+        var read = Function("large", "read_file", """{"path":"ranges.txt","end_line":2}""");
+        var small = Function("small", "read_file", """{"path":"guide.txt"}""");
+        var service = new ResponseFixture(Start(0, "large") + Finish(0, read) + Start(1, "small") + Finish(1, small)
+            + Completed(read, small), ToolStream("overlap", "read_file", next), ToolStream("changed", "read_file", next),
+            Answer("Checked."))
+        {
+            BeforeResponse = (number, _) =>
+            {
+                if (number == 2)
+                    File.WriteAllText(file, "first\nmodified\nlast\n");
+                return Task.CompletedTask;
+            }
+        };
+        using var http = new HttpClient(service);
+        var store = new ConversationStore(files.History);
+        using var turn = store.Begin(session.Target, "Compare ranges.", policy: new(ToolBatchTokens: 850, ToolItemTokens: 800));
+        var result = await new AgentLoop(Client(http), WorkspaceTools.Create(session), 6).RunAsync(turn, token);
+        var first = JsonElement.Parse(service.Requests[1].GetProperty("input").EnumerateArray()
+            .First(item => item.TryGetProperty("output", out _)).GetProperty("output").GetString()!);
+        var overlap = JsonElement.Parse(LastOutput(service.Requests[2].GetProperty("input"))).GetProperty("data");
+        var changed = JsonElement.Parse(LastOutput(service.Requests[3].GetProperty("input"))).GetProperty("data");
+        var text = first.GetProperty("data").GetProperty("content").GetString()!;
+        Console.WriteLine($"Initial read {text.Length}/{shared.Length + 6}, overlap body {overlap.GetProperty("content").GetString()!.Length}.");
+        Expect(text == "first\n" + shared, "The short result stranded the other read's budget.");
+        Expect(overlap.GetProperty("content").GetString() == "last\n" &&
+            overlap.GetProperty("reused").GetProperty("callId").GetGuid() == first.GetProperty("callId").GetGuid() &&
+            overlap.GetProperty("reused").GetProperty("startLine").GetInt32() == 2 &&
+            overlap.GetProperty("contentStartLine").GetInt32() == 3 &&
+            !changed.TryGetProperty("reused", out _) && changed.GetProperty("content").GetString() == "modified\nlast\n" &&
+            result.Steps[1].Exchanges.Single().Result.Content.Contains(new string('x', 5100), StringComparison.Ordinal),
+            "Overlap lost the source, hid a change or mutated the original receipt.");
+    }
+
     internal static async Task PartialPreview(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         await using var host = await files.OpenHostAsync(token);
         await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
-        var changes = string.Concat(Enumerable.Range(1, 44).Select(n => $"*** Add File: 条目 {n}.txt\n+note {n}\n"));
+        var payload = string.Concat(Enumerable.Repeat("a1b2", 50));
+        var changes = string.Concat(Enumerable.Range(1, 44).Select(n => $"*** Add File: 条目 {n}.txt\n+note {n} {payload}\n"));
         var patch = $"*** Begin Patch\n{changes}*** End Patch";
         var preview = Guid.Empty;
         var index = 0;
@@ -77,9 +120,9 @@ internal static class OutputChecks
         var index = 0;
         var id = Guid.Empty;
         var cursor = 0;
-        string ReadPage(int offset)
+        string ReadPage(int offset, int length = 8192)
         {
-            return JsonSerializer.Serialize(new { output_id = id, field = "content", offset, length = 8192 });
+            return JsonSerializer.Serialize(new { output_id = id, field = "content", offset, length });
         }
         var service = new ResponseFixture
         {
@@ -112,6 +155,12 @@ internal static class OutputChecks
                         var end = next.GetProperty("end").GetInt32();
                         Expect(next.GetProperty("start").GetInt32() == cursor && end > cursor &&
                             next.GetProperty("content").GetString() == original[cursor..end], "Cursor skipped or duplicated data.");
+                        return ToolStream("duplicate", "read_output", ReadPage(0, cursor));
+                    case 5:
+                        var reused = JsonElement.Parse(LastOutput(input)).GetProperty("data");
+                        Expect(!reused.TryGetProperty("content", out _) && reused.GetProperty("end").GetInt32() == cursor &&
+                            reused.GetProperty("reused").GetProperty("callId").GetGuid() == id,
+                            "An already visible page lost its range or repeated its body.");
                         return ToolStream("invalid", "read_output", ReadPage(2));
                     default:
                         return Answer("Checked.");
@@ -120,8 +169,8 @@ internal static class OutputChecks
         };
         using var http = new HttpClient(service);
         var client = Client(http, maxInputTokens: 24_000);
-        var turn = await new AgentLoop(client, WorkspaceTools.Create(session), 6).RunAsync("Page.", token);
-        Expect(turn.Status == TurnStatus.Completed && index == 5 && turn.Steps[3].Exchanges[0].Result.Status == ToolStatus.Failed &&
+        var turn = await new AgentLoop(client, WorkspaceTools.Create(session), 7).RunAsync("Page.", token);
+        Expect(turn.Status == TurnStatus.Completed && index == 6 && turn.Steps[4].Exchanges[0].Result.Status == ToolStatus.Failed &&
             turn.Diagnostics!.Requests[1].Input is { ToolOutputs: < 10_000 } evidence &&
             evidence.Parts.Any(p => p.Note?.Contains("执行端已截断", StringComparison.Ordinal) == true),
             $"Unexpected page result on request {index}: {turn.Error}");
@@ -157,6 +206,8 @@ internal static class OutputChecks
                         Expect(data.GetProperty("outputTruncated").GetBoolean() && !data.GetProperty("captureIncomplete").GetBoolean()
                             && data.GetProperty("stderr").GetString()!.Contains("warning", StringComparison.Ordinal) &&
                             !data.GetProperty("stdout").GetString()!.Contains("CS0103", StringComparison.Ordinal) &&
+                            result.GetProperty("omitted")[0].GetProperty("diagnostics")[0].GetProperty("text")
+                                .GetString()!.Contains("CS0103 [redacted]", StringComparison.Ordinal) &&
                             result.GetProperty("omitted")[0].GetProperty("diagnosticLines")[0].GetInt32() == 2,
                             "Missing execution boundary, diagnostic location or stderr.");
                         page = JsonSerializer.Serialize(new { output_id = source, field = "stdout", start_line = 2, end_line = 2 });

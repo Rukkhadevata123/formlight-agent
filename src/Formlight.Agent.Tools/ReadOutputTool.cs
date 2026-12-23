@@ -6,7 +6,7 @@ namespace Formlight.Agent.Tools;
 public static partial class WorkspaceTools
 {
     private sealed record OutputQuery(Guid OutputId, string Field, int? StartLine = null, int? EndLine = null,
-        int? Offset = null, int Length = 4096, string? File = null, int? Hunk = null);
+        int? Offset = null, int Length = 8192, string? File = null, int? Hunk = null);
 
     private sealed class ReadOutputTool : IAgentTool
     {
@@ -15,7 +15,7 @@ public static partial class WorkspaceTools
             Page a saved result from this turn. Use output_id from outputId and field stdout, stderr, content,
             diff or changes. Select 1-based inclusive start_line/end_line within the saved field, or for diff
             select file (exact patch path) and optional 1-based hunk. Continue with the same selection and
-            offset=nextOffset (absolute UTF-16 units). length defaults to 4096, range 1..8192. Never runs a command.
+            offset=nextOffset (absolute UTF-16 units). length defaults to 8192, range 1..8192. Never runs a command.
             """, Schema<OutputQuery>());
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)

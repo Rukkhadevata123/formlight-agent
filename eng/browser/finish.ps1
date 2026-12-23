@@ -17,6 +17,19 @@ Wait-PageState $a "!!document.querySelector('.tool-group[open] .tool[open][data-
 'PASS 25 output pages collapse around a visible failure, sidebar reveal opens the precise receipt'
 $null = Invoke-Page $a "document.querySelector('.new').click()"
 Wait-PageState $a "!!document.querySelector('.welcome textarea')"
+function Set-FinishTestBudget($Tab, $Expected, $NewLimit) {
+    $null = Invoke-Page $Tab "document.querySelector('.manage').click()"
+    Wait-PageState $Tab "!!document.querySelector('.budget')"
+    $null = Invoke-Page $Tab "document.querySelector('.budget').click()"
+    Wait-PageState $Tab "document.querySelector('[name=max-requests]')?.value==='$Expected'"
+    Set-PageFields $Tab @{'max-requests'=$NewLimit} input
+    $null = Invoke-Page $Tab "document.querySelector('.limit').requestSubmit()"
+    Wait-PageState $Tab "!document.querySelector('.limit')"
+    $null = Invoke-Page $Tab "document.querySelector('.panel header button').click()"
+    Wait-PageState $Tab "!document.querySelector('.panel')"
+}
+# Deliberately leave two requests at the fourth tool batch to exercise the low-budget warning.
+Set-FinishTestBudget $a 24 6
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=360;height=780;deviceScaleFactor=1;mobile=$true}
 $activeRoot = Invoke-Page $a "document.querySelector('.workspace-picker').title"
 if ($activeRoot -notin $root,$second) { throw 'Unexpected browser fixture workspace' }
@@ -33,4 +46,6 @@ Wait-PageState $a "document.querySelector('.progress')?.innerText.includes('当�
 [IO.File]::WriteAllText((Join-Path $activeRoot 'finish-ready'),'known-result')
 Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('已根据回执收尾') && !!document.querySelector('.hljs-keyword') && document.querySelector('.facts')?.innerText.includes('5 次请求')"
 Wait-PageState $a "document.querySelector('.tool[data-call=unused] summary .danger')?.textContent==='Skipped' && document.querySelector('.tool[data-call=held] .output pre:not(.command,.danger)')?.textContent==='known-result'"
+$null = Invoke-BrowserCommand $a Emulation.clearDeviceMetricsOverride
+Set-FinishTestBudget $a 6 24
 'PASS finish while executing, 360px request phase, reload, skipped work, summary and completed highlighting'

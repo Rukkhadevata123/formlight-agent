@@ -39,12 +39,15 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
     internal Func<string, string>? DirectoryPage { get; init; }
     internal Func<int, CancellationToken, Task>? BeforeResponse { get; init; }
     internal Func<int, HttpResponseMessage?>? Refuse { get; init; }
+    internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Web { get; init; }
     internal Uri Endpoint { get; init; } = new("https://provider.invalid/api/responses");
     internal string Credential { get; set; } = "dummy-fixture";
     internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
+        if (Web is not null && request.RequestUri?.Host == "api.deepseek.com")
+            return await Web(request, token);
         Expect(request.Headers.Authorization?.ToString() == $"Bearer {Credential}", "Wrong model credential.");
         if (request.Method == HttpMethod.Get)
         {

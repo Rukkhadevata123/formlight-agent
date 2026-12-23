@@ -24,6 +24,16 @@ CLI 返回 `0` 表示这一轮收到了完整回答。测试失败时模型也�
 
 [运行偏好](configuration.md#运行偏好)与 Web 共用。CLI 在标准错误中列出用户和工作区覆盖及预算调整。用 `history` 查看每一轮的 `settings`，其中 `name`、`value`、`source` 和可选的 `adjustment` 分别给出字段、生效值、来源和调整原因。历史只记录是否有额外的摘要要求。
 
+## 联网查资料
+
+`--provider` 选择聊天模型的提供方，`--web` 选择本轮的 DeepSeek 凭据。两个参数都使用配置里的提供方 ID。假设你已配置 `sample` 和 `deepseek`，可运行以下命令。
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --provider sample --web deepseek --root /path/to/project "查阅 DeepSeek 官方 Search API 文档，核对 count 的范围并附上出处。"
+```
+
+`ask`、`review`、`edit` 均支持 `--web`。启用后，DeepSeek 收到模型生成的搜索词和公开网址。标准错误单列搜索、读取、复用、费用估算和实际来源，标准输出保留回答。下一轮需显式再次开启。详见[联网查资料](usage.md#联网查资料)。
+
 ## 只读审查
 
 ```sh
@@ -51,7 +61,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- models sample --refresh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- models sample
-dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --provider sample --preset 审查 --root /path/to/project "检查测试覆盖情况"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --provider sample --preset code-review --root /path/to/project "检查测试覆盖情况"
 ```
 
 将 `sample` 换成实际提供方 ID。第一条命令请求服务端目录，第二条只读本地缓存，没有记录时返回 `null`。自定义配置时在末尾加 `--settings PATH`。刷新会更新配置文件，已运行的 Web 请从页面内刷新，避免两个进程同时修改配置。

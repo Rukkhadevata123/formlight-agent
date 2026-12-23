@@ -92,7 +92,7 @@ Wait-PageState $a "document.querySelector('.budget')?.innerText.includes('272000
 $null = Invoke-Page $a "document.querySelector('.budget').click()"
 Wait-PageState $a "!!document.querySelector('.limit input')"
 Wait-PageState $a "document.querySelector('[name=turn-seconds]').value==='1800' && document.querySelector('[name=request-seconds]').value==='600' && document.querySelector('[name=idle-seconds]').value==='180'"
-Wait-PageState $a "document.querySelector('[name=max-requests]').value==='6' && !document.querySelector('[name=max-edit-requests]').value"
+Wait-PageState $a "document.querySelector('[name=max-requests]').value==='24' && !document.querySelector('[name=max-edit-requests]').value"
 Set-PageFields $a @{'max-requests'=5; 'max-edit-requests'=2} input
 Wait-PageState $a "document.querySelector('.request-hint').innerText.includes('只能预演')"
 Set-PageFields $a @{'max-edit-requests'=12} input
@@ -189,7 +189,7 @@ $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
 Wait-PageState $a "!document.querySelector('.panel')"
 $saved = dotnet $cli providers --settings $config | ConvertFrom-Json
 if ($saved.maxInputTokens -ne 272000 -or $saved.maxOutputTokens -ne 128000 -or $saved.timeouts.idleSeconds -ne 180) { throw 'Budget mismatch' }
-if ($saved.maxRequests -ne 6 -or $null -ne $saved.maxEditRequests) { throw 'Default request limits were not restored' }
+if ($saved.maxRequests -ne 24 -or $null -ne $saved.maxEditRequests) { throw 'Default request limits were not restored' }
 'PASS per-mode budgets, preview-only warning, CLI parity and reset to shared limits'
 'PASS long paste and restore shared 272000 / 128000 token defaults'
 $wheel.deltaY = 180

@@ -16,8 +16,8 @@ internal static class ProviderChecks
         catalog.Save("first", "https://provider.invalid/api", "one", "first-secret", false, true);
         catalog.Save("second", "https://api.openai.com/v1", "two", "other-secret", false, true);
         var other = catalog.Choices().Single(p => p.Id == "second");
-        Expect(other is { MaxInputTokens: 272_000, MaxOutputTokens: 128_000, MaxRequests: 6, MaxEditRequests: null }
-            && other.RequestLimit(true) == 6, "Wrong default budget.");
+        Expect(other is { MaxInputTokens: 272_000, MaxOutputTokens: 128_000, MaxRequests: 24, MaxEditRequests: null }
+            && other.RequestLimit(true) == 24, "Wrong default budget.");
         foreach (var (input, output) in new[] { (0, 1), (1, 0), (1, 128_001), (272_001, 128_000), (int.MaxValue, 1) })
         {
             try
@@ -77,7 +77,7 @@ internal static class ProviderChecks
             var exit = await cli.RunAsync(["ask", "--root", files.First, "--settings", path, .. select, "Read guide"],
                 output, trace, token);
             Expect(exit == 0 && stub.Requests.Count == 2, $"Model failed: {trace}");
-            Expect(trace.ToString().Contains($"Request limit {(second ? 9 : 6)}", StringComparison.Ordinal),
+            Expect(trace.ToString().Contains($"Request limit {(second ? 9 : 24)}", StringComparison.Ordinal),
                 "Ask must use the general request budget even after credential rotation.");
             var body = stub.Requests[1];
             var input = body.GetProperty("input");

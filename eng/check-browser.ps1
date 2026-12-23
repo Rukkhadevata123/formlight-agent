@@ -44,7 +44,7 @@ try {
     $scenarios = if ($Suite -eq 'Review') {
         'login','review'
     } else {
-        'login','conversation','workspaces','models','context','attachments','finish','review'
+        'login','conversation','workspaces','models','context','attachments','finish','review','web'
     }
     foreach ($scenario in $scenarios) {
         $clock = [Diagnostics.Stopwatch]::StartNew()

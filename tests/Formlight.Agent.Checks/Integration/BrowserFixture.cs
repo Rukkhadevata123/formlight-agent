@@ -27,6 +27,7 @@ internal static class BrowserFixture
             new ResponseFixture
             {
                 Credential = "browser-fixture",
+                Web = WebChecks.PublicDocument,
                 Refuse = _ => File.Exists("rate-limit-once") && Interlocked.Exchange(ref refused, 1) == 0
                     ? new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests) { Content = new StringContent("{}") } : null,
                 DirectoryPage = _ => """{"data":[{"id":"demo-model"},{"id":"alternate","input_modalities":["text","image"],"context_window":1048576,"max_output_tokens":128000}]}""",
@@ -39,6 +40,16 @@ internal static class BrowserFixture
     {
         var input = body.GetProperty("input");
         string stream;
+        if (input.GetRawText().Contains("web-lookup-check", StringComparison.Ordinal))
+        {
+            var outputs = input.EnumerateArray().Count(i => i.TryGetProperty("output", out _));
+            return outputs switch
+            {
+                0 => ToolStream("links", "web_search", WebChecks.Search),
+                1 => ToolStream("open", "web_fetch", JsonSerializer.Serialize(new { url = WebChecks.Link })),
+                _ => Answer($"已核对[参考文档]({WebChecks.Link})。")
+            };
+        }
         if (body.GetProperty("instructions").GetString()!.Contains("Git comparison", StringComparison.Ordinal))
         {
             GitChecks.ExpectReviewTools(body);

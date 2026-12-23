@@ -141,6 +141,13 @@
         {
             <p role="@(Record.Result.StopReason == StopReason.User ? "status" : "alert")">@message</p>
         }
+        @if (Details.Web is { Sources.IsEmpty: false } web)
+        {
+            <details class="web-sources">
+                <summary><Icon Name="globe"/>网页来源 · @web.Sources.Length</summary>
+                <WebLinks Sources="web.Sources"/>
+            </details>
+        }
         <small class="facts">
             @if (Record.Inherited?.Answer is not null || Record.Result.Steps.Any(s => !string.IsNullOrWhiteSpace(s.Text)) || !string.IsNullOrEmpty(Record.Result.Partial?.Text))
             {

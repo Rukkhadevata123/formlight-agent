@@ -1,0 +1,16 @@
+<ol class="web-links">
+    @foreach (var source in Sources)
+    {
+        @if (Uri.TryCreate(source.Url, UriKind.Absolute, out var url) && url.Scheme is "https" or "http" && url.UserInfo.Length == 0)
+        {
+            <li>
+                <a href="@source.Url" rel="noreferrer noopener" target="_blank" title="@source.Url">@source.Title</a>
+                <small>@url.Host · @(source.Read ? "已读正文" : "仅摘要")</small>
+            </li>
+        }
+    }
+</ol>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<WebSource> Sources { get; set; } = [];
+}

@@ -5,6 +5,15 @@
     var remaining = delivery.Remaining;
 }
 <div class="composer">
+    @if (_webProvider is { } web && CanAttach)
+    {
+        <div class="web-grant">
+            <button type="button" aria-label="关闭本轮联网" title="关闭本轮联网" @onclick="() => _webProvider = null">
+                <Icon Name="globe"/><span>本轮联网 · @web</span><Icon Name="close"/>
+            </button>
+            <small>DeepSeek 将收到搜索词和公开网址</small>
+        </div>
+    }
     @if (Active is { } running && !running.Turn.FollowUps.IsEmpty)
     {
         <div class="follow-ups" aria-label="下一轮消息" aria-live="polite">
@@ -145,6 +154,10 @@
                 <button class="attach-image" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem">
                     <span><strong>添加图片</strong><small>@ImageCapability · 可粘贴或拖入</small></span><Icon Name="image"/>
                 </button>
+                <button class="web-options" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem"
+                        @onclick="() => _webOptions = true" disabled="@(!CanAttach)">
+                    <span><strong>联网查资料</strong><small>仅本轮 · 搜索与读取公开网页</small></span><Icon Name="globe"/>
+                </button>
                 <button class="start-aside" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem"
                         @onclick="StartAside" disabled="@(Draft.Aside || !Attachments.IsEmpty)">
                     <span><strong>临时追问</strong><small>只回答一次，不写入对话</small></span><span>/btw</span>
@@ -201,6 +214,11 @@
                 aria-label="发送" title="@(Draft.Aside ? "临时追问 (Enter)" : _queue ? "排到下一轮 (Enter)" : "发送 (Enter)")" @onclick="() => Send(_queue)"><Icon Name="play" /></button>
     </div>
 </div>
+@if (_webOptions)
+{
+    <WebOptionsPanel Providers="Providers" Selected="@_webProvider" Closed="() => _webOptions = false"
+                     Choose="value => { _webProvider = value; _webOptions = false; }"/>
+}
 @if (_picking)
 {
     <SourcePanel ProjectId="@DraftKey.Project" ChooseQuote="() => { _picking = false; _quoting = true; }" Closed="() => _picking = false" Selected="AddSource"/>
@@ -260,6 +278,8 @@
     }
 
     private bool _record;
+    private string? _webProvider;
+    private bool _webOptions;
     private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
     private string? _previousLabel;
     private string _effort = "";
@@ -288,6 +308,8 @@
             _queue = false;
         if (Active is not null || Selected != _previousLabel)
             _effort = "";
+        if (!CanAttach)
+            _webProvider = null;
         _previousLabel = Selected;
     }
 
@@ -355,8 +377,10 @@
         try
         {
             await Submitted.InvokeAsync(new Message(Prompt.Trim(), Editing, Confirmed, Active?.Turn.TurnId,
-                _effort.Length == 0 ? null : _effort, queue, _record && Active is null, Attachments.Inputs with { Review = Current.Target }));
+                _effort.Length == 0 ? null : _effort, queue, _record && Active is null,
+                Attachments.Inputs with { Review = Current.Target, WebProvider = CanAttach ? _webProvider : null }));
             _record = false;
+            _webProvider = null;
             if (Prompt.Length == 0)
                 _queue = false;
         }

@@ -12,6 +12,7 @@ public sealed class TurnDetails
     internal ToolDisplay[][] Traces { get; }
     internal ToolDisplay[] Calls { get; }
     internal TurnUsage Tokens { get; }
+    internal WebUsage? Web { get; }
     internal (long Input, long Output)? Usage => Tokens.Total;
     internal string Status { get; }
     internal RequestDiagnostics? LastRequest => Record.Result.Diagnostics?.Requests.LastOrDefault();
@@ -40,6 +41,7 @@ public sealed class TurnDetails
     internal TurnDetails(TurnRecord record, bool running = false, TurnDetails? previous = null)
     {
         Record = record;
+        Web = WebUsage.From(record.Result);
         Model = record.Model?.Split(" · ") switch
         {
             [_, var name, _, var preset] => $"{name} / {preset}",
@@ -159,6 +161,8 @@ public sealed class ToolDisplay
         "read_file" => Path.GetFileName(Argument),
         "find_files" => $"查找 · {Summary}",
         "search_text" => $"搜索 · {Summary}",
+        "web_search" => $"联网 · {Summary}",
+        "web_fetch" => $"网页 · {Summary}",
         "read_skill" when Exchange.Result.SkillSource is { } path => Path.GetFileName(path) == "SKILL.md"
             ? Path.GetFileName(Path.GetDirectoryName(path)) ?? path : Path.GetFileName(path),
         "read_output" when PageLabel is not null => $"补读 · {PageLabel}",
@@ -180,6 +184,7 @@ public sealed class ToolDisplay
     internal string Icon => Name switch
     {
         "read_file" or "read_output" or "read_skill" or "find_files" or "search_text" => "search",
+        "web_search" or "web_fetch" => "globe",
         "apply_patch" or "commit_patch" => "stack",
         _ => "terminal"
     };
@@ -205,6 +210,8 @@ public sealed class ToolDisplay
         {
             "bash" or "start_job" => args.GetProperty("command").GetString()!,
             "read_file" => args.GetProperty("path").GetString()!,
+            "web_search" => args.GetProperty("query").GetString()!,
+            "web_fetch" => args.GetProperty("url").GetString()!,
             "read_skill" => result.SkillSource ?? call.Arguments,
             "apply_patch" => args.GetProperty("patch").GetString()!,
             "commit_patch" => $"预演编号 {PreviewId}",
@@ -265,6 +272,15 @@ public sealed class ToolDisplay
         else if (data.TryGetProperty("content", out var content))
         {
             Output = content.GetString();
+            if (result.Web is { } web)
+            {
+                Status = web.ReusedFrom.HasValue ? "已复用" : Name == "web_fetch" ? "已读正文" : $"{web.Sources.Length} 条摘要";
+                if (web.ReusedFrom is { } original)
+                    Receipt += $" · 原回执 {original}";
+                if (data.GetProperty("truncated").GetBoolean())
+                    Status += Name == "web_fetch" ? " · 正文截断" : " · 已筛选";
+                return;
+            }
             if (Name is "find_files" or "search_text")
             {
                 Status = $"{data.GetProperty("count")} 项";

@@ -384,7 +384,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                     PreviousReview = previous?.Summary.Review
                 };
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
-                    (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn, _gitReport);
+                    (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn, _gitReport, webHttp: _http);
                 if (await workspace.Slot.Workspace.CurrentHeadAsync(token) != workspace.Head)
                     throw new InvalidDataException("准备期间 Git 分支已改变，请重新选择工作区。");
                 var entry = Describe(agent.Turn.Snapshot, previous?.Summary);

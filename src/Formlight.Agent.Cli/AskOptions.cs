@@ -9,6 +9,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
     string? Model = null, string? Effort = null, string? Preset = null, bool Record = false)
 {
     internal ReviewTarget? Review { get; init; }
+    internal string? WebProvider { get; init; }
     internal string[] Files { get; init; } = [];
     internal string[] Quotes { get; init; } = [];
     internal string[] Images { get; init; } = [];
@@ -48,7 +49,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
                 continue;
             }
             if (name != "--settings" && !(review && name is "--commit" or "--base") && (history || name is not ("--provider" or "--resume" or "--reviewed" or "--root"
-                or "--project" or "--workspace" or "--minimcp-config" or "--model" or "--effort" or "--preset")))
+                or "--project" or "--workspace" or "--minimcp-config" or "--model" or "--effort" or "--preset" or "--web")))
             {
                 return null;
             }
@@ -110,6 +111,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
             options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"), record)
         {
             Files = [.. files],
+            WebProvider = options.GetValueOrDefault("--web"),
             Images = [.. images],
             Quotes = [.. quotes],
             Review = review ? new(options.GetValueOrDefault("--commit"), options.GetValueOrDefault("--base")) : null

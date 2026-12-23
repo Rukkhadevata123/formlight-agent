@@ -19,6 +19,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
         "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--file PATH[:N-M]] [--image PNG] [--quote ID:TURN:answer|prompt[:FIRST-LAST]] [--resume ID [--reviewed TURN]]" +
+        "\n       --web PROVIDER_ID: allow DeepSeek to receive public keywords and URLs for this turn only." +
         "\n       Formlight.Agent.Cli ask [--resume ID] [--settings PATH] \"/btw QUESTION\"" +
         "\n       Formlight.Agent.Cli fork ID TURN | remember ID TURN conversation|workspace FACT | memories ID | forget ID NOTE_ID [--settings PATH]" +
         "\n       Formlight.Agent.Cli recording CONVERSATION TURN [--delete] [--settings PATH]" +
@@ -92,7 +93,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             if (SideQuestion.Parse(input.Question) is { } aside)
             {
                 if (input.Review is not null || input.Editing || input.Record || input.Files.Length + input.Images.Length + input.Quotes.Length != 0 ||
-                    input.Service is not null || input.Reviewed.HasValue)
+                    input.Service is not null || input.Reviewed.HasValue || input.WebProvider is not null)
                 {
                     throw new InvalidDataException("请使用 ask 单独发送 /btw，不附带文件、引用、录制或执行选项。");
                 }
@@ -118,6 +119,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             }
             var inputs = new TurnInputs
             {
+                WebProvider = input.WebProvider,
                 Review = input.Review,
                 References = [.. input.Files.Select(SourceReference.Parse)],
                 Quotes = [.. input.Quotes.Select(q => ConversationCommands.Quote(home.Store, q))],
@@ -128,7 +130,9 @@ public sealed class AskCommand(HttpClient modelHttp)
             {
                 PreviousReview = previous?.Review?.Target
             };
-            using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token);
+            using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token, webHttp: modelHttp);
+            if (input.WebProvider is { } web)
+                error.WriteLine($"Web enabled for this turn: {web}. DeepSeek receives search keywords and public URLs.");
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
             error.WriteLine($"Model {settings.DisplayName} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
@@ -166,6 +170,13 @@ public sealed class AskCommand(HttpClient modelHttp)
                 }
             }
             ReportCosts(error, "Turn", CostSummary.Include(turn));
+            if (WebUsage.From(turn) is { } usage)
+            {
+                error.WriteLine($"Web {usage.Provider} | searches {usage.Searches} | fetches {usage.Fetches} | reused {usage.Reused}" +
+                    $" | estimated CNY {usage.EstimatedCny:G29} | unknown {usage.Unknown}");
+                foreach (var source in usage.Sources)
+                    error.WriteLine($"  {(source.Read ? "Page" : "Summary")} {source.Url}");
+            }
             ReportCosts(error, "Conversation", CostSummary.Include(turn, current.PriorCosts));
             if (run.Turn.Snapshot.NeedsReview)
                 error.WriteLine("Unverified effects. Inspect history and files before resuming. Do not replay the command.");

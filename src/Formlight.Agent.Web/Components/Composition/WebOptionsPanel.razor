@@ -1,0 +1,37 @@
+<DeskPanel @ref="_panel" Title="联网查资料" Css="web-options-panel" Closed="Closed">
+    <p>选择 DeepSeek 凭据，聊天模型保持不变。联网仅限本轮。</p>
+    <p>DeepSeek 会收到模型生成的搜索词和网址。处理私密内容时请保持关闭。</p>
+    <small>最多 @TurnInputs.WebLimit 次请求，每次有结果约 ¥0.005。聊天模型费用另计。</small>
+    <div class="web-profiles">
+        <button type="button" aria-pressed="@(Selected is null ? "true" : "false")" @onclick="() => Select(null)">
+            关闭联网 @if (Selected is null) { <Icon Name="check"/> }
+        </button>
+        @{ var choices = Providers.Where(p => p.Primary && DeepSeekWebClient.Supports(p.Address)).ToArray(); }
+        @foreach (var provider in choices)
+        {
+            <button type="button" data-web="@provider.Id" aria-pressed="@(Selected == provider.Id ? "true" : "false")"
+                    @onclick="() => Select(provider.Id)">
+                <Icon Name="globe"/><span>@provider.Id · api.deepseek.com</span>
+                @if (Selected == provider.Id) { <Icon Name="check"/> }
+            </button>
+        }
+        @if (choices.Length == 0)
+        {
+            <p>请先在「模型提供方」添加基址为 <code>https://api.deepseek.com</code> 的配置。</p>
+        }
+    </div>
+</DeskPanel>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
+    [Parameter] public string? Selected { get; set; }
+    [Parameter] public EventCallback<string?> Choose { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private DeskPanel _panel = default!;
+
+    private async Task Select(string? id)
+    {
+        if (await _panel.ExitAsync())
+            await Choose.InvokeAsync(id);
+    }
+}

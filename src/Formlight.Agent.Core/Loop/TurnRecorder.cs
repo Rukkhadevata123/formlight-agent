@@ -13,7 +13,7 @@ internal sealed class TurnRecorder
     internal static string Name(string name)
     {
         return name is "read_file" or "find_files" or "search_text" or "read_output" or "read_skill" or "bash"
-            or "apply_patch" or "commit_patch" or "start_job" or "job_status" ? name : "unknown";
+            or "apply_patch" or "commit_patch" or "start_job" or "job_status" or "web_search" or "web_fetch" ? name : "unknown";
     }
 
     internal void Start(int number)

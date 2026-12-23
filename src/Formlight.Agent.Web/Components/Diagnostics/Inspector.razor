@@ -70,6 +70,15 @@
                 }
             }
         </section>
+        @if (Details.Web is { } web)
+        {
+            <section class="web-usage">
+                <h2><Icon Name="globe"/>本轮联网<small>@web.Provider</small></h2>
+                <div class="kv"><span>搜索 / 读取 / 复用</span><span>@web.Searches / @web.Fetches / @web.Reused</span></div>
+                <div class="kv"><span>联网费用估算</span><span>CNY @web.EstimatedCny.ToString("G29")</span></div>
+                @if (web.Unknown > 0) { <small>另有 @web.Unknown 次费用未知</small> }
+            </section>
+        }
         <section>
             <h2><Icon Name="activity" />运行信息</h2>
             <div class="kv"><span>执行端</span><span>本机 · Execution</span></div>

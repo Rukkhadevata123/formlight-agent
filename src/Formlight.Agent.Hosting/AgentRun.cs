@@ -30,7 +30,7 @@ public sealed class AgentRun : IDisposable
     public static async Task<AgentRun> CreateAsync(AgentHome home, ProviderCatalog providers, IWorkspaceSession session,
         TurnRequest request, (IModelClient Model, OutputRedactor Redact, int MaxRequests) provider, CancellationToken token,
         Func<TurnRecord, OutputRedactor, JobTools?>? bindJobs = null, Action<TurnRecord>? published = null,
-        GitReport? gitReport = null)
+        GitReport? gitReport = null, HttpClient? webHttp = null)
     {
         token.ThrowIfCancellationRequested();
         if (SideQuestion.Parse(request.Prompt) is not null)
@@ -39,6 +39,14 @@ public sealed class AgentRun : IDisposable
         if (selection is null && !request.Editing && request.ExpectedTurn.HasValue && ConversationContext.IsContinuation(request.Prompt))
             selection = request.PreviousReview;
         var compact = ContextCheckpoint.Focus(request.Prompt) is not null;
+        WebTools? web = null;
+        if (request.Inputs?.WebProvider is { } search)
+        {
+            if (compact || request.FromQueue || webHttp is null)
+                throw new InvalidDataException("请在本轮消息中单独启用联网。");
+            var client = await providers.OpenWebAsync(search, webHttp, provider.Redact, token);
+            web = new WebTools(client, request.Prompt);
+        }
         if (selection is not null && (request.Editing || compact))
             throw new InvalidDataException("请单独发送审查请求。");
         var git = session.LocalWorkspace is { } workspace && session.Target.RepositoryId is not null
@@ -52,6 +60,8 @@ public sealed class AgentRun : IDisposable
             await request.Inputs.ResolveAsync(home.Store, request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
             .Resolve(request.Provider, request.Editing, request.Effort);
+        if (request.Inputs?.WebProvider is { } webProvider)
+            policy = policy with { Report = policy.Report.Add(new("webProvider", "turn", webProvider)) };
         var memory = TurnInputs.Recall(home.Store, request, session.Target, provider.Redact, token);
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
             request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
@@ -65,6 +75,8 @@ public sealed class AgentRun : IDisposable
             token.ThrowIfCancellationRequested();
             var jobs = review is null ? bindJobs?.Invoke(turn.Snapshot, provider.Redact) : null;
             var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null);
+            if (web is not null)
+                tools = [.. tools, .. web.Create()];
             var loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, request.Provider.Timeouts, record: request.Record)
             {
                 Guidance = [.. guidance.Items],

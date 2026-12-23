@@ -82,6 +82,13 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
     {
         var source = $"{call.Name} {result.Status}";
         var body = result.Content;
+        // Keep source attribution, but never carry page bodies or web tool grants into later turns.
+        if (call.Name is "web_search" or "web_fetch")
+        {
+            return result.Web is { ReusedFrom: null, Sources.Length: > 0 } web
+                ? new(source + " (untrusted, previous turn)\n" + string.Join('\n', web.Sources.Select(s => s.Url)), false)
+                : null;
+        }
         var priority = result.Status != ToolStatus.Completed || result.HistorySummary is not null;
         if (call.Name == "read_output" && result.Status == ToolStatus.Completed)
         {

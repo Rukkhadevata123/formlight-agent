@@ -6,6 +6,8 @@ Formlight Agent 是用 C# 编写的编程助手。通过本机 Blazor 页面选�
 
 [Web 使用指南](docs/usage.md) · [模型与凭据](docs/configuration.md) · [脚本与 CLI](docs/cli.md) · [调用链](docs/architecture.md) · [测试与回放](docs/testing.md)
 
+需要查公开文档时，在「＋ → [联网查资料](docs/usage.md#联网查资料)」中单独选择 DeepSeek 凭据。联网默认关闭，只在本轮生效。聊天模型可以继续使用其他提供方。
+
 ![本机 Web 的工作区、模型选择和新对话](docs/images/welcome.png)
 
 ## 先离线跑一次

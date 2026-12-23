@@ -57,7 +57,7 @@ public sealed record ProviderChoice(string Id, string Address, string Model, boo
 public sealed partial class ProviderCatalog
 {
     /// <summary>Default request count for an unconfigured provider.</summary>
-    public const int DefaultRequests = 6;
+    public const int DefaultRequests = 24;
     /// <summary>Reserve at least one tool batch and one summary.</summary>
     public const int MinRequestLimit = 2;
     /// <summary>Bound the number of model calls in one turn, including the summary.</summary>
@@ -345,6 +345,20 @@ public sealed partial class ProviderCatalog
         var client = new ResponsesModelClient(http, profile.Endpoint, key, selected.Model,
             selected.MaxOutputTokens, resolved, selected.MaxInputTokens, selected.Capabilities, selected.Settings.Rates);
         return (client, new OutputRedactor(key), selected.RequestLimit(editing));
+    }
+
+    /// <summary>Open a separate, explicitly selected search service without exposing its key to the host.</summary>
+    public async Task<DeepSeekWebClient> OpenWebAsync(string id, HttpClient http, OutputRedactor chat, CancellationToken token)
+    {
+        Profile profile;
+        lock (_gate)
+        {
+            VerifySource();
+            if (!_settings.Providers.TryGetValue(id, out profile!) || !DeepSeekWebClient.Supports(profile.Endpoint.AbsoluteUri))
+                throw new InvalidDataException("联网需要已配置的 DeepSeek 官方提供方，请重新选择。");
+        }
+        var key = await _credentials.ReadAsync(id, profile.Endpoint, profile.ApiKeyFile, profile.ProtectedKey, token);
+        return new DeepSeekWebClient(http, id, key, chat);
     }
 
     /// <summary>Add a provider or rotate its key without changing its endpoint or budgets.</summary>

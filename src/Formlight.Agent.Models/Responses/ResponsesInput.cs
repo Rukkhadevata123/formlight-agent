@@ -88,6 +88,8 @@ internal sealed class ResponsesInput
                 request.Reviewing ? AgentInstructions.Review : AgentInstructions.Fixed(editing, request.Tools.Any(t => t.Name == "start_job"), summary,
                     request.Tools.Any(t => t.Name == "read_output"))
         };
+        if (plan is null && request.Tools.Any(t => t.Name == "web_search"))
+            Options.Instructions += "\n" + AgentInstructions.Web;
         var customSummary = plan is not null && policy.CompactPrompt is not null;
         if (customSummary)
             Options.Instructions += "\nAdditional summary preferences:\n" + policy.CompactPrompt!.Replace(key, "[redacted]", StringComparison.Ordinal);

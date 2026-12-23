@@ -45,6 +45,12 @@ public sealed class PngInput
 /// <summary>One submitted draft. No automatic attachment for path-like text in ordinary prompts.</summary>
 public sealed record TurnInputs
 {
+    /// <summary>Maximum independent search and fetch requests combined per turn.</summary>
+    public const int WebLimit = 6;
+
+    /// <summary>Explicit one-turn authorization for public lookup using this DeepSeek profile.</summary>
+    public string? WebProvider { get; init; }
+
     /// <summary>Explicit local Git comparison, scoped to this submission.</summary>
     public ReviewTarget? Review { get; init; }
 

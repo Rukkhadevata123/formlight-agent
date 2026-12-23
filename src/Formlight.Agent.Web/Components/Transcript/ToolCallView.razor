@@ -50,6 +50,10 @@
         {
             <pre class="command">@Tool.Argument</pre>
         }
+        @if (Tool.Exchange.Result.Web is { Sources.IsEmpty: false } web)
+        {
+            <WebLinks Sources="web.Sources"/>
+        }
         @if (!string.IsNullOrEmpty(Tool.Output)) { <pre>@Tool.Output</pre> }
         @if (!string.IsNullOrEmpty(Tool.Error)) { <pre class="danger">@Tool.Error</pre> }
         <footer>@Tool.Receipt <span>@Tool.Exchange.Call.Id</span></footer>

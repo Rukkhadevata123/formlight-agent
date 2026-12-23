@@ -138,6 +138,8 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(OutputChecks.RecoverLog),
         new(OutputChecks.ReadCoverage),
         new(OutputChecks.SearchPages),
+        new(WebChecks.WebLookup),
+        new(WebChecks.WebBoundaries),
         new(OutputChecks.PageLimits),
         new(OutputChecks.PartialPreview),
         new(EditingChecks.PatchHistory)

@@ -40,6 +40,10 @@ public enum ToolStatus
 /// <summary>Tool output or a diagnostic that can be sent to the model.</summary>
 public sealed record ToolResult(ToolStatus Status, string Content)
 {
+    /// <summary>Public sources and separate usage for an attempted or reused web lookup.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WebReceipt? Web { get; init; }
+
     /// <summary>Logical source of a skill or a page of one. Do not reuse this content across turns.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SkillSource { get; init; }

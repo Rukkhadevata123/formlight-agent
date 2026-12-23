@@ -109,6 +109,14 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 
 执行层负责单次调用。Agent 负责决定要给模型哪些结果、是否继续和如何汇报。模型可以提前回答。达到最后一次 Responses 请求时，只给问题、相关上下文和已收集证据，关闭工具，核心循环在绑定工具之前再检查一次。其他模型适配器即使在末次回答里返回工具调用，也不会执行。
 
+### 网页证据如何进入对话
+
+只有本轮显式选中搜索凭据时，[AgentRun](../src/Formlight.Agent.Hosting/AgentRun.cs) 才加入 [WebTools](../src/Formlight.Agent.Hosting/WebTools.cs)。[ProviderCatalog](../src/Formlight.Agent.Models/ProviderCatalog.cs) 核对 DeepSeek 官方基址，通过现有密钥文件或 Windows DPAPI 打开独立凭据。搜索与抓取由 Agent 发起，工作区在本机还是由 MiniMcp 托管都使用同一实现。
+
+[DeepSeekWebClient](../src/Formlight.Agent.Models/DeepSeekWebClient.cs) 只向[两个固定的 API](https://api-docs.deepseek.com/zh-cn/guides/search/) 发送请求。Agent 不直接访问目标站点。抓取要求链接出现在初始消息或本轮搜索结果中，排除 IP 地址、非标准端口、常见本地域名和含凭据的链接。目标解析和站点访问策略由 DeepSeek 处理。HTTP 响应限制 1 MiB，不自动重试。
+
+搜索摘要和正文放在 `data.content`，与其他工具共用输入预算、补读与压缩逻辑。同轮重复请求指向原回执。原始网页内容以纯文本显示，后续轮次的历史工具证据只保留来源地址。模型给出的引用和本机从[联网回执](../src/Formlight.Agent.Core/WebEvidence.cs)汇总的来源分开展示，后者还能区分摘要和正文，单独统计请求与估算费用。
+
 ### 如何决定继续修复还是收尾
 
 [请求指引](../src/Formlight.Agent.Models/Responses/AgentInstructions.cs)要求模型逐项核对原始要求、更正和工具结果，说明哪些事项未完成。每次请求开始时，循环用整轮计时器的单调时钟计算剩余秒数。适配器给出包含本次在内的请求数、可用工具批次和本次输入余量。估算包含续接项，在加入余量提示后只需重算指令。超过半程时提醒核对剩余要求。只剩三批工具或 90 秒时提醒缩小范围。最后一批工具、只剩 30 秒或输入紧张时，优先提示验证和收尾。时间与用量的硬限制仍单独生效。

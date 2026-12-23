@@ -458,6 +458,21 @@ textarea:focus { outline: none; }
 .attach { border-radius: 50%; background: var(--sub); border: 1px solid var(--line); }
 .attach:has(+ :popover-open) { color: var(--accent); background: var(--blush); }
 .attachments, .sent-attachments { display: flex; flex-wrap: wrap; gap: 6px; }
+.web-grant { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .4rem; }
+.web-grant button, .web-profiles button[aria-pressed=true] { background: var(--blush); color: var(--accent); }
+.web-grant button { gap: 6px; padding: 4px 9px; font-size: .85rem; }
+.web-grant button .icon { width: 16px; }
+.web-options-panel, .web-links { overflow-wrap: anywhere; text-align: left; }
+.web-options-panel > p { text-align: left; }
+.web-profiles { display: grid; gap: 4px; margin-top: 1rem; }
+.web-profiles button { justify-content: flex-start; gap: .65rem; padding: .7rem; }
+.web-profiles button .icon:last-child { margin-left: auto; }
+.web-sources { margin-block: .8rem; font-size: .9rem; }
+.web-sources summary { display: flex; gap: .5rem; align-items: center; cursor: pointer; color: var(--quiet); }
+.web-sources[open] summary, .web-sources summary:hover, .web-links a { color: var(--accent); }
+.web-links { padding-left: 1.65rem; margin-block: .6rem; }
+.web-links li { margin-block: .4rem; }
+.web-links small { display: block; }
 .sent-attachments { justify-content: flex-end; margin-block: 6px; }
 .sent-attachments small { overflow-wrap: anywhere; }
 .attachments { max-height: 20dvh; overflow: auto; }

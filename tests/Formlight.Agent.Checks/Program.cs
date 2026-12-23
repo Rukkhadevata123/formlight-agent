@@ -164,6 +164,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(ResponsesChecks.ChangedDiffIsEvidence),
         new(ResponsesChecks.LargePatchSummary),
         new(ResponsesChecks.FinalRequestIsAnswerOnly),
+        new(ResponsesChecks.RateLimit),
         new(ResponsesChecks.IncompleteAnswer),
         new(ResponsesChecks.ResponsesBounds),
         new(ResponsesChecks.ResponsesStopBeforeDispatch)

@@ -48,6 +48,20 @@
         <small class="attachment-note">@Choice?.DisplayName · @ImageCapability · 仅随本轮发送</small>
     }
     @if (_uploading) { <small role="status">正在准备图片…</small> }
+    @if (Active is null && StaleEffort)
+    {
+        <div class="attachment-error" role="alert">当前模型已不支持 @_effort，请重新选择思考等级。
+            <button @onclick="() => _effort = string.Empty">使用默认设置</button>
+        </div>
+    }
+    else if (Active is null && Choice?.Problem is { } issue)
+    {
+        <div class="attachment-error" role="alert">@issue</div>
+    }
+    else if (Active is null && Choice is null && Providers.Count > 0)
+    {
+        <small class="compact-hint" role="alert">原模型或预设已不可用，请重新选择。</small>
+    }
     @if ((_attachmentError ?? Blocked) is { } problem)
     {
         <div class="attachment-error" role="alert">@problem
@@ -174,7 +188,7 @@
                         title="本轮完成后按顺序合并发送，沿用当前模式和模型 (Alt+Enter)" @onclick="() => _queue = true">下一轮</button>
             </div>
             <button class="start-aside aside-shortcut" disabled="@Busy" title="临时追问，不改变主任务" @onclick="StartAside">/btw</button>
-            <small class="delivery-hint">@(Active.Inspecting ? "本轮已结束" : Active.Cancelling ? "正在停止…" : _queue ? $"合并发送 · {(Active.Turn.Review is not null ? "审查" : Active.Turn.Editing ? "编辑" : "问答")}" : Active.CanSteer ? "Alt+Enter 排到下一轮" : "本轮正在收尾")</small>
+            <small class="delivery-hint" title="Alt+Enter 排到下一轮">@DeliveryHint(Active)</small>
             <button hidden class="queue-shortcut" disabled="@Delivery(true).Blocked" @onclick="() => Send(true)"></button>
             @if (Active.CanSteer)
             {
@@ -247,8 +261,9 @@
 
     private bool _record;
     private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
-    private ProviderChoice? _previous;
+    private string? _previousLabel;
     private string _effort = "";
+    private bool StaleEffort => _effort is not ("" or "omit") && Choice is { } model && !model.SupportsEffort(_effort);
     private string Prompt
     {
         get => Draft.Text;
@@ -271,9 +286,25 @@
     {
         if (Active is null)
             _queue = false;
-        if (Active is not null || Choice != _previous)
+        if (Active is not null || Selected != _previousLabel)
             _effort = "";
-        _previous = Choice;
+        _previousLabel = Selected;
+    }
+
+    private string DeliveryHint(ActiveView active)
+    {
+        if (active.ControlsClosed)
+            return active.Inspecting ? "本轮已结束" : "正在停止…";
+        if (_queue)
+            return $"本轮完成后合并发送 · {(active.Turn.Review is not null ? "审查" : active.Turn.Editing ? "编辑" : "问答")}";
+        if (!active.CanSteer)
+            return "本轮正在收尾";
+        return active.Activity?.Phase switch
+        {
+            RequestPhase.Executing => "当前工具结束后发送",
+            RequestPhase.RetryWait => "随重试请求发送",
+            _ => $"随第 {active.Turn.Result.RequestNumber + 1} 次请求发送"
+        };
     }
 
     private static ChoiceMenu.Choice[] EffortOptions(ProviderChoice model)
@@ -296,7 +327,8 @@
 
     private DeliveryState Delivery(bool queue)
     {
-        var incomplete = Draft.ContinueFrom is { } origin && Previous?.TurnId != origin ||
+        var incomplete = Active is null && (StaleEffort || Choice?.Problem is not null || Choice is null && Providers.Count > 0) ||
+            Draft.ContinueFrom is { } origin && Previous?.TurnId != origin ||
             Reviewing && !Draft.Aside && Active is null &&
             (Draft.Compact || Current.Scope != "working" && string.IsNullOrWhiteSpace(Reference));
         return DeliveryState.Evaluate(Draft, Active, queue, hasConversation: DraftKey.Conversation.HasValue,

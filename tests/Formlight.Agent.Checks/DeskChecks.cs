@@ -26,8 +26,13 @@ internal static class DeskChecks
         var discard = desk.Current(id)!.Turn.FollowUps[1].Id;
         var claims = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => desk.Withdraw(id, turn, discard))));
         Expect(claims.Count(t => t == "discard") == 1 && claims.Count(t => t is null) == 1, "Duplicate withdrawal.");
+        var primary = catalog.Choices().Single(p => p.Primary);
+        catalog.SetLimits(primary, primary.ProviderInput, primary.ProviderOutput, primary.Timeouts, 4, 12);
         gate.Release();
         await FinishedAsync(desk, id, token);
+        Expect(fixture.Requests.Count == 2 && desk.Read(id, 3) is
+            [{ Result.Diagnostics.Limit: var before }, { Result.Diagnostics.Limit: 12 }] && before == choice.RequestLimit(true),
+            "Changing request limits cancelled a queued follow-up or modified the running budget.");
         var followUp = fixture.Requests[1].GetProperty("input").EnumerateArray()
             .Last(part => part.TryGetProperty("role", out var role) && role.ValueEquals("user"));
         Expect(followUp.GetProperty("content")[0].GetProperty("text").GetString() == "first note\n\n第二条 🌅",
@@ -41,6 +46,15 @@ internal static class DeskChecks
             fixture.Requests.Count == 2 && fixture.Requests[1].GetProperty("model").GetString() == "other" &&
             !fixture.Requests[1].GetRawText().Contains("discard", StringComparison.Ordinal),
             "Follow-up was lost, rerouted, repeated or inherited one-off effort.");
+
+        var selected = catalog.Choices().Single(p => p.Model == "other");
+        catalog.SetPreset(selected, "review", new(Requests: 8));
+        var preset = catalog.Choices().Single(p => p.Preset == "review");
+        catalog.SetPreset(preset, "review", new(Requests: 16));
+        var updated = catalog.ForFollowUp(preset);
+        Expect(updated.RequestLimit(true) == 16, "Queue ignored the updated preset budget.");
+        catalog.SetPreset(updated, "review", new(Effort: "high", Requests: 24));
+        Reject(() => catalog.ForFollowUp(updated));
     }
 
     internal static async Task PausedQueue(CancellationToken token)

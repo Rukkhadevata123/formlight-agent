@@ -61,7 +61,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `Steering` | 在两次调用间接收指令，保留完成项，跳过余项，按原 ID 交回结果并附上更正 |
 | `RepeatedReads` | 同一文件换调用 ID、调整参数顺序和显式默认值，核对剩余时间、输入余量、换策略提示与提前总结。收尾前收到更正时继续调用工具 |
 | `FinalRequestSteering`、`PendingMessages` | 末次请求只能排队，核对撤回后的额度、换行、代理对和未确认送达的指令 |
-| `QueuedMessages`、`PausedQueue` | 两个调用者撤回同一项，按顺序合并下一轮，拒绝旧轮次，取消或提供方失效后重启不重放 |
+| `QueuedMessages`、`PausedQueue` | 两个调用者撤回同一项，按顺序合并下一轮。仅修改请求上限时下一轮使用新额度，拒绝旧轮次和变更思考等级的预设。取消或提供方失效后重启不重放 |
 | `CancelledDraft`、`UnconfirmedCancellation` | 中断时保留已完成工具、部分正文和相关补充，写入未确认时保留待核实状态 |
 | `Deadlines`、`ProviderTimeout` | 模拟时钟覆盖 210 秒连续进展、停滞及多项时限相继触发，断言收尾时保留首因。轮末核对期间触发整轮期限和宿主关闭，核对已完成的回答及队列不丢失。用不返回响应的模拟端点验证 Web 与 CLI 共用时限 |
 | `BoundedHistory` | 34 轮长回答完整保存，限制读取轮数。在 4,096 和 272,000 输入窗口下核对附件、规则、历史原文和省略提示，历史损坏时拒绝续接 |
@@ -95,8 +95,9 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `RetainedBatch` | 本轮预演后连续读取六个结果，再压缩和提交。六次调用与回执完整配对，预演仍由原工具实例核对 |
 | `FinalRequestIsAnswerOnly` | 最后一次请求只做总结，拒绝额外调用和已知的纯文本调用标记 |
 | `ResponsesBounds` | 大文本、超预算请求和续接项的本地估算、取消信号与 HTTPS 端点 |
-| `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 不重试 |
-| `IncompleteAnswer` | 截断时保留正文、原因和用量，工具不执行，服务不重试 |
+| `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 默认不重试 |
+| `RateLimit` | 模拟 HTTP 429，推进手动时钟，核对等待上限、取消、预留总结、二次限流、缺报用量、请求与回执配对及两次更正的送达 |
+| `IncompleteAnswer` | 区分缺少结束事件、服务报告失败和提前结束，保留允许显示的正文、原因和已知用量，不分派工具 |
 | [`AsideIsolation`、`BranchAndQuote`、`ExplicitMemory`、`ConversationCli`](../tests/Formlight.Agent.Checks/ConversationFeatureChecks.cs) | 同步检查主线请求、队列、费用与历史，分叉时剔除预演编号，验证引用选区和记忆范围，删除原对话后仍能续接分支 |
 | [`FailedAdmission`、`FailedPublication`、`ReadCheckpoints`、`IsolatedNotes`、`LatestConstraint`](../tests/Formlight.Agent.Checks/RecoveryChecks.cs) | 首轮和续接初始化失败后能重试，排队后继在首次请求前失败可恢复且不会重放，序列化、文件替换和分叉失败后的原件与临时文件，只读回执落盘，隔离损坏或来源不符的记忆，512 字符下手动和自动压缩保留更正 |
 | [SourceBoundaries、AttachmentAdmission、AttachmentRequests、AttachmentCompaction](../tests/Formlight.Agent.Checks/AttachmentChecks.cs) | 中文与空格路径、重名、越界、文件替换和错误工作区，图片大小与模型能力，Web 和 CLI 的实际 SDK 请求、压缩、录制与跨轮隔离 |

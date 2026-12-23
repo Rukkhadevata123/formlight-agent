@@ -12,7 +12,7 @@
     {
         <p>这次请求没有诊断记录。</p>
     }
-    @if (Details.Record.Result.Steps.ElementAtOrDefault(Number - 1)?.Compaction is { } compact)
+    @if (Result.StepFor(Number)?.Compaction is { } compact)
     {
         var after = Result.Diagnostics?.Requests.ElementAtOrDefault(Number)?.Input?.EstimatedTokens;
         <section>
@@ -32,7 +32,7 @@
             <div>请求体<strong>@(Request?.Input is { } prepared ? prepared.Effort ?? "已省略" : "未记录")</strong></div>
             <div>服务端回报<strong>@(Request?.Report?.Effort ?? "未回报")</strong></div>
         </div>
-        @if (Request is { Input: { } input, Report.Effort: { } reported } && input.Effort != reported)
+        @if (Request is { Input.Effort: { } sent, Report.Effort: { } reported } && sent != reported)
         {
             <p class="accent">服务端回报与请求参数不同。</p>
         }
@@ -136,7 +136,13 @@
         <h3>请求与执行</h3>
         @if (Request is { } state)
         {
-            <div class="kv"><span>模型请求</span><span>@(state.ResponseReceived || state.Usage is not null ? "已收到回报" : state.TransportStarted ? "已交给传输层" : "无发送记录")</span></div>
+            <div class="kv"><span>模型请求</span><span>@(state.HttpStatus is { } status ? $"HTTP {status}" :
+                state.ResponseReceived || state.Usage is not null ? "已收到回报" : state.TransportStarted ? "已交给传输层" : "无发送记录")</span></div>
+            @if (Result.Diagnostics?.Retry is { } wait && wait.AfterRequest == Number)
+            {
+                <div class="kv"><span>限流等待</span><span>@TurnDetails.Time(wait.WaitedMs) / @wait.DelaySeconds 秒</span></div>
+                <small>@(Result.RequestNumber > Number ? $"已使用第 {Number + 1} 次请求重试。" : "尚未发起重试。")</small>
+            }
             @if (state.Interrupted is { } interrupted)
             {
                 <div class="kv"><span>结束时所在阶段</span><span>@ActiveView.Label(interrupted.Phase) · @TurnDetails.Time(interrupted.ElapsedMs)</span></div>
@@ -151,15 +157,16 @@
             }
         }
         <h3>本次耗时</h3>
+        <div class="kv"><span>请求准备到首次进展</span><span>@TurnDetails.Time(Request?.FirstProgressMs)</span></div>
         <div class="kv"><span>请求准备到首段正文</span><span>@TurnDetails.Time(Request?.FirstTextMs)</span></div>
         <div class="kv"><span>模型请求</span><span>@TurnDetails.Time(Request?.DurationMs)</span></div>
         @if (Usage?.Output is { } output && Request?.DurationMs is > 0 and var ms)
         {
             <div class="kv"><span>平均输出速度（含等待）</span><span>@((output * 1000d / ms).ToString("N1")) token/s</span></div>
         }
-        @if (Number > 0 && Details.Steps.Length >= Number)
+        @if (Result.StepIndexFor(Number) is { } stepIndex)
         {
-            @foreach (var group in ToolGroup.Collect(Details.Steps[Number - 1]))
+            @foreach (var group in ToolGroup.Collect(Details.Steps[stepIndex]))
             {
                 if (group.Items.Count == 1)
                 {

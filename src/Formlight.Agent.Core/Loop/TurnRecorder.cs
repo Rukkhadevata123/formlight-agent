@@ -44,7 +44,7 @@ internal sealed class TurnRecorder
             ArgumentsDelta args => new(StreamAction.Arguments, Slot(args.Id), args.Fragment.Length),
             CallCompleted call => new(StreamAction.Close, Slot(call.Id)),
             ResponseCompleted => new(StreamAction.Complete, 0),
-            ResponseIncomplete => new(StreamAction.Incomplete, 0),
+            ResponseIncomplete or ResponseFailed => new(StreamAction.Incomplete, 0),
             _ => null
         };
         if (next is null)

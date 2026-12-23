@@ -50,11 +50,20 @@ public sealed class AgentLoop
     /// <summary>Starts with an empty history and returns the turn's accepted steps and terminal status.</summary>
     public async Task<TurnResult> RunAsync(string prompt, CancellationToken cancellationToken = default)
     {
+        using var stop = new CancellationTokenSource();
+        var first = -1;
+        using var user = cancellationToken.Register(() => Cancel(StopReason.User));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(_limits.TurnSeconds), _clock);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        var result = await RunLoopAsync(prompt, null, linked.Token);
-        return result.Status != TurnStatus.Cancelled ? result : WithReason(result, cancellationToken.IsCancellationRequested
-            ? StopReason.User : deadline.IsCancellationRequested ? StopReason.TurnTimeout : StopReason.UnknownCancellation);
+        using var timeout = deadline.Token.Register(() => Cancel(StopReason.TurnTimeout));
+        var result = await RunLoopAsync(prompt, null, stop.Token);
+        return result.Status == TurnStatus.Cancelled
+            ? WithReason(result, first < 0 ? StopReason.UnknownCancellation : (StopReason)first) : result;
+
+        void Cancel(StopReason reason)
+        {
+            if (Interlocked.CompareExchange(ref first, (int)reason, -1) == -1)
+                stop.Cancel();
+        }
     }
 
     /// <summary>Run a reserved turn with durable dispatch checkpoints and turn-scoped steering.</summary>
@@ -137,7 +146,8 @@ public sealed class AgentLoop
             measurements.StartRequest();
             Notify(number, null);
             var response = new ModelResponse();
-            ToolBatch batch;
+            ToolBatch? batch = null;
+            var retrySeconds = 0;
             var deadline = new ModelDeadline(_limits, _clock, cancellationToken);
             try
             {
@@ -182,14 +192,24 @@ public sealed class AgentLoop
                     return WithReason(new(TurnStatus.Interrupted, number, history, Partial: partial), expired);
                 if (cancellationToken.IsCancellationRequested)
                     return new(TurnStatus.Cancelled, number, history, Partial: partial);
+                if (error is ModelHttpException http)
+                {
+                    measurements.RejectHttp(http.Status);
+                    retrySeconds = RetryDelay(http, request, measurements, turnStarted);
+                }
                 var reason = error switch
                 {
                     OperationCanceledException => StopReason.UnknownCancellation,
-                    TimeoutException => StopReason.TransportTimeout,
+                    TimeoutException or ModelHttpException { Status: 408 or 504 } => StopReason.TransportTimeout,
+                    ModelHttpException { Status: 429 } => StopReason.RateLimited,
+                    ModelHttpException => StopReason.ProviderFailure,
                     _ => StopReason.TransportFailure
                 };
-                return WithReason(new(TurnStatus.Interrupted, number, history,
-                    error is OperationCanceledException ? null : error.Message, partial), reason);
+                if (retrySeconds == 0)
+                {
+                    return WithReason(new(TurnStatus.Interrupted, number, history,
+                        error is OperationCanceledException ? null : error.Message, partial), reason);
+                }
             }
             catch (InvalidDataException error)
             {
@@ -201,6 +221,14 @@ public sealed class AgentLoop
             {
                 deadline.Dispose();
                 measurements.EndStream();
+            }
+
+            if (batch is null)
+            {
+                // The previous request deadline has ended. Only the turn deadline governs the wait.
+                if (!await measurements.WaitForRetryAsync(retrySeconds, cancellationToken))
+                    return new(TurnStatus.Cancelled, number, history);
+                continue;
             }
 
             var (step, stop) = await batch.ExecuteAsync(request, response, turn, measurements, Notify, cancellationToken);
@@ -217,6 +245,16 @@ public sealed class AgentLoop
         }
 
         return new(TurnStatus.RequestLimit, _maxRequests, history, "Model request limit reached.");
+    }
+
+    private int RetryDelay(ModelHttpException error, ModelRequest request, TurnMeasurements measurements, long started)
+    {
+        // Leave one ordinary request plus the reserved answer. Never retry a summary or a partial response.
+        if (error.Status != 429 || request.RemainingRequests < 2 || !measurements.CanRetry)
+            return 0;
+        var seconds = Math.Max(1, Math.Ceiling(error.RetryAfter?.TotalSeconds ?? 2));
+        var remaining = _limits.TurnSeconds - _clock.GetElapsedTime(started).TotalSeconds;
+        return seconds <= _limits.MaxRateLimitWaitSeconds && seconds < remaining ? (int)seconds : 0;
     }
 
     private void Notify(int number, string? fragment)
@@ -271,6 +309,13 @@ public sealed class AgentLoop
                 Notify(request.Number, null);
                 continue;
             }
+            if (update is ResponseFailed failure && response.Completion is null)
+            {
+                var draft = response.Compaction is null ? response.Text : "";
+                return new TurnResult(TurnStatus.Interrupted, request.Number, request.History, "Model response failed.",
+                    new PartialAnswer(draft, Usage: failure.Usage))
+                { StopReason = StopReason.ProviderFailure };
+            }
             if (update is ResponseIncomplete incomplete && response.Completion is null)
             {
                 var message = incomplete.Reason switch
@@ -280,8 +325,9 @@ public sealed class AgentLoop
                     _ => "The provider stopped generation without a known reason."
                 };
                 var draft = response.Compaction is not null || incomplete.Reason == "content_filter" ? "" : response.Text;
-                return new(TurnStatus.Interrupted, request.Number, request.History, message,
-                    new PartialAnswer(draft, incomplete.Reason, incomplete.Usage, incomplete.MaxOutputTokens));
+                return new TurnResult(TurnStatus.Interrupted, request.Number, request.History, message,
+                    new PartialAnswer(draft, incomplete.Reason, incomplete.Usage, incomplete.MaxOutputTokens))
+                { StopReason = StopReason.IncompleteResponse };
             }
             response.Append(update);
             if (update is TextDelta text && response.Compaction is null)
@@ -292,7 +338,7 @@ public sealed class AgentLoop
         return response.Completion is not null ? null :
             new TurnResult(TurnStatus.Interrupted, request.Number, request.History, "Stream ended without response completion.",
                 response.Compaction is null ? new PartialAnswer(response.Text) : null)
-            { StopReason = StopReason.TransportFailure };
+            { StopReason = StopReason.IncompleteStream };
     }
 
     private static AgentStep Summary(ModelResponse response)

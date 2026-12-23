@@ -38,11 +38,17 @@ public sealed record ProviderChoice(string Id, string Address, string Model, boo
         return editing ? MaxEditRequests ?? MaxRequests : MaxRequests;
     }
 
+    /// <summary>Whether an explicit effort can still be sent after a directory or settings change.</summary>
+    public bool SupportsEffort(string effort)
+    {
+        return Efforts.Split(',', StringSplitOptions.RemoveEmptyEntries).Contains(effort);
+    }
+
     /// <summary>Omission is different from sending an explicit "none".</summary>
     public string? ResolveEffort(string? selection)
     {
         var effort = selection switch { null => ReasoningEffort, "omit" => null, _ => selection };
-        return effort is null || Efforts.Split(',', StringSplitOptions.RemoveEmptyEntries).Contains(effort)
+        return effort is null || SupportsEffort(effort)
             ? effort : throw new InvalidDataException("当前模型没有配置这个思考等级，请重新选择。");
     }
 }
@@ -299,6 +305,21 @@ public sealed partial class ProviderCatalog
         return expected is not null && _settings.Providers.TryGetValue(expected.Id, out var profile) &&
             DescribeModels(expected.Id, profile).Contains(expected)
             ? profile : throw new InvalidDataException("提供方已更新，请重新选择。");
+    }
+
+    /// <summary>Queued work can adopt new request counts. All other choices still require confirmation.</summary>
+    public ProviderChoice ForFollowUp(ProviderChoice previous)
+    {
+        const string changed = "模型设置已更改，请核对后重新发送排队消息。";
+        var current = Choices().SingleOrDefault(p => p.Id == previous.Id && p.Model == previous.Model && p.Preset == previous.Preset)
+            ?? throw new InvalidDataException(changed);
+        var updated = previous with
+        {
+            MaxRequests = current.MaxRequests,
+            MaxEditRequests = current.MaxEditRequests,
+            Overrides = previous.Overrides is { } preset ? preset with { Requests = current.Overrides?.Requests } : null
+        };
+        return updated == current ? current : throw new InvalidDataException(changed);
     }
 
     /// <summary>Read a fresh credential at admission. Never switch providers on failure.</summary>

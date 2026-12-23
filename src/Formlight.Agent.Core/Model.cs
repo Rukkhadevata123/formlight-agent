@@ -113,6 +113,9 @@ public sealed record ResponseCompleted(TokenUsage? Usage = null, ModelContinuati
 public sealed record ResponseIncomplete(string? Reason, TokenUsage? Usage, int MaxOutputTokens,
     ProviderReport? Report = null) : ModelEvent;
 
+/// <summary>An explicit failure event after the provider opened the stream.</summary>
+public sealed record ResponseFailed(TokenUsage? Usage, ProviderReport? Report) : ModelEvent;
+
 /// <summary>Visible text from an interrupted stream. This is never an accepted step or provider continuation.</summary>
 public sealed record PartialAnswer(string Text, string? Reason = null, TokenUsage? Usage = null, int? MaxOutputTokens = null);
 
@@ -156,12 +159,37 @@ public sealed record TurnResult(
     /// <summary>The local deadline reached, in seconds.</summary>
     public int? TimeoutSeconds { get; init; }
 
+    /// <summary>One-based request that produced the accepted step at this zero-based index.</summary>
+    public int RequestForStep(int index)
+    {
+        return Diagnostics?.Retry is { } retry && index >= retry.AfterRequest - 1 ? index + 2 : index + 1;
+    }
+
+    /// <summary>Refused and interrupted requests have no accepted step.</summary>
+    public int? StepIndexFor(int number)
+    {
+        var index = number - 1;
+        if (Diagnostics?.Retry is { } retry && number >= retry.AfterRequest)
+        {
+            if (number == retry.AfterRequest)
+                return null;
+            index--;
+        }
+        return index >= 0 && index < Steps.Length ? index : null;
+    }
+
+    /// <summary>Only accepted requests can supply a step, never a rate limit or an unfinished response.</summary>
+    public AgentStep? StepFor(int number)
+    {
+        return StepIndexFor(number) is { } index ? Steps[index] : null;
+    }
+
     /// <summary>Diff ranges in requests with accepted replies, up to and including a commit decision.</summary>
     public ImmutableArray<DiffRange> VisibleDiff(Guid outputId, int throughRequest)
     {
         if (Diagnostics is null)
             return [];
-        var spans = Diagnostics.Requests.Take(Math.Min(Steps.Length, throughRequest))
+        var spans = Diagnostics.Requests.Take(throughRequest).Where((_, index) => StepIndexFor(index + 1).HasValue)
             .SelectMany(r => r.Input?.Diffs ?? []).Where(s => s.OutputId == outputId).OrderBy(s => s.Start);
         List<DiffRange> merged = [];
         foreach (var part in spans)
@@ -179,7 +207,7 @@ public sealed record TurnResult(
     {
         return number <= 0 || number > RequestNumber ? null :
             Diagnostics?.Requests.ElementAtOrDefault(number - 1)?.Usage ??
-            (number <= Steps.Length ? Steps[number - 1].Usage : number == RequestNumber ? Partial?.Usage : null);
+            StepFor(number)?.Usage ?? (number == RequestNumber ? Partial?.Usage : null);
     }
 
     /// <summary>Reports in request order. A missing reply is not a zero-token response.</summary>

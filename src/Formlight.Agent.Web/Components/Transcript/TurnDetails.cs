@@ -58,7 +58,7 @@ public sealed class TurnDetails
                 continue;
             }
             Steps[index] = [.. step.Exchanges.Select((exchange, n) => new ToolDisplay(exchange,
-                $"tool-{record.TurnId:N}-{index}-{n}", running && index + 1 == record.Result.RequestNumber))];
+                $"tool-{record.TurnId:N}-{index}-{n}", running && record.Result.RequestForStep(index) == record.Result.RequestNumber))];
         }
         Calls = [.. Steps.SelectMany(s => s)];
         Traces = JoinPageBatches();
@@ -79,7 +79,7 @@ public sealed class TurnDetails
                     continue;
                 if (!preview && call.Exchange.Result.CompactContent is not null)
                     call.PreviewAnchor = Calls.FirstOrDefault(c => c.Patch?.DryRun == true && c.CallId == id)?.Anchor;
-                var spans = record.Result.VisibleDiff(id, preview ? Steps.Length : index + 1);
+                var spans = record.Result.VisibleDiff(id, preview ? record.Result.RequestNumber : record.Result.RequestForStep(index));
                 if (spans.IsEmpty)
                     continue;
                 var sent = spans.Sum(s => s.End - s.Start);
@@ -94,6 +94,7 @@ public sealed class TurnDetails
         Status = running ? "进行中" : record.NeedsReview ? "待核实" : record.Result.Status switch
         {
             TurnStatus.Completed => "已回复",
+            _ when record.Result.StopReason == StopReason.RateLimited => "遇到限流",
             _ when record.Result.StopReason is StopReason.TurnTimeout or StopReason.RequestTimeout or
                 StopReason.StreamIdle or StopReason.TransportTimeout => "已超时",
             TurnStatus.Cancelled => "已取消",
@@ -134,10 +135,11 @@ public sealed class TurnDetails
         if (next is not ("read_output" or "read_skill") || next != Steps[index - 1][^1].Name)
             return false;
         var step = Record.Result.Steps[index];
-        var report = Record.Result.Diagnostics?.Requests.ElementAtOrDefault(index)?.Report;
+        var number = Record.Result.RequestForStep(index);
+        var report = Record.Result.Diagnostics?.Requests.ElementAtOrDefault(number - 1)?.Report;
         return string.IsNullOrWhiteSpace(step.Text) && step.Compaction is null &&
             report?.Summary is null && report?.PublicText is null &&
-            !Record.Instructions.Any(note => note.RequestNumber == index + 1);
+            !Record.Instructions.Any(note => note.RequestNumber == number);
     }
 }
 

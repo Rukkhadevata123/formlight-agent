@@ -50,8 +50,10 @@
                     <label>整轮（秒）<input type="number" name="turn-seconds" min="1" max="86400" required @bind="_turnSeconds" /></label>
                     <label>单次请求（秒）<input type="number" name="request-seconds" min="1" max="86400" required @bind="_requestSeconds" /></label>
                     <label>等待输出（秒）<input type="number" name="idle-seconds" min="1" max="86400" required @bind="_idleSeconds" /></label>
+                    <label>限流等待上限（秒）<input type="number" name="rate-limit-wait" min="0" max="300" required @bind="_rateLimitWait" /></label>
                 </div>
-                <small>整轮包含工具执行时间。模型输出正文、推理片段或工具调用时，重新计算等待时间。</small>
+                <small>整轮包含工具耗时。收到正文、推理或工具调用进展后，重新计算等待时间。</small>
+                <small>限流等待填 0 关闭重试。启用后，生成前遇到 HTTP 429 可重试一次，计入本轮请求上限。需等待更久时直接停止。</small>
                 <footer>
                     <button type="button" class="defaults" @onclick="ResetLimits">恢复默认</button>
                     <button type="button" @onclick="() => _limitFor = null">取消</button>
@@ -96,7 +98,7 @@
     private int _input, _output;
     private int _requests;
     private int? _editRequests;
-    private int _turnSeconds, _requestSeconds, _idleSeconds;
+    private int _turnSeconds, _requestSeconds, _idleSeconds, _rateLimitWait;
 
     private string RequestHint
     {
@@ -122,6 +124,7 @@
         _requests = item.MaxRequests;
         _editRequests = item.MaxEditRequests;
         (_turnSeconds, _requestSeconds, _idleSeconds) = item.Timeouts;
+        _rateLimitWait = item.Timeouts.MaxRateLimitWaitSeconds;
         _error = null;
     }
 
@@ -132,6 +135,7 @@
         _requests = ProviderCatalog.DefaultRequests;
         _editRequests = null;
         (_turnSeconds, _requestSeconds, _idleSeconds) = new TimeLimits();
+        _rateLimitWait = 0;
         _error = null;
     }
 
@@ -139,8 +143,8 @@
     {
         try
         {
-            Desk.Providers.SetLimits(_limitFor!, _input, _output, new(_turnSeconds, _requestSeconds, _idleSeconds),
-                _requests, _editRequests);
+            var limits = new TimeLimits(_turnSeconds, _requestSeconds, _idleSeconds) { MaxRateLimitWaitSeconds = _rateLimitWait };
+            Desk.Providers.SetLimits(_limitFor!, _input, _output, limits, _requests, _editRequests);
             _limitFor = null;
             _error = null;
         }

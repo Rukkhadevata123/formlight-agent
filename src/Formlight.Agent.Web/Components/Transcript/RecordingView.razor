@@ -46,7 +46,7 @@
     [Parameter, EditorRequired] public TurnRecord Turn { get; set; } = default!;
     [Parameter, EditorRequired] public int Number { get; set; }
     [Parameter, EditorRequired] public RecordedRequest Capture { get; set; } = default!;
-    private AgentStep? Step => Turn.Result.Steps.ElementAtOrDefault(Number - 1);
+    private AgentStep? Step => Turn.Result.StepFor(Number);
     private string? _outcome, _error;
     private bool _confirm;
 

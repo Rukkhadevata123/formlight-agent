@@ -214,11 +214,11 @@ internal static class ResponsesChecks
         Expect(result.Status == TurnStatus.Completed && result.Diagnostics is { DurationMs: >= 0, Requests.Length: 2 },
             $"Missing diagnostics: {result.Error}");
         var requests = result.Diagnostics!.Requests;
-        Expect(requests[0] is { Report.Effort: null, Input.ToolOutputs: 0, Input.Tools: > 0, Input.Instructions: > 0 } &&
+        Expect(requests[0] is { FirstProgressMs: >= 0, FirstTextMs: null, Report.Effort: null, Input.ToolOutputs: 0, Input.Tools: > 0, Input.Instructions: > 0 } &&
             result.Steps[0].Exchanges is [{ DurationMs: >= 0 }], "Missing tool timing or a false provider echo.");
         Expect(requests[1] is
         {
-            FirstTextMs: >= 0, DurationMs: >= 0, Input.ToolOutputs: > 0, Input.OutputLimit: 512,
+            FirstProgressMs: >= 0, FirstTextMs: >= 0, DurationMs: >= 0, Input.ToolOutputs: > 0, Input.OutputLimit: 512,
             Input.Effort: "none", Report: { Effort: "low", Summary: "Summary.", PublicText: "Public [redacted]" }
         } &&
             result.Steps[1].Usage is { CachedInput: 170, ReasoningOutput: 48, CacheWrite: null } &&
@@ -328,13 +328,107 @@ internal static class ResponsesChecks
         var failure = new ResponseFixture("""{"error":{"message":"secret-in-body"}}""") { Status = HttpStatusCode.TooManyRequests };
         using var failedHttp = new HttpClient(failure);
         var failed = await Loop(failedHttp, new RecordingReader()).RunAsync("question");
-        Expect(failure.Requests.Count == 1 && failed.Status == TurnStatus.Interrupted &&
+        Expect(failure.Requests.Count == 1 && failed.Status == TurnStatus.Interrupted && failed.StopReason == StopReason.RateLimited &&
             failed.Error == "Model request failed (HTTP 429).", $"Retry or unsafe diagnostic: {failed.Error}");
+    }
+
+    internal static async Task RateLimit(CancellationToken token)
+    {
+        var limits = new TimeLimits { MaxRateLimitWaitSeconds = 5 };
+        var clock = new ManualClock();
+        using var files = new WorkspaceFixture();
+        var store = new ConversationStore(files.History);
+        using var turn = store.Begin(new("sample", "main", null, null, "test"), "Inspect.");
+        var fixture = new ResponseFixture(ToolStream("a", "read_file", ReadFirst), "",
+            ToolStream("b", "read_file", """{"path":"last"}"""), Answer("Done."))
+        {
+            Refuse = index => index == 1 ? Limited(3) : null
+        };
+        using var http = new HttpClient(fixture);
+        var reader = new RecordingReader();
+        var loop = new AgentLoop(Client(http), [reader], 4, limits, clock, record: true);
+        loop.Activity += stage =>
+        {
+            if (stage is { Number: 1, Phase: RequestPhase.Executing })
+                Expect(turn.Steer(turn.Snapshot.TurnId, "before-refusal"), "Could not steer the next request.");
+            if (stage.Phase == RequestPhase.RetryWait)
+            {
+                Expect(turn.Steer(turn.Snapshot.TurnId, "during-wait"), "Steering locked while waiting.");
+                clock.Advance(3);
+            }
+        };
+        await loop.RunAsync(turn, token);
+        var saved = store.Latest().Single();
+        var result = saved.Result;
+        Expect(result is { Status: TurnStatus.Completed, RequestNumber: 4, Steps.Length: 3 } &&
+            result.Diagnostics?.Retry is { AfterRequest: 2, DelaySeconds: 3, WaitedMs: 3000 } &&
+            fixture.Requests.Count == 4 && reader.Started is ["first", "last"] &&
+            !fixture.Requests[3].TryGetProperty("tools", out _) && result.StepFor(2) is null &&
+            result.StepFor(3)?.Exchanges.Single().Call.Id == "b" && result.RequestForStep(2) == 4,
+            $"Rate limit lost tool pairing or spent the reserved answer: {result.Status} {result.Error}.");
+        var retry = fixture.Requests[2].GetProperty("input").GetRawText();
+        Expect(saved.Instructions is [{ RequestNumber: 3 }, { RequestNumber: 3 }] &&
+            retry.Contains("before-refusal", StringComparison.Ordinal) && retry.Contains("during-wait", StringComparison.Ordinal) &&
+            LastOutput(fixture.Requests[2].GetProperty("input")).Contains("alpha", StringComparison.Ordinal) &&
+            result.Diagnostics!.Requests[1] is { HttpStatus: 429, Dispatched: 0, Usage: null } &&
+            result.SummarizeUsage() is { ReportCount: 3, Total: null } && result.UsageAt(2) is null &&
+            result.Recording!.Requests[2].Replay(result.StepFor(3)) == "Matched",
+            "Retry lost a correction or receipt, or attributed a reply to a refused request.");
+
+        foreach (var (budget, wait, cancel, count) in new[] { (2, 1, false, 1), (5, 6, false, 1), (5, 1, true, 1), (5, 1, false, 2) })
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var refused = new ResponseFixture("", "") { Refuse = _ => Limited(wait) };
+            using var service = new HttpClient(refused);
+            var attempt = new AgentLoop(Client(service), [], budget, limits, clock);
+            attempt.Activity += stage =>
+            {
+                if (stage.Phase != RequestPhase.RetryWait)
+                    return;
+                if (cancel)
+                    stop.Cancel();
+                else
+                    clock.Advance(wait);
+            };
+            var ended = await attempt.RunAsync("Wait.", stop.Token);
+            Expect(ended.StopReason == (cancel ? StopReason.User : StopReason.RateLimited) && refused.Requests.Count == count &&
+                ended.RequestNumber == count && ended.Steps.IsEmpty, "Retried beyond time, cancellation or request bounds.");
+        }
+
+        static HttpResponseMessage Limited(int seconds)
+        {
+            return new(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StringContent("{}"),
+                Headers = { RetryAfter = new(TimeSpan.FromSeconds(seconds)) }
+            };
+        }
     }
 
     internal static async Task IncompleteAnswer()
     {
         const string partial = "## 模块\n\n1. 已读取\n\n未完";
+        var draft = Event(new { type = "response.output_text.delta", delta = partial });
+        var failedEvent = Event(new
+        {
+            type = "response.failed",
+            response = new
+            {
+                status = "failed",
+                usage = new { input_tokens = 41, output_tokens = 3, total_tokens = 44 },
+                error = new { code = "server_error", message = "private upstream details" }
+            }
+        });
+        foreach (var ending in new[] { "", failedEvent })
+        {
+            using var streamHttp = new HttpClient(new ResponseFixture(draft + ending));
+            var stopped = await Loop(streamHttp, new RecordingReader()).RunAsync("Summarize.");
+            Expect(stopped.Status == TurnStatus.Interrupted && stopped.Partial?.Text == partial &&
+                stopped.StopReason == (ending == "" ? StopReason.IncompleteStream : StopReason.ProviderFailure) &&
+                (ending == "" ? stopped.TotalUsage() is null : stopped.TotalUsage() == (41L, 3L)) &&
+                stopped.Error?.Contains("private upstream", StringComparison.Ordinal) != true,
+                $"Lost partial response, failure type or known usage: {stopped.Status} {stopped.StopReason}.");
+        }
         var call = Function("a", "read_file", ReadFirst);
         var stop = Event(new
         {
@@ -355,7 +449,7 @@ internal static class ResponsesChecks
             using var http = new HttpClient(fixture);
             var reader = new RecordingReader();
             var result = await Loop(http, reader).RunAsync("Summarize.");
-            Expect(result.Status == TurnStatus.Interrupted && result.Steps.IsEmpty &&
+            Expect(result is { Status: TurnStatus.Interrupted, StopReason: StopReason.IncompleteResponse, Steps.IsEmpty: true } &&
                 result.Error!.Contains("max_output_tokens", StringComparison.Ordinal) &&
                 result.Partial is { Text: partial, Reason: "max_output_tokens", MaxOutputTokens: 512 } &&
                 result.TotalUsage() == (55L, 512L),

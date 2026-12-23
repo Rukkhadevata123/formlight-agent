@@ -48,7 +48,8 @@
     }
     @foreach (var step in Record.Result.Steps.Index())
     {
-        @foreach (var note in Record.Instructions.Where(i => i.RequestNumber == step.Index + 1))
+        var number = Record.Result.RequestForStep(step.Index);
+        @foreach (var note in Record.Instructions.Where(i => i.RequestNumber == number))
         {
             <div class="correction">@note.Text
                 @if (ContextCheckpoint.Focus(note.Text) is not null && step.Item.Compaction is null)
@@ -57,7 +58,7 @@
                 }
             </div>
         }
-        <ReasoningView Report="Record.Result.Diagnostics?.Requests.ElementAtOrDefault(step.Index)?.Report" />
+        <ReasoningView Report="Record.Result.Diagnostics?.Requests.ElementAtOrDefault(number - 1)?.Report" />
         @if (step.Item.Compaction is { } checkpoint)
         {
             var standalone = ContextCheckpoint.Focus(Record.Prompt) is not null;
@@ -76,16 +77,20 @@
             <ToolTrace @key="step.Index" Calls="Details.Traces[step.Index]" Conversation="Record.ConversationId" />
         }
     }
-    @foreach (var note in Record.Instructions.Where(i => i.RequestNumber > Record.Result.Steps.Length))
+    @foreach (var note in Record.Instructions.Where(i => Record.Result.StepFor(i.RequestNumber) is null))
     {
         <div class="correction">@note.Text
             @if (Active is not null && note.RequestNumber > Record.Result.RequestNumber)
             {
-                <small>等待第 @note.RequestNumber 次请求送达
+                <small>将随第 @note.RequestNumber 次请求发送
                     <button class="withdraw" disabled="@Active.ControlsClosed" @onclick="() => Withdraw.InvokeAsync((Record.TurnId, note.Id))">撤回编辑</button>
                 </small>
             }
-            else if (Active is null)
+            else if (Active is not null)
+            {
+                <small>@(Active.Activity?.Phase == RequestPhase.RetryWait ? "限流后随下一次请求发送" : $"已纳入第 {note.RequestNumber} 次请求，等待确认")</small>
+            }
+            else
             {
                 <small>@(note.RequestNumber > Record.Result.RequestNumber ? "未发送" : "请求未完成")
                     <button class="restore" disabled="@Locked" @onclick="() => Restore.InvokeAsync((Record, note.Text))">放回输入框</button>
@@ -160,6 +165,10 @@
             }
             @if (Record.Result.Evidence is { } evidence)
             {
+                @if (Record.Result.Diagnostics?.Retry is { } wait && Record.Result.RequestNumber > wait.AfterRequest)
+                {
+                    <span>· 限流后重试 1 次</span>
+                }
                 @if (evidence.Checks > 0)
                 {
                     <span class="@(evidence.Passed == evidence.Checks ? "" : "accent")">· 验证通过 @evidence.Passed/@evidence.Checks</span>
@@ -250,9 +259,12 @@
         StopReason.TurnTimeout => $"本轮已达到 {Record.Result.TimeoutSeconds} 秒时限。可继续对话，或在模型提供方设置中调长时限。",
         StopReason.RequestTimeout => $"第 {Record.Result.RequestNumber} 次模型请求已达到 {Record.Result.TimeoutSeconds} 秒时限。",
         StopReason.StreamIdle => $"连续 {Record.Result.TimeoutSeconds} 秒未收到新内容，已停止等待。",
-        StopReason.TransportTimeout => "连接或模型服务超时，未自动重试。",
-        StopReason.TransportFailure => Record.Result.Error?.StartsWith("Model request failed (HTTP ", StringComparison.Ordinal) == true
-            ? Record.Result.Error : "模型连接中断，未收到完整回答。",
+        StopReason.TransportTimeout => "连接或模型服务超时，本次请求已停止。",
+        StopReason.RateLimited => "模型服务限流（HTTP 429）。请稍后继续，已执行的工具不会自动重跑。",
+        StopReason.ProviderFailure => Details.LastRequest?.HttpStatus is { } code
+            ? $"模型服务返回 HTTP {code}，请检查提供方设置和服务状态。" : "模型服务报告生成失败，本次响应中的工具未执行。",
+        StopReason.IncompleteStream => "响应流提前关闭，未收到完成事件。本次响应中的工具未执行。",
+        StopReason.TransportFailure => "模型连接中断，请核对已有结果后继续。",
         StopReason.UnknownCancellation => "本轮已取消，原因未知。",
         _ => Record.Result.Partial switch
         {

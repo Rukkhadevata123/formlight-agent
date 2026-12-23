@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Formlight.Agent.Core.Loop;
 
 internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool record, TimeProvider clock,
@@ -7,14 +5,14 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool r
 {
     internal ActivityMonitor Activity { get; } = new(clock, limit, activity);
     private readonly TurnRecorder? _recorder = record ? new() : null;
-    private readonly long _started = Stopwatch.GetTimestamp();
+    private readonly long _started = clock.GetTimestamp();
     private long _requestStarted;
     private TurnDiagnostics _metrics = new(limit, []);
 
     internal void StartRequest()
     {
         _recorder?.Start(_metrics.Requests.Length + 1);
-        _requestStarted = Stopwatch.GetTimestamp();
+        _requestStarted = clock.GetTimestamp();
         _metrics = _metrics with { Requests = _metrics.Requests.Add(new()) };
         turn?.Observe(_metrics);
     }
@@ -31,8 +29,11 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool r
             TextDelta { Text.Length: > 0 } when current.FirstTextMs is null => current with { FirstTextMs = RequestMs() },
             ResponseCompleted result when !current.ResponseReceived => Received(current, result.Report, result.Usage),
             ResponseIncomplete result when !current.ResponseReceived => Received(current, result.Report, result.Usage),
+            ResponseFailed result when !current.ResponseReceived => Received(current, result.Report, result.Usage),
             _ => current
         };
+        if (current.FirstProgressMs is null && ModelDeadline.IsProgress(update))
+            next = next with { FirstProgressMs = RequestMs() };
         if (!ReferenceEquals(next, current))
             Update(next);
     }
@@ -46,6 +47,40 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool r
     {
         var current = _metrics.Requests[^1];
         Update(current with { DurationMs = RequestMs() });
+    }
+
+    internal void RejectHttp(int status)
+    {
+        Update(_metrics.Requests[^1] with { HttpStatus = status });
+    }
+
+    internal bool CanRetry => _metrics.Retry is null && _metrics.Requests[^1] is
+    {
+        TransportStarted: true, FirstProgressMs: null, Usage: null, ResponseReceived: false, Input.Compaction: null
+    };
+
+    internal async Task<bool> WaitForRetryAsync(int seconds, CancellationToken token)
+    {
+        var started = clock.GetTimestamp();
+        var wait = new RateLimitWait(_metrics.Requests.Length, seconds, 0);
+        _metrics = _metrics with { Retry = wait };
+        turn?.Observe(_metrics);
+        try
+        {
+            var delay = Task.Delay(TimeSpan.FromSeconds(seconds), clock, token);
+            Activity.Move(RequestPhase.RetryWait);
+            await delay;
+            return !token.IsCancellationRequested;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            _metrics = _metrics with { Retry = wait with { WaitedMs = (long)clock.GetElapsedTime(started).TotalMilliseconds } };
+            turn?.Observe(_metrics);
+        }
     }
 
     internal void ValidateBatch(bool accepted)
@@ -66,7 +101,7 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool r
 
     private long RequestMs()
     {
-        return (long)Stopwatch.GetElapsedTime(_requestStarted).TotalMilliseconds;
+        return (long)clock.GetElapsedTime(_requestStarted).TotalMilliseconds;
     }
 
     private void Update(RequestDiagnostics request)
@@ -85,7 +120,7 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool r
         }
         return result with
         {
-            Diagnostics = _metrics with { DurationMs = (long)Stopwatch.GetElapsedTime(_started).TotalMilliseconds },
+            Diagnostics = _metrics with { DurationMs = (long)clock.GetElapsedTime(_started).TotalMilliseconds },
             Recording = _recorder?.Finish()
         };
     }

@@ -51,6 +51,23 @@ internal static class DeadlineChecks
         await CheckAsync(token, new(120, 115, 100), StopReason.StreamIdle);
         await InspectionDeadlineAsync(shutdown: true);
         await InspectionDeadlineAsync(shutdown: false);
+
+        // A temporary question has no durable turn lock. A later user stop must not hide its timeout.
+        using var stop = new CancellationTokenSource();
+        var clock = new ManualClock();
+        var model = new RecordingModel
+        {
+            Respond = _ =>
+            {
+                clock.Advance(31);
+                stop.Cancel();
+                return [new ResponseCompleted()];
+            }
+        };
+        var aside = new AgentLoop(model, [], 1, new(30), clock) { Aside = true };
+        var result = await aside.RunAsync("Check.", stop.Token);
+        Expect(result is { Status: TurnStatus.Cancelled, StopReason: StopReason.TurnTimeout, TimeoutSeconds: 30 },
+            $"Lost the first stop reason during cleanup: {result.StopReason}.");
     }
 
     private static async Task InspectionDeadlineAsync(bool shutdown)

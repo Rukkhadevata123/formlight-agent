@@ -485,7 +485,8 @@ internal sealed class AgentDesk : IAsyncDisposable
             try
             {
                 var prompt = string.Join("\n\n", saved.FollowUps.Select(m => m.Text));
-                await AdmitAsync(new(prompt, saved.Target.ProjectId, run.Provider, saved.Editing,
+                var provider = Providers.ForFollowUp(run.Provider);
+                await AdmitAsync(new(prompt, saved.Target.ProjectId, provider, saved.Editing,
                     id, saved.TurnId, false, Selection: run.Workspace,
                     Inputs: saved.Review is { } review && ContextCheckpoint.Focus(prompt) is null ? new() { Review = review.Target } : null), run);
                 return;

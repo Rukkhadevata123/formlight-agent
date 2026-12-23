@@ -108,7 +108,7 @@ public sealed partial class ConversationStore
             }
 
             // Delivered corrections survive as prose. Pending corrections and follow-ups carry no authority.
-            var prompt = string.Join("\n\n", source.Instructions.Where(i => i.RequestNumber <= source.Result.Steps.Length)
+            var prompt = string.Join("\n\n", source.Instructions.Where(i => source.Result.StepFor(i.RequestNumber) is not null)
                 .Select(i => i.Text).Prepend(source.Prompt));
             return new(id, Guid.NewGuid(), source.Sequence, DateTimeOffset.UtcNow, selected.Target, HistoryTurn.WithoutHandles(prompt, previews), false, null, [],
                 new(source.Result.Status, 0, []), source.Model)

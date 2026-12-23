@@ -152,7 +152,15 @@ public sealed class ConversationTurn : IDisposable
         lock (_gate)
         {
             _sealed |= last || stalled && !PendingInstruction;
-            Save(_record with { Result = _record.Result with { RequestNumber = number, Steps = history } });
+            var instructions = _record.Instructions;
+            // A pre-stream refusal delivered no corrections. Include them in the new request exactly once.
+            if (_record.Result.Diagnostics?.Retry?.AfterRequest == number - 1)
+                instructions = [.. instructions.Select(i => i.RequestNumber == number - 1 ? i with { RequestNumber = number } : i)];
+            Save(_record with
+            {
+                Instructions = instructions,
+                Result = _record.Result with { RequestNumber = number, Steps = history }
+            });
             return (_record.Instructions, _finishRequested);
         }
     }

@@ -122,7 +122,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
         {
             if (instruction.RequestNumber > result.RequestNumber || ContextCheckpoint.Focus(instruction.Text) is not null)
                 continue;
-            var label = instruction.RequestNumber <= result.Steps.Length ? "Correction: "
+            var label = result.StepFor(instruction.RequestNumber) is not null ? "Correction: "
                 : result.Partial is { Text.Length: > 0 } ? "Correction in interrupted request (partial reply): "
                 : "Correction reserved for unfinished request (delivery unconfirmed): ";
             details.Append(correction);

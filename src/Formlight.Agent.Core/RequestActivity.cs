@@ -10,6 +10,8 @@ public enum RequestPhase
     Preparing,
     /// <summary>Waiting for the first meaningful provider event.</summary>
     Waiting,
+    /// <summary>Waiting after a rate-limit refusal and before consuming another request.</summary>
+    RetryWait,
     /// <summary>Provider indicates progress without exposing the underlying reasoning.</summary>
     Reasoning,
     /// <summary>Receiving answer text.</summary>

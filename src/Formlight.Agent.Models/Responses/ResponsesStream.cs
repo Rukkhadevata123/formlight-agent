@@ -58,9 +58,6 @@ internal sealed class ResponsesStream
                 _finished.Add(done.OutputIndex, end);
                 yield return new CallCompleted(end.CallId);
                 break;
-
-            case StreamingResponseErrorUpdate or StreamingResponseFailedUpdate:
-                throw new InvalidDataException("Model response failed.");
         }
     }
 

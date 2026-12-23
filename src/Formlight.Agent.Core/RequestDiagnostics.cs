@@ -79,6 +79,12 @@ public sealed record RequestDiagnostics(RequestPrepared? Input = null, ProviderR
     /// <summary>Transport handoff, independent of response or charge confirmation.</summary>
     public bool TransportStarted { get; init; }
 
+    /// <summary>HTTP failure code when the provider refused this request.</summary>
+    public int? HttpStatus { get; init; }
+
+    /// <summary>Preparation to first non-empty text, reasoning, call or terminal event.</summary>
+    public long? FirstProgressMs { get; init; }
+
     /// <summary>First terminal event received, even if the stream subsequently fails validation.</summary>
     public bool ResponseReceived { get; init; }
 
@@ -96,4 +102,11 @@ public sealed record RequestDiagnostics(RequestPrepared? Input = null, ProviderR
 }
 
 /// <summary>One request entry per attempted model step, including failed or incomplete requests.</summary>
-public sealed record TurnDiagnostics(int Limit, ImmutableArray<RequestDiagnostics> Requests, long? DurationMs = null);
+public sealed record TurnDiagnostics(int Limit, ImmutableArray<RequestDiagnostics> Requests, long? DurationMs = null)
+{
+    /// <summary>One rejected attempt may create a gap between request numbers and accepted steps.</summary>
+    public RateLimitWait? Retry { get; init; }
+}
+
+/// <summary>A wait between attempts, including time spent waiting before cancellation.</summary>
+public sealed record RateLimitWait(int AfterRequest, int DelaySeconds, long WaitedMs);

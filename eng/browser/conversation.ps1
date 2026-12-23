@@ -34,7 +34,7 @@ Send-Prompt $a
 Wait-PageState $b "!!document.querySelector('.cancel') && document.querySelectorAll('.turn').length===2"
 $old = Invoke-Page $b "document.querySelector('article:last-child').dataset.turn"
 Send-Prompt $b
-Wait-PageState $a "document.querySelector('.correction')?.innerText.includes('等待第 2 次请求送达')"
+Wait-PageState $a "document.querySelector('.correction')?.innerText.includes('将随第 2 次请求发送')"
 [IO.File]::WriteAllText($signal,'done')
 Wait-PageState $a "document.querySelectorAll('.facts').length===2 && document.body.innerText.includes('Skipped')"
 Remove-Item -LiteralPath $signal
@@ -98,20 +98,31 @@ Wait-PageState $a "document.querySelector('.request-hint').innerText.includes('�
 Set-PageFields $a @{'max-edit-requests'=12} input
 Wait-PageState $a "document.querySelector('.request-hint').innerText.includes('问答最多 4 批工具，编辑最多 11 批')"
 Save-View $a 'time-limits'
-Set-PageFields $a @{'idle-seconds'=240; 'output-tokens'=4096}
+Wait-PageState $a "document.querySelector('[name=rate-limit-wait]').value==='0'"
+Set-PageFields $a @{'idle-seconds'=240; 'output-tokens'=4096; 'rate-limit-wait'=8}
 $null = Invoke-Page $a "document.querySelector('.limit').requestSubmit()"
 Wait-PageState $a "document.querySelector('.budget').innerText.includes('4096')"
 $changed = dotnet $cli providers --settings $config | ConvertFrom-Json
-if ($changed.maxRequests -ne 5 -or $changed.maxEditRequests -ne 12) { throw 'CLI did not pick up the Web request limits' }
+if ($changed.maxRequests -ne 5 -or $changed.maxEditRequests -ne 12 -or $changed.timeouts.maxRateLimitWaitSeconds -ne 8) { throw 'CLI did not pick up the Web request limits' }
 $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
 Wait-PageState $a "!document.querySelector('.panel')"
 # Verify that a paste beyond the old limits survives Blazor transport and the input budget.
+[IO.File]::WriteAllText((Join-Path $fixture.FullName 'rate-limit-once'), '')
 $null = Invoke-Page $a "var longText = document.querySelector('textarea'); longText.value='partial-report ' + '测试 '.repeat(36000); longText.dispatchEvent(new Event('input',{bubbles:true}));true"
 Wait-PageState $a "!!document.querySelector('.send:enabled')"
 $null = Invoke-Page $a "document.querySelector('.send').click()"
 foreach ($tab in $a,$b) {
-    Wait-PageState $tab "!!document.querySelector('.partial') && document.querySelector('article:last-child .facts')?.innerText.includes('4096')"
+    Wait-PageState $tab "!!document.querySelector('.partial') && document.querySelector('article:last-child [role=alert]')?.innerText.includes('4096') && document.querySelector('article:last-child .facts')?.innerText.includes('已收到 1/2 次用量')"
 }
+$null = Invoke-Page $a "document.querySelector('article:last-child .request-link').click()"
+Wait-PageState $a "document.querySelectorAll('.request-tabs button').length===2 && document.querySelector('.request-panel').innerText.includes('请求准备到首次进展') && document.querySelector('.request-panel').innerText.includes('100 / 4,096')"
+$null = Invoke-Page $a "document.querySelector('.request-tabs button').click()"
+Wait-PageState $a "document.querySelector('.request-panel').innerText.includes('HTTP 429') && document.querySelector('.request-panel').innerText.includes('第 2 次请求重试')"
+$null = Invoke-Page $a "document.querySelector('.request-panel').scrollTop=document.querySelector('.request-panel').scrollHeight"
+Save-View $a 'rate-limit'
+$null = Invoke-Page $a "document.querySelector('.request-panel header button').click()"
+Wait-PageState $a "!document.querySelector('.request-panel')"
+'PASS an opted-in 429 retry consumes one request, exposes its wait and retains the incomplete reply'
 $null = Invoke-BrowserCommand $a Page.reload
 Wait-PageState $a "!!document.querySelector('.prose table') && !!document.querySelector('.prose h2') && !!document.querySelector('.prose li strong') && !!document.querySelector('.prose pre code') && !window.injected && !document.querySelector('.prose script')"
 Wait-PageState $a "getComputedStyle(document.querySelector('.prose pre code'),'::before').content.includes('Shell')"
@@ -168,10 +179,10 @@ Wait-PageState $a "document.querySelector('.budget')?.innerText.includes('4096')
 if ([Math]::Abs((Invoke-Page $a $remaining) - $distance) -gt 2) { throw 'Reader position lost on provider panel update' }
 $null = Invoke-Page $a "document.querySelector('.budget').click()"
 Wait-PageState $a "!!document.querySelector('.limit .defaults')"
-Wait-PageState $a "document.querySelector('[name=idle-seconds]').value==='240'"
+Wait-PageState $a "document.querySelector('[name=idle-seconds]').value==='240' && document.querySelector('[name=rate-limit-wait]').value==='8'"
 Wait-PageState $a "document.querySelector('[name=max-requests]').value==='5' && document.querySelector('[name=max-edit-requests]').value==='12'"
 $null = Invoke-Page $a "document.querySelector('.limit .defaults').click()"
-Wait-PageState $a "document.querySelector('[name=output-tokens]')?.value==='128000'"
+Wait-PageState $a "document.querySelector('[name=output-tokens]')?.value==='128000' && document.querySelector('[name=rate-limit-wait]').value==='0'"
 $null = Invoke-Page $a "document.querySelector('.limit').requestSubmit()"
 Wait-PageState $a "!document.querySelector('.limit') && document.querySelector('.budget').innerText.includes('128000')"
 $null = Invoke-Page $a "document.querySelector('.panel header button').click()"

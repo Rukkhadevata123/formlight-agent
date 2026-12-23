@@ -220,18 +220,21 @@ public sealed class AskCommand(HttpClient modelHttp)
             throw new InvalidDataException("No recording for this turn.");
         foreach (var (index, request) in recording.Requests.Index())
         {
-            var step = result.Steps.ElementAtOrDefault(index);
+            var step = result.StepFor(index + 1);
+            var diagnostic = result.Diagnostics?.Requests.ElementAtOrDefault(index);
             output.WriteLine(JsonSerializer.Serialize(new
             {
                 request = index + 1,
                 replay = request.Replay(step),
                 result.Status,
                 result.StopReason,
-                input = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.Input,
+                input = diagnostic?.Input,
                 usage = result.UsageAt(index + 1),
-                transportStarted = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.TransportStarted,
-                accepted = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.BatchAccepted,
-                dispatched = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.Dispatched,
+                transportStarted = diagnostic?.TransportStarted,
+                httpStatus = diagnostic?.HttpStatus,
+                retry = result.Diagnostics?.Retry is { } wait && wait.AfterRequest == index + 1 ? wait : null,
+                accepted = diagnostic?.BatchAccepted,
+                dispatched = diagnostic?.Dispatched,
                 request.Excerpts,
                 request.Events,
                 results = step?.Exchanges.Select(e => e.Result.Status)
@@ -303,7 +306,7 @@ public sealed class AskCommand(HttpClient modelHttp)
                     if (result.CompactContent is not null)
                         error.WriteLine("    Execution revision verified, committed diff matches preview.");
                     var preview = JsonElement.Parse(call.Arguments).GetProperty("preview_id").GetGuid();
-                    var ranges = turn.VisibleDiff(preview, index + 1);
+                    var ranges = turn.VisibleDiff(preview, turn.RequestForStep(index));
                     if (!ranges.IsEmpty)
                     {
                         var spans = string.Join(", ", ranges.Select(s => $"[{s.Start},{s.End})"));
@@ -314,6 +317,8 @@ public sealed class AskCommand(HttpClient modelHttp)
         }
         foreach (var (index, request) in (turn.Diagnostics?.Requests ?? []).Index())
         {
+            if (turn.Diagnostics?.Retry is { } wait && wait.AfterRequest == index + 1)
+                error.WriteLine($"  Request {index + 1}: HTTP 429, waited {wait.WaitedMs} ms. Retry started: {turn.RequestNumber > wait.AfterRequest}.");
             if (request.Interrupted is { } interrupted)
                 error.WriteLine($"  Request {index + 1} stopped in {interrupted.Phase} after {interrupted.ElapsedMs} ms.");
             if (request.Input is not { } input)

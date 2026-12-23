@@ -1,5 +1,6 @@
 using System.ClientModel;
 using System.ClientModel.Primitives;
+using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Formlight.Agent.Core;
@@ -70,13 +71,18 @@ public sealed class ResponsesModelClient : IModelClient
         {
             return await events.MoveNextAsync();
         }
-        catch (ClientResultException error) when (error.Status is 408 or 504)
-        {
-            throw new TimeoutException($"Model service timed out (HTTP {error.Status}).");
-        }
         catch (ClientResultException error)
         {
-            throw new IOException($"Model request failed (HTTP {error.Status}).");
+            if (error.Status is < 400 or > 599)
+                throw new IOException("Model connection interrupted.");
+            TimeSpan? retryAfter = null;
+            if (error.Status == 429 && error.GetRawResponse()?.Headers.TryGetValue("Retry-After", out var value) == true)
+            {
+                // Never shorten an invalid or unbounded server delay to the default.
+                retryAfter = RetryConditionHeaderValue.TryParse(value, out var hint)
+                    ? hint.Delta ?? hint.Date - DateTimeOffset.UtcNow : TimeSpan.MaxValue;
+            }
+            throw new ModelHttpException(error.Status, retryAfter);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -135,6 +141,12 @@ public sealed class ResponsesModelClient : IModelClient
         await foreach (var update in stream.WithCancellation(token))
         {
             published.Observe(update);
+            if (update is StreamingResponseFailedUpdate or StreamingResponseErrorUpdate)
+            {
+                var failed = (update as StreamingResponseFailedUpdate)?.Response;
+                yield return new ResponseFailed(Usage(failed?.Usage), failed is null ? null : published.Report(failed, filtered: true));
+                yield break;
+            }
             if (update is StreamingResponseReasoningTextDeltaUpdate { Delta.Length: > 0 } or
                 StreamingResponseReasoningSummaryTextDeltaUpdate { Delta.Length: > 0 })
             {

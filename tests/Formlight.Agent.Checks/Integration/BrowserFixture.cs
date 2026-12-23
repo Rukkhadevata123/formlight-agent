@@ -22,10 +22,13 @@ internal static class BrowserFixture
         using var stop = new FileSystemWatcher(Environment.CurrentDirectory, "stop-host");
         stop.Created += (_, _) => deadline.Cancel();
         stop.EnableRaisingEvents = true;
+        var refused = 0;
         await AgentServer.RunAsync(["--settings", "settings.json", "--port", port],
             new ResponseFixture
             {
                 Credential = "browser-fixture",
+                Refuse = _ => File.Exists("rate-limit-once") && Interlocked.Exchange(ref refused, 1) == 0
+                    ? new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests) { Content = new StringContent("{}") } : null,
                 DirectoryPage = _ => """{"data":[{"id":"demo-model"},{"id":"alternate","input_modalities":["text","image"],"context_window":1048576,"max_output_tokens":128000}]}""",
                 BeforeResponse = (_, token) => File.Exists("hold-review") ? Task.Delay(Timeout.Infinite, token) : Task.CompletedTask,
                 Respond = Respond

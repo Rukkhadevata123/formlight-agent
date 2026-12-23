@@ -177,6 +177,10 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 
 ### 诊断与录制
 
+模型 SDK 关闭自动重试。[AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 仅在用户启用且符合[限流恢复条件](configuration.md#时间预算)时等待一次。旧请求的计时器先释放，等待期间仍受整轮取消约束。下一次请求用原工具回执和续接状态重新组装，合并被拒请求中的更正与等待期间的追加消息。
+
+诊断和录制按实际尝试编号，`Steps` 只包含已接受的步骤。例如第 2 次请求被限流，第 3 次请求成功，第二个步骤就对应请求 3。用 [TurnResult](../src/Formlight.Agent.Core/Model.cs) 的 `StepFor` 和 `RequestForStep` 核对两者。被拒请求不会生成空步骤，也不会贡献补丁已读范围。没有用量回报时保留缺报状态。
+
 [TurnMeasurements](../src/Formlight.Agent.Core/Loop/TurnMeasurements.cs) 在循环内使用单调时钟测量耗时，生成[请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)。每个输入项的来源和省略范围与 SDK 对象一起构造。[计数器](../src/Formlight.Agent.Models/InputTokenEstimate.cs)按序列化的内容分项估算，加入余量提示时只重新计量末条预算消息的文字。私有续接项参与计数，正文只由适配器在本轮持有。公开回报见 [PublishedReasoning](../src/Formlight.Agent.Models/Responses/PublishedReasoning.cs)。
 
 [运行阶段](../src/Formlight.Agent.Core/RequestActivity.cs)把模型进展、工具参数、流关闭、校验、执行、保存和取消清理分开。阶段变化立即通知，连续同阶段事件按 250 毫秒节流。浏览器本地推进计时。中断时保存阶段和相对耗时，不写入进程内时钟值。请求用量独立于工具校验，拒绝整批时仍计入已回报的用量和价格。

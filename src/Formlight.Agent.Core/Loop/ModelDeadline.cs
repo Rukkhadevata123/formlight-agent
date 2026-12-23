@@ -17,7 +17,7 @@ internal sealed class ModelDeadline : IDisposable
         _turn = turn;
         _silence = TimeSpan.FromSeconds(limits.IdleSeconds);
         _request = new(TimeSpan.FromSeconds(limits.RequestSeconds), clock);
-        _idle = new(_silence, clock);
+        _idle = new(Timeout.InfiniteTimeSpan, clock);
         _linked = CancellationTokenSource.CreateLinkedTokenSource(turn);
         _onRequest = _request.Token.Register(() => Expire(StopReason.RequestTimeout));
         _onIdle = _idle.Token.Register(() => Expire(StopReason.StreamIdle));
@@ -43,11 +43,14 @@ internal sealed class ModelDeadline : IDisposable
 
     internal void Observe(ModelEvent item)
     {
-        if (item is TextDelta { Text.Length: > 0 } or ArgumentsDelta { Fragment.Length: > 0 } or
-            CallStarted or CallCompleted or ReasoningProgress)
-        {
+        if (item is RequestSending || IsProgress(item))
             _idle.CancelAfter(_silence);
-        }
+    }
+
+    internal static bool IsProgress(ModelEvent item)
+    {
+        return item is TextDelta { Text.Length: > 0 } or ArgumentsDelta { Fragment.Length: > 0 } or
+            CallStarted or CallCompleted or ReasoningProgress or ResponseCompleted or ResponseIncomplete or ResponseFailed;
     }
 
     public void Dispose()

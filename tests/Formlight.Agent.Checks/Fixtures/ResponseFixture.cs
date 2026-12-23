@@ -38,6 +38,7 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
     internal Func<JsonElement, string>? Respond { get; init; }
     internal Func<string, string>? DirectoryPage { get; init; }
     internal Func<int, CancellationToken, Task>? BeforeResponse { get; init; }
+    internal Func<int, HttpResponseMessage?>? Refuse { get; init; }
     internal Uri Endpoint { get; init; } = new("https://provider.invalid/api/responses");
     internal string Credential { get; set; } = "dummy-fixture";
     internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
@@ -65,7 +66,7 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
         Expect(StreamingContent is not null || Respond is not null || index < streams.Length, "Unexpected request or retry.");
         if (BeforeResponse is not null)
             await BeforeResponse(index, token);
-        return new HttpResponseMessage(Status)
+        return Refuse?.Invoke(index) ?? new HttpResponseMessage(Status)
         {
             Content = StreamingContent?.Invoke() ?? new StringContent(Respond?.Invoke(payload) ?? streams[index], Encoding.UTF8,
                 Status == HttpStatusCode.OK ? "text/event-stream" : "application/json")

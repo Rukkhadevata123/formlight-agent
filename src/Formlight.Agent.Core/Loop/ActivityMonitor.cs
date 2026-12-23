@@ -26,6 +26,7 @@ internal sealed class ActivityMonitor(TimeProvider clock, int limit, Action<Requ
     {
         lock (_gate)
         {
+            _stopped = null;
             _lastEvent = null;
             _published = clock.GetTimestamp();
             _latest = new(number, limit, RequestPhase.Preparing, _published, null, clock);

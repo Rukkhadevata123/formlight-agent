@@ -1,5 +1,14 @@
 <article class="turn" data-turn="@Record.TurnId">
     <div class="user-message">@Record.Prompt</div>
+    @if (!Record.AttachmentLabels.IsEmpty)
+    {
+        <div class="sent-attachments" aria-label="本轮附件">
+            @foreach (var label in Record.AttachmentLabels)
+            {
+                <small>@label</small>
+            }
+        </div>
+    }
     <div class="byline"><img src="mark.svg" alt="" /><strong>Formlight</strong>
         <button class="request-link" title="查看请求诊断 · @Record.Model" @onclick="() => Inspect.InvokeAsync(Record.TurnId)">
             <span>@Details.Model</span>

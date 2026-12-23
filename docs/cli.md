@@ -24,6 +24,16 @@ CLI 返回 `0` 表示这一轮收到了完整回答。测试失败时模型也�
 
 [运行偏好](configuration.md#运行偏好)与 Web 共用。CLI 在标准错误中列出用户和工作区覆盖及预算调整。用 `history` 查看每一轮的 `settings`，其中 `name`、`value`、`source` 和可选的 `adjustment` 分别给出字段、生效值、来源和调整原因。历史只记录是否有额外的摘要要求。
 
+## 附加文件与图片
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --file "src/应用 入口.cs:12-20" --file README.md --image /path/to/screen.png "对照截图核对启动代码。"
+```
+
+`ask` 和 `edit` 支持重复传入这些选项。每轮最多 6 段文件、3 张图片。`--file` 使用目标工作区的相对路径，支持全文、单行 `:12` 或行范围 `:12-20`。超出可读范围时整条请求会被拒绝。即使通过 MiniMcp 工作，`--image` 也从运行 CLI 的本机读取，路径相对于进程当前目录或使用绝对路径。CLI 发送原始 PNG，请自行检查图片内容和元数据。每张图最多 4 MiB、单边 4,096 像素、1,200 万像素，模型必须声明 `text,image`。
+
+标准错误列出本轮附件说明。可以用 `history` 查看 `attachmentLabels`。续接时如需原图或代码片段，请重新传入相应选项。
+
 ## 查询目录与使用预设
 
 ```sh

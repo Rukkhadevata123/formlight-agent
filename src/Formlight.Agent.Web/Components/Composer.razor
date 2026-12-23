@@ -18,6 +18,35 @@
     {
         <label class="warning"><input type="checkbox" @bind="Confirmed" />上次调用的结果未知。我已核实文件和操作记录，可以继续。</label>
     }
+    @if (!Attachments.IsEmpty)
+    {
+        <div class="attachments" aria-label="本轮附件">
+            @foreach (var item in Attachments.Files)
+            {
+                <button title="@item.Label" aria-label="移除 @item.Label" @onclick="() => Remove(item)" disabled="@Busy">
+                    <Icon Name="file"/><span>@item.Label</span><Icon Name="close"/>
+                </button>
+            }
+            @foreach (var (index, image) in Attachments.Images.Index())
+            {
+                <button title="移除图片" aria-label="移除图片 @image.Input.Description" @onclick="() => Remove(image)" disabled="@Busy">
+                    <img src="@image.Thumbnail" alt="预览"/><span>图 @(index + 1) · @image.Input.Description</span><Icon Name="close"/>
+                </button>
+            }
+        </div>
+        <small class="attachment-note">@Choice?.DisplayName · @ImageCapability · 仅随本轮发送</small>
+    }
+    @if (_uploading) { <small role="status">正在准备图片…</small> }
+    @if ((_attachmentError ?? Blocked) is { } problem)
+    {
+        <div class="attachment-error" role="alert">@problem
+            @if (_attachmentError is not null)
+            {
+                <button aria-label="关闭附件提示" @onclick="() => _attachmentError = null"><Icon Name="close"/></button>
+            }
+        </div>
+    }
+    <InputFile hidden class="image-input" multiple accept="image/png,image/jpeg,image/webp" OnChange="LoadImages" disabled="@Busy" />
     <textarea rows="2" maxlength="@AgentDesk.MaxPromptCharacters" aria-label="消息" placeholder="@Placeholder" @bind="Prompt" @bind:event="oninput"></textarea>
     @if (Compact)
     {
@@ -41,6 +70,17 @@
     <div class="toolbar">
         @if (Active is null)
         {
+            <button class="icon-button attach" popovertarget="attach-menu" aria-label="添加附件" title="引用文件或添加图片" disabled="@Busy">
+                <Icon Name="add"/>
+            </button>
+            <div id="attach-menu" class="choice-menu" popover="auto" role="menu" aria-label="添加附件">
+                <button class="attach-file" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem" @onclick="() => _picking = true">
+                    <span><strong>引用项目文件</strong><small>全文、行范围或选中文字</small></span><span>@@</span>
+                </button>
+                <button class="attach-image" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem">
+                    <span><strong>添加图片</strong><small>@ImageCapability · 可粘贴或拖入</small></span><Icon Name="image"/>
+                </button>
+            </div>
             <div class="modes">
                 <button aria-pressed="@(!_editing ? "true" : "false")" @onclick="() => _editing = false"><Icon Name="chat" />问答</button>
                 <button aria-pressed="@(_editing ? "true" : "false")" @onclick="() => _editing = true"><Icon Name="edit" />编辑</button>
@@ -85,6 +125,10 @@
                 aria-label="发送" title="@(_queue ? "排到下一轮 (Enter)" : "发送 (Enter)")" @onclick="() => Send(_queue)"><Icon Name="play" /></button>
     </div>
 </div>
+@if (_picking)
+{
+    <SourcePanel ProjectId="@DraftKey.Project" Closed="() => _picking = false" Selected="AddSource"/>
+}
 @if (Empty)
 {
     <div class="suggestions">
@@ -107,7 +151,7 @@
     [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
     [Parameter] public EventCallback<Message> Submitted { get; set; }
 
-    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue, bool Record);
+    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue, bool Record, TurnInputs Inputs);
     private bool _record;
     private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
     private ProviderChoice? _previous;
@@ -119,7 +163,7 @@
     private bool _editing, _sending, _queue;
     private int Remaining => RemainingFor(_queue);
     private bool Compact => ContextCheckpoint.Focus(Prompt) is not null;
-    private bool Disabled => _sending || Active?.Cancelling == true || (Review && !Confirmed) ||
+    private bool Disabled => Busy || Blocked is not null || _attachmentError is not null || Active?.Cancelling == true || (Review && !Confirmed) ||
         string.IsNullOrWhiteSpace(Prompt) || Compact && DraftKey.Conversation is null;
     private string Placeholder => Active is not null ?
         _queue ? "本轮完成后发送，沿用当前模式和模型…" :
@@ -176,7 +220,7 @@
         try
         {
             await Submitted.InvokeAsync(new Message(Prompt.Trim(), _editing, Confirmed, Active?.Turn.TurnId,
-                _effort.Length == 0 ? null : _effort, queue, _record && Active is null));
+                _effort.Length == 0 ? null : _effort, queue, _record && Active is null, Attachments.Inputs));
             _record = false;
             if (Prompt.Length == 0)
                 _queue = false;

@@ -14,10 +14,50 @@
         }
     }
 
+    // Only bind literal file-like text after streaming stops. The server validates the exact path on click.
+    function citations(prose) {
+        const inline = /^(?:(?:[\p{L}\p{N}_ .+-]+\/)*[\p{L}\p{N}_ .+-]+\.[a-z][a-z0-9+_-]{0,15}|[^\\:*?"<>|\r\n]+(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?))$/u;
+        const plain = /(?<![\p{L}\p{N}_.:/\\-])(?:[\p{L}\p{N}_.+-]+\/)*[\p{L}\p{N}_.+-]+\.[a-zA-Z0-9]+(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)(?![\w/-])/gu;
+        const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (!node.parentElement.closest('pre,a,button')) nodes.push(node);
+        }
+        let remaining = 150;
+        for (const node of nodes) {
+            const text = node.data;
+            const code = node.parentElement.matches('code');
+            if (code && (text.length > 1024 || !inline.test(text))) continue;
+            let start = 0;
+            const result = document.createDocumentFragment();
+            for (const match of code ? [{index: 0, 0: text}] : text.matchAll(plain)) {
+                const path = match[0];
+                if (path.startsWith('/') || path.split('/').includes('..')) continue;
+                const link = document.createElement('button');
+                link.type = 'button';
+                link.dataset.source = path;
+                link.textContent = path;
+                link.title = '查看当前源码';
+                result.append(text.slice(start, match.index), link);
+                start = match.index + path.length;
+                if (--remaining === 0) break;
+            }
+            if (start) {
+                result.append(text.slice(start));
+                node.replaceWith(result);
+            }
+            if (!remaining) return;
+        }
+    }
+
     customElements.define('formlight-prose', class extends HTMLElement {
         connectedCallback() {
             // Let Blazor finish inserting this one message before scanning its code blocks.
-            queueMicrotask(() => this.querySelectorAll('pre > code[data-language]').forEach(highlight));
+            queueMicrotask(() => {
+                this.querySelectorAll('pre > code[data-language]').forEach(highlight);
+                citations(this);
+            });
         }
     });
 })();

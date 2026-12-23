@@ -10,6 +10,8 @@ internal sealed class WorkspaceSlot(WorkspaceCatalog catalog)
     private LocalWorkspaceHost? _host;
     private int _users;
 
+    internal ProjectWorkspace Workspace => catalog.GetWorkspace(catalog.Targets.Single().Key);
+
     internal bool InUse => Volatile.Read(ref _users) > 0;
 
     internal async Task<Lease> AcquireAsync(CancellationToken token)

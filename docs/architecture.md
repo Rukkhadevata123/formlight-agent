@@ -26,6 +26,12 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 [HarnessSettings](../src/Formlight.Agent.Models/HarnessSettings.cs) 逐项选取来源并按模型能力限制预算。每轮在读取历史前生成 [HarnessPolicy](../src/Formlight.Agent.Core/HarnessPolicy.cs)。历史整理、规则与技能加载、循环停止条件和模型请求共用这份快照。下一轮重新取值。现有预设与本轮思考强度仍按各自作用域解析。历史里的 `settings` 只保存可以展示的生效值与说明，额外的摘要提示词只随摘要请求发送。
 
+### 附件如何进入本轮
+
+[文件引用](../src/Formlight.Agent.Hosting/SourceReference.cs)和工具结果分页共用[路径与行范围检查](../src/Formlight.Agent.Tools/WorkspaceText.cs)。网页搜索只枚举文件名，预览和提交都通过工作会话读取。提交前比较工作区绑定、预览内容、行范围和本机修改时间。片段按浏览器的 LF 换行和 UTF-16 偏移截取。CLI 的显式路径在本轮开始前读取一次。
+
+[TurnInputs](../src/Formlight.Agent.Hosting/TurnInputs.cs) 在创建历史记录前核对附件及图片能力。文件作为带来源的文本发送，图片通过 SDK 的 `input_image` 发送。正常续接保留原项，独立压缩跳过附件，恢复和末次总结重新加入本轮快照。历史及录制只保存说明和估算，不保存原始附件。选择附件不会额外授权模型访问图片或其他文件。
+
 ### 指令如何进入本轮
 
 两个入口通过 [AgentRun.CreateAsync](../src/Formlight.Agent.Hosting/AgentRun.cs) 核对工作区和历史绑定，再由 [TurnGuidance](../src/Formlight.Agent.Hosting/TurnGuidance.cs) 读取规则并建立本轮索引。项目文本不会被解析成宿主设置。规则与索引使用带来源的用户消息，内置指令独立保存。每次重新组装输入都沿用本轮的同一份规则。独立压缩请求不加载这些规则和技能结果。

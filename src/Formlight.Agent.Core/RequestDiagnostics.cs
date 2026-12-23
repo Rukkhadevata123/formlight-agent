@@ -27,7 +27,11 @@ public enum InputSource
     /// <summary>Opaque provider state.</summary>
     Private,
     /// <summary>Transient per-request progress and budget.</summary>
-    Budget
+    Budget,
+    /// <summary>User-selected source text.</summary>
+    Source,
+    /// <summary>Image input, accounted for by dimensions.</summary>
+    Image
 }
 
 /// <summary>One measured input item, including its envelope and any known omissions.</summary>

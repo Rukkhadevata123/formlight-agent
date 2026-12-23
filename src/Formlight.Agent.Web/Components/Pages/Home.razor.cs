@@ -18,7 +18,7 @@ public partial class Home
     private ConversationSummary? _thread;
     private ActiveView? _active;
     private ProviderChoice[] _providers = [];
-    private string? _selected, _error;
+    private string? _selected, _error, _citation;
     private string _project = "";
     private TurnDetails[] _history = [];
     private TurnDetails? _running;
@@ -103,6 +103,7 @@ public partial class Home
             _selection = Checkout;
             _choosing = _settings = _preferences = false;
             _inspected = null;
+            _citation = null;
             _selected = _thread?.Model
                 ?? _providers.FirstOrDefault(p => p.IsDefault)?.Label;
         }
@@ -175,7 +176,7 @@ public partial class Home
         try
         {
             Desk.Delete(item);
-            Drafts[(item.Project, item.Id)] = "";
+            Drafts.Clear((item.Project, item.Id));
             if (ConversationId == item.Id)
                 Navigation.NavigateTo("/", replace: true);
             else
@@ -245,7 +246,8 @@ public partial class Home
             var choice = _providers.SingleOrDefault(p => p.Label == _selected)
                 ?? throw new InvalidDataException("模型已失效，请重新选择。");
             var id = await Desk.StartAsync(new(message.Prompt, _project, choice, message.Editing,
-                ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record));
+                ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record, message.Inputs));
+            Drafts.Save(key, DraftAttachments.Empty);
             if (Drafts[key].Trim() == message.Prompt)
                 Drafts[key] = "";
             if (_leaving.IsCancellationRequested || key != (_project, ConversationId))

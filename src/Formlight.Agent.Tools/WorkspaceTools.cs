@@ -122,22 +122,8 @@ public static partial class WorkspaceTools
 
     private static void ValidatePath(string path)
     {
-        // Validate the same syntax regardless of the host OS. The execution
-        // service still owns filesystem access checks, including private files.
-        if (string.IsNullOrWhiteSpace(path) || path.Length > 1024 || path.StartsWith('/') ||
-            path.AsSpan().ContainsAny('\0', '\\', ':'))
-        {
-            throw new JsonException("Expected a relative path up to 1024 characters with / separators.");
-        }
-        var depth = 0;
-        foreach (var part in path.Split('/'))
-        {
-            if (part is "" or ".")
-                continue;
-            depth += part == ".." ? -1 : 1;
-            if (depth < 0)
-                throw new JsonException("Path escapes the workspace.");
-        }
+        if (WorkspaceText.PathError(path) is { } error)
+            throw new JsonException(error);
     }
 
     private sealed class ReadFileTool(Func<string, int, int?, CancellationToken, Task<ToolResult>> read) : IAgentTool
@@ -149,7 +135,7 @@ public static partial class WorkspaceTools
         {
             var input = arguments.Deserialize<ReadArguments>(Arguments)!;
             ValidatePath(input.Path);
-            return input.StartLine < 1 || input.EndLine < input.StartLine
+            return !WorkspaceText.ValidLines(input.StartLine, input.EndLine)
                 ? throw new JsonException("Expected positive line numbers with end_line >= start_line.")
                 : (_, token) => read(input.Path, input.StartLine, input.EndLine, token);
         }

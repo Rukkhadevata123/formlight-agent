@@ -38,6 +38,7 @@
         {
             @if (ConversationId.HasValue)
             {
+                <input type="hidden" class="source-target" @onchange="e => _citation = e.Value?.ToString()" />
                 <div class="scroll" data-thread="@ConversationId">
                     <div class="transcript">
                         @if (_history.FirstOrDefault()?.Record.Sequence > 1)
@@ -101,6 +102,10 @@
         {
             <RequestPanel Details="shown" Closed="() => _inspected = null" />
         }
+    }
+    @if (_citation is not null && Checkout is not null)
+    {
+        <SourcePanel @key="(_project, _citation)" ProjectId="@_project" Citation="@_citation" Closed="() => _citation = null" />
     }
     @if (_choosing)
     {

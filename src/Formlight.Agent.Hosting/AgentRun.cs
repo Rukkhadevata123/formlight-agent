@@ -7,7 +7,7 @@ namespace Formlight.Agent.Hosting;
 /// <summary>A model selection and the exact conversation revision admitted by the caller.</summary>
 public sealed record TurnRequest(string Prompt, bool Editing, ProviderChoice Provider, Guid? ConversationId,
     Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false, string? Effort = null, bool FromQueue = false,
-    bool Record = false);
+    bool Record = false, TurnInputs? Inputs = null);
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
 public sealed class AgentRun : IDisposable
@@ -26,11 +26,12 @@ public sealed class AgentRun : IDisposable
         Func<TurnRecord, OutputRedactor, JobTools>? bindJobs = null)
     {
         token.ThrowIfCancellationRequested();
+        var attachments = request.Inputs is null ? [] : await request.Inputs.ResolveAsync(request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
             .Resolve(request.Provider, request.Editing, request.Effort);
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
             request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
-            request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy);
+            request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)]);
         try
         {
             var guidance = new TurnGuidance(providers, session, provider.Redact, policy);
@@ -41,7 +42,8 @@ public sealed class AgentRun : IDisposable
             var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader);
             var loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, request.Provider.Timeouts, record: request.Record)
             {
-                Guidance = [.. guidance.Items]
+                Guidance = [.. guidance.Items],
+                Attachments = attachments
             };
             return new AgentRun(turn, loop);
         }

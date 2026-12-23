@@ -4,7 +4,8 @@ const openers = new WeakMap();
 export function focusPanel(panel) {
     if (!panel || panel.inert) return;
     openers.set(panel, document.activeElement);
-    if (!panel.contains(document.activeElement)) panel.focus({preventScroll: true});
+    if (!panel.contains(document.activeElement))
+        (panel.querySelector('.source-path') || panel).focus({preventScroll: true});
 }
 
 export async function exitPanel(panel) {
@@ -27,6 +28,10 @@ export async function exitPanel(panel) {
         }
     }
     if (opener?.isConnected) opener.focus({preventScroll: true});
+}
+
+export function selection(text) {
+    return text && [text.selectionStart, text.selectionEnd];
 }
 
 export function readFields() {

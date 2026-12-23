@@ -63,6 +63,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `ResponsesBounds` | 大文本、超预算请求和续接项的本地估算、取消信号与 HTTPS 端点 |
 | `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 不重试 |
 | `IncompleteAnswer` | 截断时保留正文、原因和用量，工具不执行，服务不重试 |
+| [SourceBoundaries、AttachmentAdmission、AttachmentRequests、AttachmentCompaction](../tests/Formlight.Agent.Checks/AttachmentChecks.cs) | 中文与空格路径、重名、越界、文件替换和错误工作区，图片大小与模型能力，Web 和 CLI 的实际 SDK 请求、压缩、录制与跨轮隔离 |
 | `Markdown` | 每个前缀均可渲染，原始 HTML、图片和危险链接不能成为活动内容 |
 | `SharedCatalog` | 在两个提供方之间切换，核对加密推理项、调用 ID、凭据轮换与默认项 |
 
@@ -166,6 +167,8 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 [浏览器脚本](../eng/check-browser.ps1)从未登记目录的 Web 开始，覆盖同名目录切换、独立草稿、构建期间另开对话、两页重连后的日志与产物。脚本还检查桌面与窄屏下的几何报告、补丁差异、单轮思考设置和新对话的默认选择。截图可能含临时目录、用户名和命令，分享前先逐张核对。
 
 [请求回放](../tests/Formlight.Agent.Checks/ResponsesChecks.cs)覆盖 SDK 请求参数与回报不同、公开摘要、私有续接项、缓存、缺失用量和中断。浏览器回放还覆盖菜单定位、弹窗关闭动画、字段排序、保存后重载以及窄屏下的请求明细。
+
+附件用例在重名文件中选择带空格的中文路径和行号，检查选中文字、超大图片提示、粘贴和拖入、切换模型以及窄屏下的源码跳转。模拟端点检查实际图片项和引用范围。
 
 撤回用例把四个字和两个换行接到 8,190 个字符的草稿后，核对超限提示、禁用发送和删减后恢复。代码框用例在桌面和手机上比较代码框与输入框的左右边缘，检查截断后的 C++、C# 高亮、未知语言、框内横向滚动、明暗配色以及复制原文。截图时会将正文中的临时测试目录替换为示例路径。
 

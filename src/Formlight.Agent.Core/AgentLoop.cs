@@ -18,6 +18,9 @@ public sealed class AgentLoop
     /// <summary>Guidance selected before the first request. Never imported from conversation history.</summary>
     public ImmutableArray<GuidanceItem> Guidance { get; init; } = [];
 
+    /// <summary>Validated at admission and discarded with this loop.</summary>
+    public ImmutableArray<TurnAttachment> Attachments { get; init; } = [];
+
     /// <summary>Observe the active request. A null fragment signals a new checkpoint, replacing temporary text.</summary>
     public event Action<int, string?>? Progress;
 
@@ -119,6 +122,7 @@ public sealed class AgentLoop
                 Context = turn?.Context ?? ConversationContext.Empty,
                 Policy = turn?.Policy ?? HarnessPolicy.Default,
                 Guidance = Guidance,
+                Attachments = Attachments,
                 Instructions = instructions,
                 Record = _record,
                 RemainingSeconds = Math.Max(0, _limits.TurnSeconds - (int)_clock.GetElapsedTime(turnStarted).TotalSeconds),

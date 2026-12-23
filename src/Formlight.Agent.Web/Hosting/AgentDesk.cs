@@ -15,7 +15,7 @@ public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, s
 public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer);
 
 internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
-    Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false);
+    Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false, TurnInputs? Inputs = null);
 
 // One host owns the workspaces and running turns. Blazor circuits own only their subscriptions.
 internal sealed class AgentDesk : IAsyncDisposable
@@ -272,7 +272,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                     throw new InvalidDataException("目录或 Git 状态已改变，请重新选择工作区。");
                 var request = new TurnRequest(input.Prompt, input.Editing, input.Provider, input.ConversationId,
                     input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
-                    Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record);
+                    Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs);
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
                     (turn, filter) => Jobs.Bind(turn, filter, lease));
                 var entry = Describe(agent.Turn.Snapshot, true);

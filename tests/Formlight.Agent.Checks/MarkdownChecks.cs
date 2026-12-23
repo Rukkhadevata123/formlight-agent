@@ -42,6 +42,10 @@ internal static class MarkdownChecks
         Expect(html.Split("href=").Length == 2 && !html.Contains("<img", StringComparison.OrdinalIgnoreCase)
             && !html.Contains("<script", StringComparison.OrdinalIgnoreCase) &&
             !html.Contains("example.org/track", StringComparison.Ordinal), $"Active untrusted markup: {html}");
+        var cited = AnswerMarkdown.Render("[entry](src/hello%20world.cs#L2-L3) [outside](../private.txt:1) [root](/etc/sample.txt:1)");
+        Expect(cited.Split("data-source=").Length == 2 && cited.Contains("src/hello world.cs#L2-L3", StringComparison.Ordinal) &&
+            !cited.Contains("private.txt", StringComparison.Ordinal) && !cited.Contains("/etc/", StringComparison.Ordinal),
+            "Local citations must be relative and stay on the page.");
         for (var i = 1; i < source.Length; i++)
             _ = AnswerMarkdown.Render(source[..i]);
         return Task.CompletedTask;

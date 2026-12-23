@@ -21,7 +21,7 @@ internal static class BrowserFixture
             new ResponseFixture
             {
                 Credential = "browser-fixture",
-                DirectoryPage = _ => """{"data":[{"id":"demo-model"},{"id":"alternate","context_window":1048576,"max_output_tokens":128000}]}""",
+                DirectoryPage = _ => """{"data":[{"id":"demo-model"},{"id":"alternate","input_modalities":["text","image"],"context_window":1048576,"max_output_tokens":128000}]}""",
                 Respond = Respond
             }, deadline.Token);
     }
@@ -35,6 +35,14 @@ internal static class BrowserFixture
             return !body.TryGetProperty("tools", out _) && input.GetRawText().Contains("keep guide.txt", StringComparison.Ordinal)
                 ? Answer("已核对 `guide.txt`，入口在 `Program.cs`。后续仍需运行验证。")
                 : throw new InvalidOperationException("Missing compaction focus or unexpected tools.");
+        }
+        if (input.GetRawText().Contains("attachment-check", StringComparison.Ordinal))
+        {
+            var text = input.GetRawText();
+            ReplayFixture.Expect(text.Contains("MyApp.Run()", StringComparison.Ordinal) &&
+                !text.Contains("using Demo", StringComparison.Ordinal) && !text.Contains("MyApp.Run();", StringComparison.Ordinal) &&
+                text.Contains("data:image/png;base64,", StringComparison.Ordinal), "Missing image or wrong file selection.");
+            return Answer("入口在 `示例 源码/应用.cs:2-3`。另见 [启动位置](示例%20源码/应用.cs#L2) 和 guide.txt:1。");
         }
         if (input.GetRawText().Contains("skill-check", StringComparison.Ordinal))
         {

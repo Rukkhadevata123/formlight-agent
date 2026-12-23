@@ -1,0 +1,161 @@
+@using Formlight.Execution
+@inject AgentDesk Desk
+@inject DeskInterop Browser
+@implements IDisposable
+
+<DeskPanel @ref="_panel" Title="@(Picking ? "引用项目文件" : "查看源码")" Css="source-panel" Closed="Closed">
+    <p class="source-root"><Icon Name="folder" />@Project.Name · @(Picking ? "当前工作区" : "磁盘上的当前版本")</p>
+    @if (Picking)
+    {
+        <div class="source-query">
+            <input class="source-path" placeholder="搜索文件，或输入 src/main.cs:12-20" aria-label="文件路径和行范围"
+                   autocomplete="off" spellcheck="false" maxlength="1048" @bind="Query" @bind:event="oninput" @onkeydown="KeyDown" />
+            <button class="preview-path" disabled="@(_busy || Query.Length == 0)" @onclick="() => Preview(Query)">预览</button>
+        </div>
+        @if (!_busy && _preview is null)
+        {
+            <div class="source-list">
+                @foreach (var path in Matches())
+                {
+                    <button @key="path" @onclick="() => Choose(path)"><Icon Name="file"/><span>@path</span></button>
+                }
+            </div>
+            <small>@(_limited ? "仅搜索前 25,000 个目录项。" : "")找不到文件时，可直接输入相对路径。</small>
+        }
+    }
+    @if (_error is not null) { <p role="alert">@_error</p> }
+    @if (_busy) { <p role="status">正在读取…</p> }
+    @if (_preview is { } preview)
+    {
+        var file = preview.File;
+        <div class="source-heading">
+            <strong>@file.Path</strong><small>第 @preview.Location.Start–@(preview.Location.End ?? file.EndLine) 行 · 共 @file.TotalLines 行</small>
+        </div>
+        @if (Picking)
+        {
+            <textarea class="source-text" @ref="_text" readonly spellcheck="false" wrap="off" aria-label="文件预览">@preview.Text</textarea>
+            <small>可在路径末尾加 :起始行-结束行，或直接选中预览中的文字。</small>
+        }
+        else
+        {
+            <pre class="source-lines">@foreach (var (index, line) in (preview.Text.EndsWith('\n') ? preview.Text[..^1] : preview.Text).Split('\n').Index())
+                {
+                    var number = file.StartLine + index;
+                    var cited = preview.Location.End is { } end && number >= preview.Location.Start && number <= end;
+                    <span data-line="@number" class="@(cited ? "cited" : null)">@line</span>
+                }</pre>
+        }
+        @if (file.Truncated) { <p class="accent">只显示前 16,000 个字符以内的内容。@(Picking ? "请缩小行范围或选取片段。" : "")</p> }
+        @if (Picking)
+        {
+            <footer>
+                <button class="source-selection" @onclick="() => Attach(true)">仅引用选中文字</button>
+                <button class="primary" disabled="@file.Truncated" @onclick="() => Attach(false)">引用@(preview.Location.End is null ? "全文" : "所选行")</button>
+            </footer>
+        }
+    }
+</DeskPanel>
+
+@code {
+    [Parameter, EditorRequired] public string ProjectId { get; set; } = "";
+    [Parameter] public string? Citation { get; set; }
+    [Parameter] public EventCallback<SourceSelection> Selected { get; set; }
+    [Parameter, EditorRequired] public EventCallback Closed { get; set; }
+
+    private readonly CancellationTokenSource _stop = new();
+    private DeskPanel _panel = default!;
+    private ElementReference _text;
+    private Checkout Project { get; set; } = default!;
+    private bool Picking => Citation is null;
+    private bool _limited, _busy;
+    private List<string> _paths = [];
+    private SourcePreview? _preview;
+    private string? _error;
+    private string _query = "";
+    private string Query
+    {
+        get => _query;
+        set { _query = value; _preview = null; _error = null; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Project = Desk.Options.Workspaces.Find(ProjectId)!;
+        if (Citation is not null)
+        {
+            await Preview(Citation);
+            return;
+        }
+        var paths = Desk.Providers.ProtectedPaths();
+        var token = _stop.Token;
+        try { (_paths, _limited) = await Task.Run(() => WorkspaceFiles.Discover(Project, paths, token), token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception e) when (e is WorkspaceException or IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _error = "无法列出项目文件，请核对当前工作区。";
+        }
+    }
+
+    private IEnumerable<string> Matches()
+    {
+        var search = Query.Split(':', 2)[0].Trim();
+        return _paths.Where(p => p.Contains(search, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(p => Path.GetFileName(p).StartsWith(search, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(p => p.Length).Take(30);
+    }
+
+    private Task KeyDown(KeyboardEventArgs args)
+    {
+        return args.Key == "Enter" && !_busy && Query.Length > 0 ? Preview(Query) : Task.CompletedTask;
+    }
+
+    private Task Choose(string path)
+    {
+        var colon = Query.IndexOf(':');
+        Query = colon < 0 ? path : path + Query[colon..];
+        return Preview(Query);
+    }
+
+    private async Task Preview(string path)
+    {
+        _busy = true;
+        _error = null;
+        _preview = null;
+        var token = _stop.Token;
+        try
+        {
+            var file = await WorkspaceFiles.ReadAsync(Project, SourceReference.Parse(path.Trim()), token, showContext: !Picking);
+            if (!Picking || path == Query)
+                _preview = file;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (InvalidDataException e) { _error = e.Message; }
+        catch (Exception e) when (e is WorkspaceException or IOException or UnauthorizedAccessException or WorkspaceBusyException)
+        {
+            _error = "暂时无法打开文件，请检查工作区是否可用。";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task Attach(bool snippet)
+    {
+        if (_preview is not { } current)
+            return;
+        try
+        {
+            var range = snippet ? await Browser.SelectionAsync(_text) : null;
+            if (snippet && range is not [_, _])
+                return;
+            var selection = snippet ? current.Select(range![0], range[1]) : current.Select();
+            if (current == _preview && await _panel.ExitAsync())
+                await Selected.InvokeAsync(selection);
+        }
+        catch (InvalidDataException e) { _error = e.Message; }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

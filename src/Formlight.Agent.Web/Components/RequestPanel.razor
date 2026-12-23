@@ -155,6 +155,8 @@
         InputSource.Tools => "工具定义",
         InputSource.Project => "指令与技能目录",
         InputSource.Prompt => "当前问题",
+        InputSource.Source => "文件引用",
+        InputSource.Image => "图片",
         InputSource.Correction => "本轮更正",
         InputSource.History => "历史摘要",
         InputSource.Evidence => "工具证据",
@@ -165,13 +167,14 @@
 
     private static (string Name, int Count, string Color)[] Breakdown(RequestPrepared b)
     {
-        string[] colors = ["var(--hot)", "#9474bf", "#838891", "#c38a38", "#5688ad", "#3c9c85", "#c87792", "#6b9fab", "#988879", "#6880cf"];
+        string[] colors = ["var(--hot)", "#9474bf", "#838891", "#c38a38", "#5688ad", "#3c9c85", "#c87792", "#6b9fab", "#988879", "#6880cf", "#498674", "#a77cbe"];
         if (b.Parts.IsEmpty)
         {
             return [("工具结果", b.ToolOutputs, colors[0]), ("消息与续接", b.Messages, colors[1]),
                 ("指令", b.Instructions, colors[2]), ("工具定义", b.Tools, colors[3])];
         }
-        return [.. Enum.GetValues<InputSource>().Select(source =>
+        return [.. Enum.GetValues<InputSource>().Where(s => s is not (InputSource.Source or InputSource.Image) ||
+            b.Parts.Any(p => p.Source == s)).Select(source =>
             (Label(source), b.Parts.Where(p => p.Source == source).Sum(p => p.Tokens), colors[(int)source]))];
     }
 }

@@ -1,3 +1,4 @@
+using Formlight.Agent.Hosting;
 using Markdig;
 using Markdig.Renderers.Html;
 using Markdig.Syntax;
@@ -18,6 +19,12 @@ internal static class AnswerMarkdown
         var document = Markdown.Parse(text, Pipeline);
         foreach (var link in document.Descendants<LinkInline>().ToArray())
         {
+            if (!link.IsImage && link.GetDynamicUrl is null && LocalSource(link.Url) is { } location)
+            {
+                link.Url = "#";
+                link.GetAttributes().AddProperty("data-source", location);
+                continue;
+            }
             if (link.IsImage || link.GetDynamicUrl is not null || !SafeLink(link.Url))
             {
                 // Keep the label, but never fetch a model-provided resource or navigate inside the app.
@@ -61,6 +68,19 @@ internal static class AnswerMarkdown
         // Raw HTML is disabled above. Only decorate fenced and indented blocks created by Markdig.
         return document.ToHtml(Pipeline).Replace("<pre><code",
             """<pre><button class="copy-code" aria-label="复制代码"></button><code""", StringComparison.Ordinal);
+    }
+
+    private static string? LocalSource(string? url)
+    {
+        if (url is not { Length: > 0 and <= 3072 } || url.Contains('?') || url.StartsWith('#'))
+            return null;
+        try
+        {
+            var value = Uri.UnescapeDataString(url);
+            var source = SourceReference.Parse(value);
+            return source.End.HasValue || Path.HasExtension(source.Path) ? value : null;
+        }
+        catch (InvalidDataException) { return null; }
     }
 
     private static bool SafeLink(string? value)

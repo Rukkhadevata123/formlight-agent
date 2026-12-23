@@ -64,6 +64,10 @@ if (args.Length != 0)
 (string Name, Func<Task> Run)[] checks =
 [
     (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
+    (nameof(AttachmentChecks.SourceBoundaries), AttachmentChecks.SourceBoundaries),
+    (nameof(AttachmentChecks.AttachmentAdmission), AttachmentChecks.AttachmentAdmission),
+    (nameof(AttachmentChecks.AttachmentRequests), AttachmentChecks.AttachmentRequests),
+    (nameof(AttachmentChecks.AttachmentCompaction), AttachmentChecks.AttachmentCompaction),
     (nameof(ProviderChecks.SharedCatalog), ProviderChecks.SharedCatalog),
     (nameof(HarnessChecks.HarnessLayers), HarnessChecks.HarnessLayers),
     (nameof(HarnessChecks.HarnessAdmission), HarnessChecks.HarnessAdmission),

@@ -12,6 +12,16 @@ public interface IModelClient
 /// <summary>One bounded instruction file or skill index fixed for a turn.</summary>
 public sealed record GuidanceItem(string Origin, string Text, string? Note = null);
 
+/// <summary>Transient user-provided evidence. Only the display labels enter the conversation record.</summary>
+public abstract record TurnAttachment(string Label)
+{
+    /// <summary>A verified workspace selection, including the exact path and range in its label.</summary>
+    public sealed record Source(string Label, string Text) : TurnAttachment(Label);
+
+    /// <summary>One PNG and the visual input allowance used by the local estimator.</summary>
+    public sealed record Image(string Label, ReadOnlyMemory<byte> Png, int EstimatedTokens) : TurnAttachment(Label);
+}
+
 /// <summary>One model request. RemainingRequests counts further requests available after this one.</summary>
 public sealed record ModelRequest(
     int Number, string Prompt, ImmutableArray<ToolDefinition> Tools, ImmutableArray<AgentStep> History,
@@ -25,6 +35,9 @@ public sealed record ModelRequest(
 
     /// <summary>Conventions and skill discovery supplied by the host, separate from the task.</summary>
     public ImmutableArray<GuidanceItem> Guidance { get; init; } = [];
+
+    /// <summary>Resent only within this turn. Excluded from compaction and recording.</summary>
+    public ImmutableArray<TurnAttachment> Attachments { get; init; } = [];
 
     /// <summary>Host instructions received during this turn, ordered by delivery request.</summary>
     public ImmutableArray<TurnInstruction> Instructions { get; init; } = [];

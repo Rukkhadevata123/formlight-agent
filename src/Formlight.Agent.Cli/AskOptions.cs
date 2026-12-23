@@ -1,3 +1,4 @@
+using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
 
 namespace Formlight.Agent.Cli;
@@ -6,6 +7,9 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
     string? Question, bool Editing, Guid? Conversation, Guid? Reviewed, bool ConfirmWorkspace, string? Provider = null,
     string? Model = null, string? Effort = null, string? Preset = null, bool Record = false)
 {
+    internal string[] Files { get; init; } = [];
+    internal string[] Images { get; init; } = [];
+
     internal static AskOptions? Parse(string[] args)
     {
         if (args is not ["ask" or "edit" or "history", ..])
@@ -13,12 +17,22 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
 
         var history = args[0] == "history";
         Dictionary<string, string> options = [];
+        List<string> files = [], images = [];
         var i = 1;
         var confirm = false;
         var record = false;
         while (i < args.Length && args[i].StartsWith("--", StringComparison.Ordinal))
         {
             var name = args[i++];
+            if (!history && name is "--file" or "--image")
+            {
+                if (i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
+                    return null;
+                (name == "--file" ? files : images).Add(args[i++]);
+                if (files.Count > TurnInputs.FileLimit || images.Count > TurnInputs.ImageLimit)
+                    return null;
+                continue;
+            }
             if (name == "--record" && !record && !history)
             {
                 record = true;
@@ -85,6 +99,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
         }
         return new(project ?? "local", workspace ?? "main", service is null ? root ?? Environment.CurrentDirectory : null,
             service, settings, args[i], args[0] == "edit", resume, reviewed, confirm, options.GetValueOrDefault("--provider"),
-            options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"), record);
+            options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"), record)
+        { Files = [.. files], Images = [.. images] };
     }
 }

@@ -26,6 +26,11 @@ internal sealed class DeskInterop(IJSRuntime js) : IAsyncDisposable
         return default;
     }
 
+    internal Task<int[]?> SelectionAsync(ElementReference text)
+    {
+        return InvokeAsync<int[]>("selection", text);
+    }
+
     internal Task FocusPanelAsync(ElementReference panel)
     {
         return InvokeAsync<object>(Focus, panel);

@@ -1,0 +1,82 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using Formlight.Agent.Core;
+using Formlight.Agent.Models;
+using Formlight.Agent.Tools;
+
+namespace Formlight.Agent.Hosting;
+
+/// <summary>One explicitly attached image. Neither the original file path nor its name goes to the model.</summary>
+public sealed class PngInput
+{
+    /// <summary>Bound each stream before allocating its buffer.</summary>
+    public const int MaxBytes = 4 * 1024 * 1024;
+    private readonly byte[] _bytes;
+    private readonly int _width, _height;
+
+    /// <summary>Validate the PNG envelope without decompressing user content in the host.</summary>
+    public PngInput(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length > MaxBytes)
+            throw new InvalidDataException("单张图片不能超过 4 MiB。");
+        if (bytes.Length < 57 || bytes[0] != 0x89 || !bytes[1..].StartsWith("PNG\r\n\x1a\n\0\0\0\rIHDR"u8) ||
+            !bytes[^8..].StartsWith("IEND"u8))
+        {
+            throw new InvalidDataException("图片格式无效，请选择有效的 PNG。");
+        }
+        _width = BinaryPrimitives.ReadInt32BigEndian(bytes[16..]);
+        _height = BinaryPrimitives.ReadInt32BigEndian(bytes[20..]);
+        if (_width is < 1 or > 4096 || _height is < 1 or > 4096 || _width * _height > 12_000_000)
+            throw new InvalidDataException("单边最长 4096 像素，图片最多 1200 万像素。");
+        _bytes = bytes.ToArray();
+    }
+
+    /// <summary>Safe to display and save in diagnostics.</summary>
+    public string Description => $"{_width} × {_height} · {(_bytes.Length + 1023) / 1024:N0} KiB";
+
+    internal TurnAttachment.Image ForRequest(int number)
+    {
+        // A local allowance per 32px tile plus the envelope. Providers report actual usage independently.
+        var estimate = 128 + 2 * ((_width + 31) / 32) * ((_height + 31) / 32);
+        return new($"图片 {number} · {Description}", _bytes, estimate);
+    }
+}
+
+/// <summary>One submitted draft. No automatic attachment for path-like text in ordinary prompts.</summary>
+public sealed record TurnInputs
+{
+    /// <summary>Maximum selections per question.</summary>
+    public const int FileLimit = 6;
+    /// <summary>Maximum images per question.</summary>
+    public const int ImageLimit = 3;
+    /// <summary>User-reviewed selections with stale-content checks.</summary>
+    public ImmutableArray<SourceSelection> Files { get; init; } = [];
+    /// <summary>Explicit non-interactive CLI selections resolved once at admission.</summary>
+    public ImmutableArray<SourceReference> References { get; init; } = [];
+    /// <summary>In-memory images in their supplied order.</summary>
+    public ImmutableArray<PngInput> Images { get; init; } = [];
+
+    internal async Task<ImmutableArray<TurnAttachment>> ResolveAsync(TurnRequest request, IWorkspaceSession session,
+        OutputRedactor redact, CancellationToken token)
+    {
+        if (Files.IsEmpty && References.IsEmpty && Images.IsEmpty)
+            return [];
+        if (request.FromQueue || ContextCheckpoint.Focus(request.Prompt) is not null)
+            throw new InvalidDataException("请在普通消息中发送附件。");
+        if (Files.Length + References.Length > FileLimit || Images.Length > ImageLimit)
+            throw new InvalidDataException($"每轮最多引用 {FileLimit} 段文件和 {ImageLimit} 张图片。");
+        if (!Images.IsEmpty && !request.Provider.Capabilities.AcceptsImages)
+            throw new InvalidDataException("模型未声明图片输入，请切换模型或在模型设置中确认输入类型。");
+        var items = ImmutableArray.CreateBuilder<TurnAttachment>();
+        foreach (var file in Files)
+            items.Add(await file.ResolveAsync(session, redact, token));
+        foreach (var reference in References)
+        {
+            var selection = (await reference.ReadAsync(session, token)).Select();
+            items.Add(new TurnAttachment.Source(redact.Text(selection.Label), redact.Text(selection.Preview.Text)));
+        }
+        foreach (var (i, image) in Images.Index())
+            items.Add(image.ForRequest(i + 1));
+        return items.ToImmutable();
+    }
+}

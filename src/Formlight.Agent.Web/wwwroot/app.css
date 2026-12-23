@@ -380,6 +380,39 @@ summary::-webkit-details-marker { display: none; }
 .composer:focus-within { border-color: color-mix(in srgb,var(--hot) 60%, var(--line)); }
 textarea { display: block; resize: none; width: 100%; min-height: 54px; max-height: 20dvh; field-sizing: content; font-size: 15px; line-height: 1.65; padding: 0 4px; }
 textarea:focus { outline: none; }
+/* Attachments stay with the draft. A long file name must not widen the conversation. */
+.attach { border-radius: 50%; background: var(--sub); border: 1px solid var(--line); }
+.attach:has(+ :popover-open) { color: var(--accent); background: var(--blush); }
+.attachments, .sent-attachments { display: flex; flex-wrap: wrap; gap: 6px; }
+.sent-attachments { justify-content: flex-end; margin-block: 6px; }
+.sent-attachments small { overflow-wrap: anywhere; }
+.attachments { max-height: 20dvh; overflow: auto; }
+.attachments button { max-width: 100%; padding: 5px 9px; gap: 7px; font-size: 13px; background: var(--sub); border: 1px solid var(--line); }
+.attachments button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.attachments img { width: 36px; height: 30px; object-fit: contain; border-radius: 4px; }
+.attachments .icon { color: var(--accent); }
+.attachments .icon:last-child { color: var(--quiet); width: 14px; }
+.attachment-note { display: block; margin: 5px 4px 9px; overflow-wrap: anywhere; }
+.attachment-error { display: flex; align-items: center; justify-content: space-between; color: var(--accent); font-size: 13px; }
+.prose [data-source] { display: inline; text-align: inherit; padding: 0; color: var(--accent); font: inherit;
+    text-decoration: underline; text-underline-offset: .18em; text-decoration-color: color-mix(in srgb, currentColor 42%, transparent); }
+.prose [data-source]:hover { text-decoration-color: currentColor; }
+.source-panel { width: min(740px, 100% - 24px); text-align: left; overflow-wrap: anywhere; }
+.source-root, .source-heading, .source-query { display: flex; align-items: center; gap: 8px; }
+.source-query button { flex: none; align-self: stretch; margin-top: .3rem; background: var(--sub); border: 1px solid var(--line); }
+.source-list, .source-heading { margin-block: 14px; }
+.source-list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 44dvh; overflow: auto; }
+.source-list button { justify-content: flex-start; text-align: left; }
+.source-list .icon, .source-root .icon { color: var(--accent); }
+.source-heading { justify-content: space-between; flex-wrap: wrap; }
+.source-text, .source-lines { max-height: 43dvh; overflow: auto; padding: 14px; border-radius: 10px; background: var(--rail);
+    margin: 0 0 10px; white-space: pre; font: 13px/1.7 var(--mono); tab-size: 4; }
+.source-text { min-height: 110px; }
+.source-text:focus { outline: 1px solid var(--hot); }
+.source-lines span { display: block; min-height: 1.7em; width: max-content; min-width: 100%; }
+.source-lines span.cited { background: var(--blush); box-shadow: -3px 0 var(--hot); }
+.source-lines span.cited::before { color: var(--accent); }
+.source-lines span::before { content: attr(data-line); display: inline-block; min-width: 3ch; margin-right: 18px; text-align: right; color: var(--quiet); }
 .toolbar, .modes, .suggestions, .status-line { display: flex; align-items: center; }
 .toolbar { gap: 5px; margin-top: 7px; }
 .modes { flex: none; }
@@ -532,6 +565,7 @@ textarea:focus { outline: none; }
     .toolbar .picker, .modes button { font-size: 12px; padding-inline: 6px; gap: 3px; }
     .send { width: 33px; height: 33px; }
     .toolbar .edit-provider { display: none; }
+    .toolbar .attach { width: 26px; height: 26px; }
     .toolbar .record-turn { width: 26px; padding: 4px; }
     .toolbar .picker.effort { max-width: 29%; }
     .compact-effort { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -554,6 +588,7 @@ textarea:focus { outline: none; }
     .status-line { padding-inline: 2px; }
     .status-line:not(.sample) [data-field=requests] { display: none; }
     .budget-grid { grid-template-columns: 1fr; }
+    .toolbar .picker.model-picker { min-width: 37px; }
     .toolbar:has(.effort) .picker { padding-inline: 3px; }
     .toolbar .picker.effort { max-width: 26%; }
 }

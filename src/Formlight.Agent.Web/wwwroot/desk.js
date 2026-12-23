@@ -25,7 +25,45 @@ function showEvidence(anchor) {
     trackReader();
 }
 
+// Paste/drop uses the same bounded InputFile pipeline as the file chooser.
+function acceptImages(event, files) {
+    const input = event.target.closest('.composer')?.querySelector('.image-input');
+    if (!input || !files?.length) return;
+    event.preventDefault();
+    if (input.disabled) return;
+    input.files = files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+document.addEventListener('paste', event => acceptImages(event, event.clipboardData?.files));
+document.addEventListener('dragover', event => {
+    if (event.target.closest('.composer') && event.dataTransfer.types.includes('Files')) event.preventDefault();
+});
+document.addEventListener('drop', event => acceptImages(event, event.dataTransfer?.files));
+
+document.addEventListener('beforeinput', event => {
+    const text = event.target;
+    if (event.isComposing || event.data !== '@' || !text.matches('.composer textarea') ||
+        /[a-z0-9_.-]$/i.test(text.value.slice(0, text.selectionStart))) return;
+    const picker = text.closest('.composer').querySelector('.attach-file');
+    if (picker) {
+        event.preventDefault();
+        picker.click();
+    }
+});
+
 document.addEventListener('click', event => {
+    const citation = event.target.closest('formlight-prose [data-source]');
+    if (citation) {
+        event.preventDefault();
+        const target = document.querySelector('.source-target');
+        if (target) {
+            target.value = citation.dataset.source;
+            target.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        return;
+    }
+    if (event.target.closest('.attach-image')) document.querySelector('.image-input')?.click();
     if (event.target.closest('.scroll summary')) {
         // Expanding evidence can leave the reader above the end without a scroll event.
         requestAnimationFrame(() => { if (viewport) trackReader(); });

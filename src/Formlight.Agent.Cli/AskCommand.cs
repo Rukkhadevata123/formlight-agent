@@ -17,7 +17,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
-        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--resume ID [--reviewed TURN]]" +
+        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--file PATH[:N-M]] [--image PNG] [--resume ID [--reviewed TURN]]" +
         "\n       Formlight.Agent.Cli recording CONVERSATION TURN [--delete] [--settings PATH]" +
         "\n       Formlight.Agent.Cli models PROVIDER_ID [--refresh] [--settings PATH]" +
         "\n       Formlight.Agent.Cli history [--settings PATH] [ID]\n       Formlight.Agent.Cli providers [--settings PATH]";
@@ -87,12 +87,25 @@ public sealed class AskCommand(HttpClient modelHttp)
             await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
             var provider = await providers.ConnectAsync(settings, modelHttp, input.Editing, token, input.Effort);
+            var images = new List<PngInput>();
+            foreach (var path in input.Images)
+            {
+                await using var stream = ReadOnlyFile.OpenRead(path);
+                if (stream.Length > PngInput.MaxBytes)
+                    throw new InvalidDataException("单张图片不能超过 4 MiB。");
+                var bytes = new byte[stream.Length];
+                await stream.ReadExactlyAsync(bytes, token);
+                images.Add(new PngInput(bytes));
+            }
+            var inputs = new TurnInputs { References = [.. input.Files.Select(SourceReference.Parse)], Images = [.. images] };
             var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
-                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record);
+                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record, Inputs: inputs);
             using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token);
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
             error.WriteLine($"Model {settings.DisplayName} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
+            foreach (var label in current.AttachmentLabels)
+                error.WriteLine($"  Attachment: {label}");
             foreach (var entry in current.Settings.Where(s => s.Source is "user" or "project" || s.Adjustment is not null))
                 error.WriteLine($"  {entry.Name}={entry.Value} ({entry.Source}){(entry.Adjustment is null ? "" : " · " + entry.Adjustment)}");
             var since = Stopwatch.GetTimestamp();

@@ -95,10 +95,13 @@ public static class InputTokenEstimate
                     var start = remaining;
                     if (index == 0)
                         remaining--; // input array envelope
-                    Count(item);
+                    var source = sources[index++];
+                    if (source.Source == InputSource.Image)
+                        remaining -= source.Tokens; // Visual estimate includes the envelope. Never tokenize the data URL.
+                    else
+                        Count(item);
                     if (remaining < 0)
                         return null;
-                    var source = sources[index++];
                     if (source.Source == InputSource.Evidence)
                         outputs += start - remaining;
                     Add(source with { Tokens = start - remaining }, item);

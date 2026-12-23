@@ -22,7 +22,7 @@ public static partial class WorkspaceTools
         {
             var query = arguments.Deserialize<OutputQuery>(Arguments)!;
             if (query.OutputId == Guid.Empty || query.Field is not ("stdout" or "stderr" or "content" or "diff" or "changes")
-                || query.Length is < 1 or > 8192 || query.Offset < 0 || query.StartLine <= 0 || query.EndLine < (query.StartLine ?? 1)
+                || query.Length is < 1 or > 8192 || query.Offset < 0 || !WorkspaceText.ValidLines(query.StartLine ?? 1, query.EndLine)
                 || query.Hunk <= 0 || query.Hunk.HasValue && query.File is null ||
                 query.File is not null && (query.Field != "diff" || query.StartLine.HasValue || query.EndLine.HasValue))
             {
@@ -54,7 +54,7 @@ public static partial class WorkspaceTools
             var text = query.Field == "changes" ? field.GetRawText() : field.GetString()!;
             var (first, last) = query.File is not null
                 ? FileRange(text, data.GetProperty("changes"), query.File, query.Hunk)
-                : Lines(text, query.StartLine ?? 1, query.EndLine);
+                : WorkspaceText.Lines(text, query.StartLine ?? 1, query.EndLine);
             var start = query.Offset ?? first;
             if (first < 0 || start < first || start >= last || char.IsLowSurrogate(text[start]))
                 return new(ToolStatus.Failed, "Range unavailable in the saved output. Check file, hunk, line or UTF-16 offset.");
@@ -82,28 +82,6 @@ public static partial class WorkspaceTools
                 data = page
             }, ToolJson))
             { SkillSource = source.Result.SkillSource };
-        }
-
-        private static (int Start, int End) Lines(string text, int first, int? last)
-        {
-            var start = 0;
-            for (var line = 1; line < first; line++)
-            {
-                start = text.IndexOf('\n', start) + 1;
-                if (start == 0)
-                    return (-1, -1);
-            }
-            if (last is null)
-                return (start, text.Length);
-            var end = start;
-            for (var line = first; line <= last; line++)
-            {
-                if (end >= text.Length)
-                    return (-1, -1);
-                var next = text.IndexOf('\n', end);
-                end = next < 0 ? text.Length : next + 1;
-            }
-            return (start, end);
         }
 
         // Execution quotes paths and every source line. Only structural headers start with these prefixes.

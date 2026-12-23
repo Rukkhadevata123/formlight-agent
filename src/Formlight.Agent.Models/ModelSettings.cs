@@ -6,6 +6,10 @@ namespace Formlight.Agent.Models;
 public sealed record ModelCapabilities(int? ContextWindow = null, int? MaxOutputTokens = null,
     string? InputModalities = null, bool? Tools = null, bool? Reasoning = null, string? Efforts = null)
 {
+    /// <summary>Unknown image capability requires explicit model configuration before upload.</summary>
+    [JsonIgnore]
+    public bool AcceptsImages => InputModalities?.Split(',').Contains("image") == true;
+
     internal ModelCapabilities Overlay(ModelCapabilities manual)
     {
         return new(manual.ContextWindow ?? ContextWindow, manual.MaxOutputTokens ?? MaxOutputTokens,

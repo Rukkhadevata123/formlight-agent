@@ -67,7 +67,8 @@ internal static class ProgressChecks
             };
             var result = await loop.RunAsync(turn, token);
             Expect(result.Status == TurnStatus.Completed && result.RequestNumber == (correct ? 5 : 4) &&
-                result.Evidence?.Stalled == !correct, "Unexpected stop after repeated reads.");
+                result.Evidence?.Stalled == !correct &&
+                result.Evidence.AnswerOnly == (correct ? null : AnswerReason.Repetition), "Unexpected stop after repeated reads.");
             foreach (var (n, body) in fixture.Requests.Index())
             {
                 var input = result.Diagnostics!.Requests[n].Input!;

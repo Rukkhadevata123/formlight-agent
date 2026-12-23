@@ -61,6 +61,13 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
     /// <summary>Fresh conversation.</summary>
     public static ConversationContext Empty { get; } = new(1, 0, [], "");
 
+    /// <summary>A standalone request to resume the task. Never grants editing or confirms earlier effects.</summary>
+    public static bool IsContinuation(string prompt)
+    {
+        var text = prompt.AsSpan().Trim();
+        return text is "继续" || text.Equals("continue", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static ConversationContext Build(IEnumerator<TurnRecord> newestFirst, HarnessPolicy policy)
     {
         // Bound admission even for many tiny messages or very large tool captures. Never hold past
@@ -125,6 +132,8 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
         var outcome = new StringBuilder();
         if (result.StopReason is { } reason)
             outcome.Append("Stopped: ").AppendLine(reason.ToString());
+        if (result.Evidence?.AnswerOnly is { } boundary)
+            outcome.Append("Turn ").Append(turn.Sequence).Append(" tool cutoff: ").AppendLine(boundary.ToString());
         if (result.Evidence is { } e && (e.Checks > 0 || e.Commits > 0 || e.Previews > 0))
             outcome.Append("Turn ").Append(turn.Sequence).Append(" final: ").AppendLine(e.Summary());
         return new FactSet(HistoryTurn.WithoutHandles(details.ToString(), handles),

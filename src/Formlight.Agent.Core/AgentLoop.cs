@@ -133,7 +133,7 @@ public sealed class AgentLoop
         for (var number = 1; number <= _maxRequests; number++)
         {
             activity.Start(number);
-            var (request, answerOnly) = CreateRequest(prompt, turn, progress, history, continuation, number, turnStarted, manual);
+            var request = CreateRequest(prompt, turn, progress, history, continuation, number, turnStarted, manual);
             measurements.StartRequest();
             Notify(number, null);
             var response = new ModelResponse();
@@ -158,12 +158,18 @@ public sealed class AgentLoop
                     measurements.ObserveResults(summary);
                     if (manual)
                         return new(TurnStatus.Completed, number, history);
+                    progress.ResetRepetition();
                     // Keep the previous provider continuation paired with its original tool receipts.
                     continue;
                 }
 
-                if (answerOnly && response.HasCalls)
-                    throw new InvalidDataException("Tool requested during the answer-only response.");
+                if (request.RemainingRequests == 0 && response.HasCalls)
+                {
+                    if (progress.AnswerOnly != AnswerReason.Budget)
+                        throw new InvalidDataException("Tool requested during the answer-only response.");
+                    measurements.ValidateBatch(false);
+                    return new(TurnStatus.RequestLimit, number, history, "Model requested tools on the final request. No calls ran.");
+                }
                 batch = ToolBatch.Bind(response, new(turnId, history), _tools);
                 if (response.HasCalls)
                     measurements.ValidateBatch(!batch.Rejected);
@@ -201,7 +207,7 @@ public sealed class AgentLoop
             continuation = response.Completion!.Continuation;
             history = history.Add(step);
             measurements.ObserveResults(step);
-            progress.Observe(step);
+            progress.Observe(step, continuation);
             if (stop is ToolStatus.Uncertain or ToolStatus.Unavailable)
                 return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");
             if (stop == ToolStatus.Cancelled || cancellationToken.IsCancellationRequested)
@@ -218,23 +224,19 @@ public sealed class AgentLoop
         Progress?.Invoke(number, fragment);
     }
 
-    private (ModelRequest Request, bool AnswerOnly) CreateRequest(string prompt, ConversationTurn? turn, TurnProgress progress,
+    private ModelRequest CreateRequest(string prompt, ConversationTurn? turn, TurnProgress progress,
         ImmutableArray<AgentStep> history, ModelContinuation? continuation, int number, long turnStarted,
         bool manual)
     {
         // A correction that wins the seal gets a fresh chance to change strategy.
-        var evidence = progress.Evidence;
-        var (instructions, finish) = turn?.Request(number, history, manual || number == _maxRequests, evidence.Stalled)
+        var (instructions, finish) = turn?.Request(number, history, manual || number == _maxRequests, progress.Stalled)
             ?? (ImmutableArray<TurnInstruction>.Empty, false);
         if (instructions.LastOrDefault()?.RequestNumber == number)
-        {
             progress.ResetRepetition();
-            evidence = progress.Evidence;
-        }
-        // A normal final request may still yield calls from a replay client. Preserve its RequestLimit result.
-        var answerOnly = finish || evidence.Stalled;
-        var remaining = answerOnly ? 0 : _maxRequests - number;
-        var request = new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
+        progress.AnswerOnly = finish ? AnswerReason.User : progress.Stalled ? AnswerReason.Repetition :
+            !manual && !Aside && number == _maxRequests ? AnswerReason.Budget : null;
+        var remaining = progress.AnswerOnly.HasValue ? 0 : _maxRequests - number;
+        return new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
         {
             Reviewing = turn?.Snapshot.Review is not null,
             Aside = Aside,
@@ -245,9 +247,8 @@ public sealed class AgentLoop
             Instructions = instructions,
             Record = _record,
             RemainingSeconds = Math.Max(0, _limits.TurnSeconds - (int)_clock.GetElapsedTime(turnStarted).TotalSeconds),
-            Evidence = evidence
+            Evidence = progress.Evidence
         };
-        return (request, answerOnly);
     }
 
     private async Task<TurnResult?> ConsumeAsync(ModelRequest request, ModelResponse response,

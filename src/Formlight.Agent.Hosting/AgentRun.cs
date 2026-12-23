@@ -9,7 +9,11 @@ namespace Formlight.Agent.Hosting;
 /// <summary>A model selection and the exact conversation revision admitted by the caller.</summary>
 public sealed record TurnRequest(string Prompt, bool Editing, ProviderChoice Provider, Guid? ConversationId,
     Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false, string? Effort = null, bool FromQueue = false,
-    bool Record = false, TurnInputs? Inputs = null);
+    bool Record = false, TurnInputs? Inputs = null)
+{
+    /// <summary>Selector from the expected predecessor. Always resolve revisions and evidence again.</summary>
+    public ReviewTarget? PreviousReview { get; init; }
+}
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
 public sealed class AgentRun : IDisposable
@@ -32,6 +36,8 @@ public sealed class AgentRun : IDisposable
         if (SideQuestion.Parse(request.Prompt) is not null)
             throw new InvalidDataException("临时追问应单独发送。");
         var selection = request.Inputs?.Review;
+        if (selection is null && !request.Editing && request.ExpectedTurn.HasValue && ConversationContext.IsContinuation(request.Prompt))
+            selection = request.PreviousReview;
         var compact = ContextCheckpoint.Focus(request.Prompt) is not null;
         if (selection is not null && (request.Editing || compact))
             throw new InvalidDataException("请单独发送审查请求。");

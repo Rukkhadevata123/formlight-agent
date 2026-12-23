@@ -58,7 +58,7 @@
         </div>
     }
     <InputFile hidden class="image-input" multiple accept="image/png,image/jpeg,image/webp" OnChange="LoadImages" disabled="@Busy" />
-    @if (Reviewing && Active is null && !Draft.Aside)
+    @if (Current.Mode == DraftMode.Review && Active is null && !Draft.Aside)
     {
         <div class="review-options">
             <ChoiceMenu Css="review-picker" Label="审查范围" IconName="branch" Items="Scopes"
@@ -81,6 +81,20 @@
     {
         <small class="compact-hint">@(DraftKey.Conversation is null ? "请在已有对话中压缩上下文。" :
             "用当前模型生成会话摘要，计入 1 次请求。可在 /compact 后写保留重点。")</small>
+    }
+    else if (Draft.ContinueFrom is { } origin)
+    {
+        @if (Previous?.TurnId != origin)
+        {
+            <small class="compact-hint" role="alert">对话已有更新，请核对最新一轮后重新填写。</small>
+        }
+        else if (Choice is { } choice)
+        {
+            <small class="compact-hint continue-hint">
+                接续第 @Previous.Sequence 轮 · @(ImplicitReview?.Label ?? (Reviewing ? "只读审查" : Editing ? "编辑" : "问答"))
+                · 新一轮最多 @choice.RequestLimit(Editing) 次请求
+            </small>
+        }
     }
     @if (Prompt.Length > 0 && (!Draft.Aside && (Active is not null || remaining < 4096) || Draft.Aside && remaining < 0))
     {
@@ -123,7 +137,7 @@
                 </button>
             </div>
             <div class="modes">
-                <button disabled="@(Draft.Aside)" aria-pressed="@(!Editing && !Reviewing ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Ask)"><Icon Name="chat" />问答</button>
+                <button disabled="@(Draft.Aside || ImplicitReview is not null)" aria-pressed="@(!Editing && !Reviewing ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Ask)"><Icon Name="chat" />问答</button>
                 <button disabled="@(Draft.Aside || Draft.Compact)" class="review-mode" aria-pressed="@(Reviewing ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Review)"><Icon Name="search" />审查</button>
                 <button disabled="@(Draft.Aside)" aria-pressed="@(Editing ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Edit)"><Icon Name="edit" />编辑</button>
             </div>
@@ -192,7 +206,7 @@
 
 @code {
     [Parameter] public bool Empty { get; set; }
-    [Parameter] public Guid? ReviewTurn { get; set; }
+    [Parameter] public TurnRecord? Previous { get; set; }
     [Parameter, EditorRequired] public (string Project, Guid? Conversation) DraftKey { get; set; }
     [Parameter] public ActiveView? Active { get; set; }
     [Parameter] public string? Selected { get; set; }
@@ -211,7 +225,9 @@
         new("commit", "指定提交", "与第一父提交比较"),
         new("base", "相对分支", "从共同祖先到 HEAD")
     ];
-    private bool Reviewing => Current.Mode == DraftMode.Review;
+    private ReviewTarget? ImplicitReview => Current.Mode == DraftMode.Ask && Draft.ContinueFrom is not null
+        ? Previous?.Review?.Target : null;
+    private bool Reviewing => Current.Mode == DraftMode.Review || ImplicitReview is not null;
     private bool Editing => Current.Mode == DraftMode.Edit;
     private string Reference { get => Current.Reference; set => Current = Current with { Reference = value }; }
 
@@ -222,7 +238,9 @@
 
     private void SelectMode(DraftMode mode)
     {
-        Current = Current with { Mode = mode };
+        Current = mode == DraftMode.Review && ImplicitReview is { } review
+            ? ComposerDraft.ForTurn(Draft, review, false) with { Attachments = Attachments }
+            : Current with { Mode = mode };
         if (mode == DraftMode.Review && Draft.Length == 0)
             Prompt = "请审查所选差异，优先核对引入的回归。";
     }
@@ -231,7 +249,15 @@
     private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
     private ProviderChoice? _previous;
     private string _effort = "";
-    private string Prompt { get => Draft.Text; set => Current = Current with { Message = new(value) }; }
+    private string Prompt
+    {
+        get => Draft.Text;
+        set => Current = Current with
+        {
+            Message = new(value, ConversationContext.IsContinuation(value) ? Previous?.TurnId : null)
+        };
+    }
+    private Guid? ReviewTurn => Previous?.NeedsReview == true ? Previous.TurnId : null;
     private bool NeedsConfirmation => ReviewTurn.HasValue;
     private Guid? _confirmedTurn;
     private bool Confirmed { get => NeedsConfirmation && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
@@ -270,7 +296,8 @@
 
     private DeliveryState Delivery(bool queue)
     {
-        var incomplete = Reviewing && !Draft.Aside && Active is null &&
+        var incomplete = Draft.ContinueFrom is { } origin && Previous?.TurnId != origin ||
+            Reviewing && !Draft.Aside && Active is null &&
             (Draft.Compact || Current.Scope != "working" && string.IsNullOrWhiteSpace(Reference));
         return DeliveryState.Evaluate(Draft, Active, queue, hasConversation: DraftKey.Conversation.HasValue,
             busy: Busy, attachmentBlocked: incomplete || _attachmentError is not null || Blocked is not null,

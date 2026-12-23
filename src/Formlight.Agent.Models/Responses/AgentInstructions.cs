@@ -63,7 +63,7 @@ internal static class AgentInstructions
     private const string Delivery = """
         Check exit codes and truncation. Before answering, check each user requirement against the
         latest corrections and evidence. Report failures, skipped work and gaps. A completed call alone
-        does not establish success.
+        does not establish success. If blocked, give the exact next file, range or check needed.
         """;
 
     internal static string Fixed(bool editing, bool jobs, bool summary, bool pages)
@@ -89,34 +89,47 @@ internal static class AgentInstructions
     {
         var left = request.RemainingRequests;
         var text = new StringBuilder($"Request {request.Number}. Including now: {left + 1} requests, {left} tool batches, {request.RemainingSeconds}s left in turn.");
+        if (request.Context.LastTurn > 0 && ConversationContext.IsContinuation(request.Prompt) &&
+            (request.Number == 1 || request.History.LastOrDefault()?.Compaction is not null || left == 0))
+        {
+            text.Append(" Resume only the unfinished task and latest corrections. Recheck changed or missing evidence in the current workspace." +
+                " Do not replay side effects or assume previous permissions. If scope is missing, ask.");
+        }
+        var corrected = request.Instructions.Any(i => i.RequestNumber == request.Number && ContextCheckpoint.Focus(i.Text) is null);
+        if (corrected)
+            text.Append(" Reassess the task using the new correction before acting.");
         if (left == 0)
-            text.Append(" Answer now without tools. Report verified findings, gaps and remaining work. Never claim unverified completion.");
+        {
+            text.Append(" Answer now without tools. Separate verified results, failed checks, unknown effects and unexamined work.");
+            text.Append(request.Reviewing ? " Put gaps and the next location in limitations." :
+                " For any gap give a concrete next step and location. Never claim unverified completion.");
+        }
         else if (left == 1 || request.RemainingSeconds <= 30)
-            text.Append(" Finish soon. Favor a short check over new work.");
+        {
+            text.Append(" Finish soon. Answer if ready, otherwise choose one decisive short check.");
+        }
         else if (left <= 3 || request.RemainingSeconds <= 90)
+        {
             text.Append(" Narrow the scope. Verify decisive evidence and leave time to report gaps.");
+        }
         else if (request.Number > left)
+        {
             text.Append(" Check remaining requirements. Prefer missing evidence over new exploration.");
+        }
         if (request.Evidence is not { } evidence)
             return text.ToString();
+        if (evidence.RepeatedResults > 0)
+        {
+            text.Append(" Latest batch: ").Append(evidence.NewResults).Append(" new observations, ")
+                .Append(evidence.RepeatedResults).Append(" repeats. Use uncovered ranges only.");
+        }
         if (editing)
         {
             text.Append("\nEvidence: ").Append(evidence.Summary()).Append('.');
-            if (left > 0 && request.Instructions.LastOrDefault()?.RequestNumber == request.Number)
-            {
-                text.Append(" Follow the new correction before resuming any earlier work.");
-            }
-            else if (left > 0 && (evidence.Failed > 0 || evidence.LastExitCode is not null and not 0))
-            {
-                text.Append(" Inspect stdout and stderr.");
-                if (left >= 2)
-                    text.Append(" For a relevant failure, repair the cause within scope and rerun the same check with verify=true if allowed.");
-                text.Append(" Report any unresolved failure or missing retest.");
-            }
-            else if (left > 0 && (evidence.Pending > 0 || evidence.Commits > 0 && evidence.Passed == 0))
-            {
-                text.Append(" Verify the latest changes before claiming success. Rerun pending checks only if safe and allowed.");
-            }
+            if (evidence.PendingPreview)
+                text.Append(" Latest preview still unwritten.");
+            if (!corrected && left > 0)
+                text.Append(EditAdvice(evidence, left, request.RemainingSeconds));
         }
         if (evidence.Stalled)
         {
@@ -129,5 +142,25 @@ internal static class AgentInstructions
                 text.Append(" Another unchanged batch ends tool use.");
         }
         return text.ToString();
+    }
+
+    private static string EditAdvice(TurnEvidence evidence, int batches, int seconds)
+    {
+        // A repair normally needs separate preview, commit and verification requests.
+        return evidence switch
+        {
+            _ when seconds <= 30 => " Avoid new edits. Report any outstanding checks.",
+            { PendingPreview: true } => batches >= 2
+                ? " If the preview is reviewed and still requested, reserve a check after committing."
+                : " No later tool batch for verification. Explain the remaining review or verification gap.",
+            { Failed: > 0 } or { LastExitCode: not null and not 0 } => batches >= 3
+                ? " Inspect diagnostics. For a relevant failure, repair within scope and rerun the same check with verify=true if allowed."
+                : " Too few batches for a full repair and retest. Identify the failure location and missing retest.",
+            { Pending: > 0 } or { Commits: > 0, Passed: 0 } =>
+                " Verify the latest changes. Rerun pending checks only if safe and allowed.",
+            { Passed: > 0 } => " Answer now if all requirements are covered. Report exactly which checks passed.",
+            _ when batches < 3 => " Avoid starting a new change without room to verify it.",
+            _ => ""
+        };
     }
 }

@@ -124,6 +124,22 @@ internal sealed partial class GitChecks(CancellationToken token)
             && sent.Contains("working-only", StringComparison.Ordinal) && sent.Contains("new-untracked", StringComparison.Ordinal)
             && sent.Contains("renamed.txt", StringComparison.Ordinal) && await Git(root, "status", "--porcelain=v2", "-z") == state,
             "Missing layer, rename or untracked evidence, or review wrote to Git.");
+
+        var store = new AgentHome(files.Settings).Store;
+        var review = store.Latest().Single(t => t.Review?.Target.Branch == "main");
+        File.WriteAllText(Path.Combine(root, "later.txt"), "FRESH_COMPARISON");
+        await Git(root, "add", "later.txt");
+        await Git(root, "commit", "-qm", "advance topic", "--only", "--", "later.txt");
+        var advanced = await Git(root, "rev-parse", "HEAD");
+        var follow = new ResponseFixture(Answer(Clean));
+        var continued = await RunAsync(files, follow, "ask", "--resume", review.ConversationId.ToString(), "继续");
+        var current = store.Recent(review.ConversationId).First();
+        Expect(continued.Exit == 0 && current.Sequence == 2 && current.Review?.Target == review.Review!.Target &&
+            current.Review.Revision == advanced && !current.Editing && current.ReviewedTurn is null &&
+            follow.Requests.Single().GetRawText().Contains("FRESH_COMPARISON", StringComparison.Ordinal) &&
+            !follow.Requests.Single().GetRawText().Contains("working-only", StringComparison.Ordinal),
+            "An explicit continuation lost its branch comparison or inherited an approval.");
+        ExpectReviewTools(follow.Requests.Single());
     }
 
     internal async Task ReviewBoundaries()

@@ -251,6 +251,20 @@ public partial class Home
         }
     }
 
+    private void ContinueTurn(TurnRecord turn)
+    {
+        if (_active is not null || turn.TurnId != _thread?.LastTurn || turn.ConversationId != ConversationId)
+            return;
+        var key = (_project, ConversationId);
+        if (Drafts[key] != ComposerDraft.Empty)
+        {
+            _error = "已保留当前草稿。请先处理草稿，再选择继续。";
+            return;
+        }
+        Drafts[key] = ComposerDraft.ForTurn(new("继续", turn.TurnId), turn.Review?.Target, turn.Editing);
+        _error = null;
+    }
+
     private void Restore((TurnRecord Turn, string Text) item)
     {
         if (_active is not null || item.Turn.ConversationId != ConversationId)

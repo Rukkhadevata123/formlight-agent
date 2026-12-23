@@ -7,7 +7,10 @@ namespace Formlight.Agent.Web.Hosting;
 
 /// <summary>Sidebar item without tool payloads.</summary>
 public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, string Project, DateTimeOffset Updated,
-    string? Model, bool Active, string? Error = null, int Revision = 0);
+    string? Model, bool Active, string? Error = null, int Revision = 0)
+{
+    internal ReviewTarget? Review { get; init; }
+}
 
 /// <summary>Current turn with transient model text.</summary>
 public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer,

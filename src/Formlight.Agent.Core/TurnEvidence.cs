@@ -11,6 +11,9 @@ public abstract record ToolObservation
     /// <summary>A file range and the observed result, excluding the unique dispatch ID.</summary>
     public sealed record Read(string Path, int Start, int? End, int ResultHash) : ToolObservation;
 
+    /// <summary>Half-open UTF-16 range in an immutable, filtered output from this turn.</summary>
+    public sealed record Page(Guid OutputId, string Field, int Start, int End) : ToolObservation;
+
     /// <summary>A foreground command. Only an explicitly marked check contributes to verification counts.</summary>
     public sealed record Command(string Text, string Directory, bool Verify, int? ExitCode, int ResultHash) : ToolObservation;
 
@@ -22,12 +25,37 @@ public abstract record ToolObservation
     }
 }
 
+/// <summary>Why the loop reserved a tool-free answer. This does not grade the task.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AnswerReason>))]
+public enum AnswerReason
+{
+    /// <summary>Only one model request remains.</summary>
+    Budget,
+    /// <summary>The user explicitly requested a report.</summary>
+    User,
+    /// <summary>Successive batches produced no new observations.</summary>
+    Repetition
+}
+
 /// <summary>What was observed in this turn. Even a passing check covers only the command the model selected.</summary>
 public sealed record TurnEvidence(int Previews, int Commits, int Passed, int Failed, int Pending, int Skipped,
     int RepeatedBatches, int? LastExitCode)
 {
     /// <summary>Number of successive unchanged batches allowed after the original attempt.</summary>
     public int RepeatLimit { get; init; } = HarnessPolicy.Default.RepeatLimit;
+
+    /// <summary>Set only when entering a reserved answer request.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AnswerReason? AnswerOnly { get; init; }
+
+    /// <summary>Distinct observations in the most recent batch, independent of task coverage.</summary>
+    public int NewResults { get; init; }
+
+    /// <summary>Repeated observations in the same batch.</summary>
+    public int RepeatedResults { get; init; }
+
+    /// <summary>A preview may still need a separate commit and verification.</summary>
+    public bool PendingPreview { get; init; }
 
     /// <summary>Whether the repetition budget has been exhausted.</summary>
     [JsonIgnore]

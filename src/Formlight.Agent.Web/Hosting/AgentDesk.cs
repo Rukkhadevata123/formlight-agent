@@ -122,18 +122,22 @@ internal sealed class AgentDesk : IAsyncDisposable
         finally { _registry.Release(); }
     }
 
-    private ConversationSummary Describe(TurnRecord record)
+    private ConversationSummary Describe(TurnRecord record, ConversationSummary? previous = null)
     {
         var prompt = record.Prompt.Trim();
-        if (ContextCheckpoint.Focus(prompt) is not null)
+        if (ContextCheckpoint.Focus(prompt) is not null || ConversationContext.IsContinuation(prompt))
         {
-            prompt = _store.Recent(record.ConversationId).Skip(1)
-                .FirstOrDefault(r => ContextCheckpoint.Focus(r.Prompt) is null)?.Prompt.Trim() ?? prompt;
+            prompt = previous?.Title ?? _store.Recent(record.ConversationId).Skip(1)
+                .FirstOrDefault(r => ContextCheckpoint.Focus(r.Prompt) is null &&
+                    !ConversationContext.IsContinuation(r.Prompt))?.Prompt.Trim() ?? prompt;
         }
         var title = Utf16Text.Shorten(prompt, 80);
         if (record.Inherited is not null)
             title = $"分支 · {title}";
-        return new(record.ConversationId, record.TurnId, title, record.Target.ProjectId, record.StartedAt, record.Model, false);
+        return new(record.ConversationId, record.TurnId, title, record.Target.ProjectId, record.StartedAt, record.Model, false)
+        {
+            Review = record.Review?.Target
+        };
     }
 
     internal ConversationSummary[] Threads()
@@ -375,12 +379,15 @@ internal sealed class AgentDesk : IAsyncDisposable
                     throw new InvalidDataException("目录或 Git 状态已改变，请重新选择工作区。");
                 var request = new TurnRequest(input.Prompt, input.Editing, input.Provider, input.ConversationId,
                     input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
-                    Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs);
+                    Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs)
+                {
+                    PreviousReview = previous?.Summary.Review
+                };
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
                     (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn, _gitReport);
                 if (await workspace.Slot.Workspace.CurrentHeadAsync(token) != workspace.Head)
                     throw new InvalidDataException("准备期间 Git 分支已改变，请重新选择工作区。");
-                var entry = Describe(agent.Turn.Snapshot);
+                var entry = Describe(agent.Turn.Snapshot, previous?.Summary);
                 var run = new ActiveTurn(agent, input.Provider, workspace);
                 lock (_gate)
                 {

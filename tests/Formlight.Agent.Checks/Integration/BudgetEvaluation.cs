@@ -16,11 +16,13 @@ internal static class BudgetEvaluation
     internal static async Task RunAsync(CancellationToken token)
     {
         Console.WriteLine("Edit budget | requests | written | verified | input/output | elapsed ms");
-        foreach (var limit in new[] { 2, 3, 4, 6, 8, 12, 24, 32 })
+        foreach (var limit in new[] { 2, 3, 4, 6, 8, 12, 24, 32, 48 })
             await RunCaseAsync(limit, token);
         Console.WriteLine("Review budget | requests | evidence | missing | attempts per item | estimated inputs | elapsed ms");
         foreach (var limit in new[] { 6, 24, 32 })
-            await ReviewAsync(limit, token);
+            await ReviewAsync(limit, 18, token);
+        foreach (var limit in new[] { 6, 24, 48 })
+            await ReviewAsync(limit, 30, token);
         await CheckWebBudgetsAsync(token);
         await EditingChecks.RepairAsync(token);
         await ProgressChecks.FailedChecksAsync(token);
@@ -28,9 +30,8 @@ internal static class BudgetEvaluation
 
     // One valid excerpt per request, with one correctable range error after the first excerpt.
     // Measure the actual SDK inputs and observed reads, not the scripted provider's dummy usage.
-    private static async Task ReviewAsync(int limit, CancellationToken token)
+    private static async Task ReviewAsync(int limit, int required, CancellationToken token)
     {
-        const int required = 18;
         var read = new List<int>();
         var reader = WorkspaceTools.ReadFile((_, line, _, _) =>
         {
@@ -43,7 +44,11 @@ internal static class BudgetEvaluation
             Respond = request =>
             {
                 if (!request.TryGetProperty("tools", out _) || read.Count == required)
-                    return Answer("Report.");
+                {
+                    var sent = request.GetProperty("input").GetRawText();
+                    var seen = Enumerable.Range(1, required).Count(i => sent.Contains($"Finding {i}:", StringComparison.Ordinal));
+                    return Answer($"Covered {seen}/{required}. " + (seen == required ? "Done." : $"Next: review.txt:{seen + 1}."));
+                }
                 var line = ++attempts == 2 ? 0 : read.Count + 1;
                 return ToolStream($"read-{attempts}", "read_file", JsonSerializer.Serialize(new { path = "review.txt", start_line = line }));
             }
@@ -56,7 +61,13 @@ internal static class BudgetEvaluation
         var estimate = diagnostics.Requests.Sum(request => request.Input!.EstimatedTokens);
         Console.WriteLine($"{limit,13} | {result.RequestNumber,8} | {read.Count,8} | {required - read.Count,7} | " +
             $"{(double)attempts / read.Count,17:F2} | {estimate,16} | {diagnostics.DurationMs}");
+        var cutoff = expected + 2 == limit;
+        var report = result.Steps[^1].Text;
         Expect(result.Status == TurnStatus.Completed && result.RequestNumber == expected + 2 &&
+            fixture.Requests.Count == result.RequestNumber && fixture.Requests.Count <= limit &&
+            result.Evidence?.AnswerOnly == (cutoff ? AnswerReason.Budget : null) &&
+            fixture.Requests[^1].TryGetProperty("tools", out _) != cutoff &&
+            report == $"Covered {expected}/{required}. " + (expected == required ? "Done." : $"Next: review.txt:{expected + 1}.") &&
             result.Steps[1].Exchanges.Single().Result.Status == ToolStatus.InvalidArguments &&
             read.SequenceEqual(Enumerable.Range(1, expected)), "Review lost or repeated an excerpt.");
     }
@@ -141,6 +152,7 @@ internal static class BudgetEvaluation
         catalog.SetLimits(initial, initial.MaxInputTokens, initial.MaxOutputTokens, initial.Timeouts, 3, 9);
         var first = catalog.Choices().Single();
         var line = 0;
+        var continuing = false;
         var web = new ResponseFixture
         {
             BeforeResponse = (index, _) =>
@@ -151,6 +163,8 @@ internal static class BudgetEvaluation
             },
             Respond = body =>
             {
+                if (continuing)
+                    return line++ == 0 ? ToolStream("fresh", "read_file", """{"path":"guide.txt"}""") : Answer("Rechecked.");
                 if (!body.TryGetProperty("tools", out var tools) || tools.GetArrayLength() == 0)
                     return Answer("Done.");
                 line++;
@@ -159,10 +173,11 @@ internal static class BudgetEvaluation
             }
         };
         await using var desk = Open(options, web, token);
+        Guid id = default;
         foreach (var (editing, expected) in new[] { (true, 9), (false, 4) })
         {
             line = 0;
-            var id = await desk.StartAsync(new("Inspect", "local", catalog.Choices().Single(), editing, null, null, false));
+            id = await desk.StartAsync(new("Inspect", "local", catalog.Choices().Single(), editing, null, null, false));
             await FinishedAsync(desk, id, token);
             var result = desk.Read(id, 1).Single().Result;
             Expect(result.Status == TurnStatus.Completed && result.Diagnostics?.Limit == expected &&
@@ -172,5 +187,29 @@ internal static class BudgetEvaluation
                 $"with {line} reads and {result.Status}: {result.Error}");
         }
         Console.WriteLine("PASS Web edit finished at 9 requests despite a live settings change, next ask used 4");
+
+        var prior = desk.Read(id, 1).Single();
+        var previousRequests = web.Requests.Count;
+        File.WriteAllText(Path.Combine(files.First, "guide.txt"), "UPDATED_GUIDE");
+        continuing = true;
+        line = 0;
+        var resume = new Web.Hosting.Submission("继续", "local", catalog.Choices().Single(), false, id, prior.TurnId, false);
+        await desk.StartAsync(resume);
+        await FinishedAsync(desk, id, token);
+        try
+        {
+            await desk.StartAsync(resume);
+            throw new InvalidOperationException("A stale continuation started another turn.");
+        }
+        catch (InvalidDataException) { }
+        var next = desk.Read(id, 1).Single();
+        Expect(next is { Sequence: 2, FromQueue: false, ReviewedTurn: null } &&
+            next.Result is { RequestNumber: 2, Diagnostics.Limit: 4, Status: TurnStatus.Completed, Evidence.AnswerOnly: null } &&
+            web.Requests.Count == previousRequests + 2 && desk.Threads().Single(t => t.Id == id).Title == "Inspect" &&
+            Guidance(web.Requests[^2]).Contains("Recheck", StringComparison.Ordinal) &&
+            web.Requests[^2].GetRawText().Contains("tool cutoff: Budget", StringComparison.Ordinal) &&
+            LastOutput(web.Requests[^1].GetProperty("input")).Contains("UPDATED_GUIDE", StringComparison.Ordinal),
+            "Continuation lost handoff, reused an old result or spent another turn.");
+        Console.WriteLine("PASS explicit continuation rereads changed evidence with a fresh budget, stale resubmission rejected");
     }
 }

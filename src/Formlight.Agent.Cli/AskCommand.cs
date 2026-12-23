@@ -124,7 +124,10 @@ public sealed class AskCommand(HttpClient modelHttp)
                 Images = [.. images]
             };
             var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
-                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record, Inputs: inputs);
+                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record, Inputs: inputs)
+            {
+                PreviousReview = previous?.Review?.Target
+            };
             using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token);
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
@@ -327,8 +330,8 @@ public sealed class AskCommand(HttpClient modelHttp)
         {
             if (evidence.Previews + evidence.Commits + evidence.Checks + evidence.Skipped > 0)
                 error.WriteLine($"Evidence: {evidence.Summary()}");
-            if (evidence.Stalled)
-                error.WriteLine("Stopped tool use after repeated results.");
+            if (evidence.AnswerOnly is { } reason)
+                error.WriteLine($"Answer-only request: {reason}.");
         }
         if (turn.Error is not null)
             error.WriteLine(turn.Error);

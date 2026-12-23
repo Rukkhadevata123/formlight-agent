@@ -51,13 +51,18 @@ internal sealed class OutputCoverage
         _ranges = _ranges.SetItem(key, ranges.Add((start, end)));
     }
 
+    internal bool Covers(Guid source, string field, int start, int end)
+    {
+        return _ranges.TryGetValue((source, field), out var ranges) && ranges.Any(r => r.Start <= start && r.End >= end);
+    }
+
     internal bool ReusePage(JsonObject data)
     {
         var source = data["outputId"]!.GetValue<Guid>();
         var field = data["field"]!.GetValue<string>();
         var start = data["start"]!.GetValue<int>();
         var end = data["end"]!.GetValue<int>();
-        if (!_ranges.TryGetValue((source, field), out var ranges) || !ranges.Any(r => r.Start <= start && r.End >= end))
+        if (!Covers(source, field, start, end))
             return false;
         _referenced = _referenced.Add(source);
         data.Remove("content");

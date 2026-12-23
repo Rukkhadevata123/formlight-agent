@@ -12,6 +12,9 @@ public sealed record HistoryReceipt(string Text, bool Priority);
 public sealed partial record HistoryTurn(int Sequence, string Message, ImmutableArray<HistoryReceipt> Receipts,
     int Omitted, bool Shortened)
 {
+    /// <summary>A reserved answer can end with the remaining work and its next location.</summary>
+    public bool KeepEnding { get; init; }
+
     internal static HistoryTurn From(TurnRecord turn, AgentStep? checkpoint, Dictionary<Guid, ToolCall> outputs,
         int exchangeLimit, ref int remaining)
     {
@@ -69,7 +72,10 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
                 receipts.Push(receipt);
             }
         }
-        return new(turn.Sequence, message, [.. receipts], omitted, shortened);
+        return new(turn.Sequence, message, [.. receipts], omitted, shortened)
+        {
+            KeepEnding = turn.Result.Evidence?.AnswerOnly is not null
+        };
     }
 
     private static HistoryReceipt? Describe(ToolCall call, ToolResult result, Dictionary<Guid, ToolCall> outputs)

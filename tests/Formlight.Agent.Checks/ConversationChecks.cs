@@ -325,6 +325,22 @@ internal static class ConversationChecks
         }
         catch (JsonException) { }
         Expect(Directory.GetFiles(directory, "*.json").Length == count + 2, "Corrupt history was silently replaced.");
+
+        // When the last slot was reserved for delivery, keep its handoff even in a smaller window.
+        using (var prior = store.Begin(Target, "Check parser."))
+        {
+            id = prior.Snapshot.ConversationId;
+            var longAnswer = new RecordingModel([new TextDelta(string.Concat(Enumerable.Repeat(" evidence", 5000)) +
+                " Next: parser.cs:417."), new ResponseCompleted()]);
+            await new AgentLoop(longAnswer, [], 1).RunAsync(prior);
+        }
+        using var follow = store.Begin(Target, "继续", resume: id, policy: new(AutoCompact: false));
+        var endpoint = new ResponseFixture(Answer("OK."));
+        using var transport = new HttpClient(endpoint);
+        await new AgentLoop(Client(transport, 4096), []).RunAsync(follow);
+        var handoff = endpoint.Requests.Single().GetRawText();
+        Expect(handoff.Contains("Check parser.", StringComparison.Ordinal) && handoff.Contains("Next: parser.cs:417.", StringComparison.Ordinal),
+            "A clipped answer lost the original task or the next location.");
     }
 
     internal static async Task CrashProbe()

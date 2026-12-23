@@ -174,6 +174,9 @@ internal static class OutputChecks
             turn.Diagnostics!.Requests[1].Input is { ToolOutputs: < 10_000 } evidence &&
             evidence.Parts.Any(p => p.Note?.Contains("执行端已截断", StringComparison.Ordinal) == true),
             $"Unexpected page result on request {index}: {turn.Error}");
+        Expect(!Guidance(service.Requests[3]).Contains("Change strategy", StringComparison.Ordinal) &&
+            Guidance(service.Requests[4]).Contains("Change strategy", StringComparison.Ordinal),
+            "Repetition must reflect visible ranges, not different page arguments.");
         var limited = await session.BashAsync("printf '%0140000d' 1", cancellationToken: token);
         Expect(limited is { CaptureIncomplete: true, Data: { OutputTruncated: true, Stdout.Length: 131072 } },
             "A capped local capture looked complete.");

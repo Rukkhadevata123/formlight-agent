@@ -14,7 +14,7 @@ internal sealed record DraftAttachments(ImmutableArray<SourceSelection> Files, I
 }
 
 // Classify once when text changes. Rendering progress must not repeatedly trim a large prompt.
-internal sealed record DraftText(string Text)
+internal sealed record DraftText(string Text, Guid? ContinueFrom = null)
 {
     internal static DraftText Empty { get; } = new("");
     internal int Length { get; } = Text.AsSpan().Trim().Length;
@@ -38,12 +38,18 @@ internal sealed record ComposerDraft(DraftText Message, DraftAttachments Attachm
 
     internal ComposerDraft? Restore(string text, ReviewTarget? review, bool editing = false)
     {
-        var mode = review is not null ? DraftMode.Review : editing ? DraftMode.Edit : DraftMode.Ask;
-        if (Message.Length != 0 || !Attachments.IsEmpty)
-            return Mode == mode && Target == review && !Message.Aside && !Message.Compact ? Append(text) : null;
+        var restored = ForTurn(new(text), review, editing);
+        if (Message.Length == 0 && Attachments.IsEmpty)
+            return restored;
+        var compatible = Mode == restored.Mode && Target == review && !Message.Aside && !Message.Compact;
+        return compatible ? Append(text) : null;
+    }
 
+    internal static ComposerDraft ForTurn(DraftText message, ReviewTarget? review, bool editing)
+    {
+        var mode = review is not null ? DraftMode.Review : editing ? DraftMode.Edit : DraftMode.Ask;
         var scope = review?.Commit is not null ? "commit" : review?.Branch is not null ? "base" : "working";
-        return new(new(text), DraftAttachments.Empty, mode, scope, review?.Commit ?? review?.Branch ?? "");
+        return new(message, DraftAttachments.Empty, mode, scope, review?.Commit ?? review?.Branch ?? "");
     }
 
     internal ReviewTarget? Target => Mode != DraftMode.Review ? null : Scope switch

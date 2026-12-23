@@ -49,7 +49,8 @@
                         {
                             var next = index + 1 < _history.Length ? _history[index + 1] : _running;
                             <TurnView @key="item.Record.TurnId" Details="item" Active="@null" Inspect="InspectTurn"
-                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" Fork="Fork" Locked="@(_active is not null)" />
+                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" Fork="Fork" Locked="@(_active is not null)"
+                                      Latest="@(next is null)" Continue="ContinueTurn" />
                         }
                         @if (_running is not null)
                         {
@@ -78,7 +79,7 @@
                 {
                     <SideReply @key="(_project, ConversationId)" @ref="_aside" />
                     <Composer @key="(_project, ConversationId, _thread?.LastTurn)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
-                              ReviewTurn="@(_active is null && Latest?.Record.NeedsReview == true ? Latest.Record.TurnId : null)"
+                              Previous="@(_active is null ? Latest?.Record : null)"
                               Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
                               Submitted="Submit" Stop="Stop" Finish="FinishEarly" Manage="Manage" Withdraw="Withdraw" />
                 }

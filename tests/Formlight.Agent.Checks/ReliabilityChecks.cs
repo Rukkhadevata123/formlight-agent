@@ -191,7 +191,8 @@ internal static class ReliabilityChecks
             Expect(!turn.FinishEarly(Guid.NewGuid()) && turn.Queue(id, "queued"), "Incorrect turn ownership.");
             var result = await new AgentLoop(Client(http), [tool], 24).RunAsync(turn);
             var last = fixture.Requests.Last();
-            Expect(result is { Status: TurnStatus.Completed, RequestNumber: 2 } && dispatches == (before ? 0 : 1) &&
+            Expect(result is { Status: TurnStatus.Completed, RequestNumber: 2, Evidence.AnswerOnly: AnswerReason.User } &&
+                dispatches == (before ? 0 : 1) &&
                 result.Steps[0].Exchanges[^1].Result.Status == ToolStatus.Skipped &&
                 !last.TryGetProperty("tools", out _) && last.GetRawText().Contains("confirmed", StringComparison.Ordinal) == !before &&
                 turn.Snapshot.FollowUps is [{ Text: "queued" }] && !turn.Steer(id, "late") && !turn.FinishEarly(id),

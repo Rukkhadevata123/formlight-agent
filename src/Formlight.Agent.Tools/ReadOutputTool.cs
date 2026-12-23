@@ -49,7 +49,7 @@ public static partial class WorkspaceTools
             {
                 token.ThrowIfCancellationRequested();
                 var result = Read(context, query);
-                return Task.FromResult(result with
+                return Task.FromResult(result.Observation is not null ? result : result with
                 {
                     Observation = new ToolObservation.Read($"{query.OutputId}/{query.Field}", query.Offset ?? 0, null,
                         HashCode.Combine(query, result.Status))
@@ -96,7 +96,10 @@ public static partial class WorkspaceTools
                 cleanup = "Complete",
                 data = page
             }, ToolJson))
-            { SkillSource = source.Result.SkillSource };
+            {
+                SkillSource = source.Result.SkillSource,
+                Observation = new ToolObservation.Page(query.OutputId, query.Field, start, end)
+            };
         }
 
         // Execution quotes paths and every source line. Only structural headers start with these prefixes.

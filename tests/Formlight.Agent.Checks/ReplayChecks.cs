@@ -157,10 +157,12 @@ internal static class ReplayChecks
     {
         var reader = new RecordingReader();
         ModelEvent[] batch = [.. Call("same-id", First), new ResponseCompleted()];
-        var model = new RecordingModel(batch, batch);
-        var turn = await new AgentLoop(model, [reader], maxRequests: 2).RunAsync("question");
-        Expect(turn.Status == TurnStatus.RequestLimit && turn.RequestNumber == 2, "Request limit not enforced.");
-        Expect(turn.Steps.Length == 2 && reader.Started.Count == 2, "Call IDs must be scoped to the response.");
+        var model = new RecordingModel(batch, batch, batch);
+        var turn = await new AgentLoop(model, [reader], maxRequests: 3).RunAsync("question");
+        Expect(turn.Status == TurnStatus.RequestLimit && turn.RequestNumber == 3 && model.Requests.Count == 3,
+            "Request limit not enforced.");
+        Expect(turn.Steps.Length == 2 && reader.Started.Count == 2 && turn.Diagnostics!.Requests[^1].Dispatched == 0,
+            "Call IDs must be scoped to the response, with no dispatch on the reserved answer.");
     }
 
     internal static async Task CliExamples()

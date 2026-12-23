@@ -17,6 +17,11 @@ internal sealed class ResponsesInput
         internal Item[] Items => items;
         internal int LastResponse => lastResponse;
         internal OutputCoverage Coverage => coverage;
+
+        public override bool Covers(ToolObservation.Page page)
+        {
+            return Coverage.Covers(page.OutputId, page.Field, page.Start, page.End);
+        }
     }
 
     private readonly ResponsesModelClient _owner;

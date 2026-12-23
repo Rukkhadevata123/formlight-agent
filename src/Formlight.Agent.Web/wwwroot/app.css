@@ -415,6 +415,7 @@ textarea:focus { outline: none; }
 /* Conversation tools are scoped to the selected turn or current tab. */
 .facts .remember, .facts .fork, .fork-parent { font-size: 12px; color: var(--soft); gap: 5px; padding: 3px 7px; }
 .facts .remember { margin-left: auto; }
+.facts .continue-turn { gap: 4px; padding: 3px 8px; color: var(--accent); font-size: 12px; }
 .fork-parent, .aside-mode { display: inline-flex; align-items: center; color: var(--accent); }
 .scope-options, .quote-controls, .saved-memory, .aside-reply header, .aside-reply footer { display: flex; align-items: center; gap: 8px; }
 .scope-options { gap: 2px; padding: 3px; background: var(--rail); width: fit-content; border-radius: 11px; }

@@ -46,11 +46,14 @@ internal sealed record HistoryInput(string Text, string Note)
                 break;
             var message = turn.Message;
             var size = Count(message);
-            if (size > remaining)
+            var clipped = size > remaining;
+            if (clipped)
             {
-                if (selected.Count > 0)
+                // One oversized older answer must not strand most of the history allowance.
+                // Skip a tiny remainder that would only contain the timestamp and heading.
+                if (selected.Count > 0 && remaining < 128)
                     break;
-                message = InputTokenEstimate.Prefix(message, remaining, token);
+                message = Shorten(turn, remaining, token);
                 size = Count(message);
             }
             if (turn.Shortened || message.Length < turn.Message.Length)
@@ -72,6 +75,8 @@ internal sealed record HistoryInput(string Text, string Note)
                 pairs++;
             }
             selected.Push(message + string.Concat(kept));
+            if (clipped)
+                break;
         }
         var first = context.LastTurn - selected.Count + 1;
         var range = first == context.LastTurn ? $"第 {first} 轮" : $"第 {first}–{context.LastTurn} 轮";
@@ -91,5 +96,20 @@ internal sealed record HistoryInput(string Text, string Note)
         {
             return InputTokenEstimate.CountText(text, remaining, token);
         }
+    }
+
+    private static string Shorten(HistoryTurn turn, int remaining, CancellationToken token)
+    {
+        // Keep both the task and the next action when a long answer has to be clipped.
+        if (turn.KeepEnding && remaining >= 128)
+        {
+            var text = turn.Message;
+            var start = Utf16Text.SuffixStart(text, Math.Max(0, text.Length - Math.Min(768, remaining / 3)));
+            var tail = Omission + text[start..];
+            var cost = InputTokenEstimate.CountText(tail, remaining, token);
+            if (cost <= remaining / 2)
+                return InputTokenEstimate.Prefix(text[..start], remaining - cost - 4, token) + tail;
+        }
+        return InputTokenEstimate.Prefix(turn.Message, remaining, token);
     }
 }

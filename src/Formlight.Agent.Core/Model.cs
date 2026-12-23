@@ -65,7 +65,14 @@ public sealed record ModelRequest(
 }
 
 /// <summary>Opaque state returned only to the same model on its next request in this turn.</summary>
-public abstract class ModelContinuation;
+public abstract class ModelContinuation
+{
+    /// <summary>Whether the model has the entire range in its current input, after any omissions.</summary>
+    public virtual bool Covers(ToolObservation.Page page)
+    {
+        return false;
+    }
+}
 
 /// <summary>Token counts reported by the provider for one response.</summary>
 public sealed record TokenUsage(int Input, int Output, int? CachedInput = null, int? CacheWrite = null, int? ReasoningOutput = null)

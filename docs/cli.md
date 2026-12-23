@@ -73,6 +73,8 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 
 续问时，标准错误中的 `History` 行列出历史输入的估算 token、所选轮次、工具回执数量和省略情况。历史中的文件内容与测试结果来自当时的工作区。
 
+在同一个工作区运行 `ask --root /path/to/project --resume CONVERSATION_ID "继续"` 会使用新一轮预算。上次是 Git 审查时，单独的「继续」或 `continue` 会使用原比较方式重新取差异。需要改比较目标时用 `review` 明确指定。继续编辑仍需显式使用 `edit`。标准错误的 `Answer-only request` 说明进入总结的原因。
+
 如果上一轮存在待核实的操作，先检查历史和磁盘。确认结果后才能使用 `--resume CONVERSATION_ID --reviewed TURN_ID`，在新问题里说明核实结果。程序保留旧记录，只执行新指令。
 
 ## 追问、引用、分叉和记忆

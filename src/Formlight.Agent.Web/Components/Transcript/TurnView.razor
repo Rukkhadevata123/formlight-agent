@@ -170,7 +170,18 @@
                 {
                     <span class="accent">· 已写入，未标记验证命令</span>
                 }
-                @if (evidence.Stalled) { <span class="accent">· 结果重复，已停止调用工具</span> }
+                @if (evidence.AnswerOnly == AnswerReason.Repetition) { <span class="accent">· 结果重复，已停止调用工具</span> }
+                else if (evidence.AnswerOnly == AnswerReason.User) { <span>· 按要求收尾</span> }
+                else if (evidence.AnswerOnly == AnswerReason.Budget) { <span>· 末次请求用于总结</span> }
+            }
+            @if (Latest && Record.Inherited is null && !Record.NeedsReview && !Details.UnsentSuccessor &&
+                ContextCheckpoint.Focus(Record.Prompt) is null && (Record.Review is not null ||
+                Record.Result.Status != TurnStatus.Completed || Record.Result.Evidence?.AnswerOnly is not null))
+            {
+                <button class="continue-turn" title="将继续放入输入框，确认模式和预算后发送"
+                        @onclick="() => Continue.InvokeAsync(Record)">
+                    <Icon Name="play"/>@(Record.Review is not null ? "继续审查" : Record.Editing ? "继续编辑" : "继续问答")
+                </button>
             }
             @if (Record.Answer is not null && !Record.NeedsReview)
             {
@@ -207,6 +218,8 @@
 
 @code {
     [Parameter] public bool Locked { get; set; }
+    [Parameter] public bool Latest { get; set; }
+    [Parameter] public EventCallback<TurnRecord> Continue { get; set; }
     [Parameter] public EventCallback<TurnLocation> Fork { get; set; }
     private bool _fork, _remember;
 

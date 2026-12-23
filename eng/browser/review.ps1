@@ -62,6 +62,18 @@ Wait-PageState $a "document.querySelector('.turn:last-child .review-coverage')?.
 $null = Invoke-Page $a "document.querySelector('.scroll').scrollTop=document.querySelector('.scroll').scrollHeight"
 Wait-PageState $a "document.querySelector('.jump').hidden"
 Save-View $a 'review'
+$turns = Invoke-Page $a "document.querySelectorAll('.turn').length"
+$otherReview = Open-TestTab ($url.TrimEnd('/') + $reviewThread)
+Wait-PageState $otherReview "!!document.querySelector('.continue-turn')"
+$null = Invoke-Page $a "document.querySelector('.continue-turn').click()"
+Wait-PageState $a "document.querySelector('textarea').value==='继续' && !!document.querySelector('.continue-hint') && !!document.querySelector('button.review-picker')"
+Save-View $a 'continue-review'
+Send-Prompt $otherReview '继续'
+Wait-PageState $otherReview "document.querySelectorAll('.turn').length===$turns+1 && document.querySelector('.turn:last-child .prose')?.innerText.includes('Bounds.cs:1') && !!document.querySelector('.turn:last-child .review-coverage')"
+Wait-PageState $a "document.querySelector('.compact-hint[role=alert]')?.innerText.includes('已有更新') && !!document.querySelector('.send:disabled')"
+$null = Invoke-BrowserCommand $a Page.reload
+Wait-PageState $a "document.querySelectorAll('.turn').length===$turns+1 && !!document.querySelector('.turn:last-child .continue-turn') && document.querySelector('textarea').value===''"
+'PASS review continuation starts one fresh read-only turn, keeps stale drafts unsent and survives reload'
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=360;height=780;deviceScaleFactor=1;mobile=$true}
 $null = Invoke-Page $a "document.querySelector('.review-mode').click()"
 Wait-PageState $a "document.querySelector('.send').getBoundingClientRect().right<=innerWidth && !!document.querySelector('.review-options') && document.documentElement.scrollWidth===innerWidth"

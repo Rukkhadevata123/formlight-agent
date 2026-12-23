@@ -96,7 +96,9 @@ internal static class CompactionChecks
                 checkpoint is { Manual: false, ThroughTurn: 2, ThroughStep: 0, BeforeTokens: >= 3277 }
                 && result.Diagnostics!.Requests[1].Input!.EstimatedTokens < checkpoint.BeforeTokens &&
                 sent.Contains("Short checkpoint.", StringComparison.Ordinal) && sent.Contains("Keep the old entry point.", StringComparison.Ordinal)
-                && sent.Contains("Continue with the parser.", StringComparison.Ordinal), "Missed threshold, correction or resume.");
+                && sent.Contains("Continue with the parser.", StringComparison.Ordinal),
+                $"Missed threshold, correction or resume. First input {result.Diagnostics!.Requests[0].Input!.EstimatedTokens}, " +
+                $"history {result.Diagnostics.Requests[0].Input!.Parts.FirstOrDefault(p => p.Source == InputSource.History)?.Note}.");
             Console.WriteLine($"PASS automatic compression at {checkpoint!.BeforeTokens}/{limit}, resumed at {result.Diagnostics!.Requests[1].Input!.EstimatedTokens}");
         }
     }

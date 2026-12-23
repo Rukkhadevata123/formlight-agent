@@ -85,21 +85,35 @@ public sealed class AgentLoop
     private async Task<TurnResult> RunLoopAsync(string prompt, ConversationTurn? turn, CancellationToken cancellationToken)
     {
         var measurements = new TurnMeasurements(_maxRequests, turn);
-        return measurements.Finish(await RunRequestsAsync(prompt, turn, measurements, cancellationToken));
+        var progress = new TurnProgress();
+        var result = await RunRequestsAsync(prompt, turn, measurements, progress, cancellationToken);
+        return measurements.Finish(result with { Evidence = progress.Evidence });
     }
 
     private async Task<TurnResult> RunRequestsAsync(string prompt, ConversationTurn? turn, TurnMeasurements measurements,
-        CancellationToken cancellationToken)
+        TurnProgress progress, CancellationToken cancellationToken)
     {
+        var turnStarted = _clock.GetTimestamp();
         var history = ImmutableArray<AgentStep>.Empty;
         var turnId = turn?.Snapshot.TurnId ?? Guid.NewGuid();
         ModelContinuation? continuation = null;
         for (var number = 1; number <= _maxRequests; number++)
         {
-            var request = new ModelRequest(number, prompt, _definitions, history, _maxRequests - number, continuation)
+            // A correction that wins the seal gets a fresh chance to change strategy.
+            var evidence = progress.Evidence;
+            var instructions = turn?.Request(number, history, number == _maxRequests, evidence.Stalled) ?? [];
+            if (instructions.LastOrDefault()?.RequestNumber == number)
+            {
+                progress.ResetRepetition();
+                evidence = progress.Evidence;
+            }
+            var remaining = evidence.Stalled ? 0 : _maxRequests - number;
+            var request = new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
             {
                 PriorContext = turn?.Context ?? "",
-                Instructions = turn?.Request(number, history, number == _maxRequests) ?? []
+                Instructions = instructions,
+                RemainingSeconds = Math.Max(0, _limits.TurnSeconds - (int)_clock.GetElapsedTime(turnStarted).TotalSeconds),
+                Evidence = evidence
             };
             measurements.StartRequest();
             Progress?.Invoke(number, null);
@@ -155,6 +169,8 @@ public sealed class AgentLoop
                 }
 
                 // No operation is invoked until the entire batch has been bound.
+                if (evidence.Stalled && response.Calls().Any())
+                    throw new InvalidDataException("Tool requested after repeated batches without progress.");
                 batch = PrepareBatch(response, turnId);
             }
             catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException)
@@ -209,6 +225,7 @@ public sealed class AgentLoop
 
             continuation = response.Completion.Continuation;
             history = history.Add(step);
+            progress.Observe(step.Exchanges);
             if (stop is ToolStatus.Uncertain or ToolStatus.Unavailable)
                 return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");
             if (stop == ToolStatus.Cancelled || cancellationToken.IsCancellationRequested)

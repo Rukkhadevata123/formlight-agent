@@ -69,6 +69,7 @@ if (args.Length != 0)
     (nameof(SelectionChecks.WorkspaceSelection), SelectionChecks.WorkspaceSelection),
     (nameof(HostingChecks.TurnOwnership), HostingChecks.TurnOwnership),
     (nameof(ConversationChecks.Steering), ConversationChecks.Steering),
+    (nameof(ProgressChecks.RepeatedReads), ProgressChecks.RepeatedReads),
     (nameof(ConversationChecks.FinalRequestSteering), ConversationChecks.FinalRequestSteering),
     (nameof(ConversationChecks.CancelledDraft), ConversationChecks.CancelledDraft),
     (nameof(DeadlineChecks.Deadlines), DeadlineChecks.Deadlines),

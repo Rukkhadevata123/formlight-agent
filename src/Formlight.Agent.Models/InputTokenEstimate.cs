@@ -10,6 +10,20 @@ internal static class InputTokenEstimate
 {
     private static readonly Lazy<Tokenizer> Encoding = new(() => TiktokenTokenizer.CreateForEncoding("o200k_base"));
 
+    // Only instructions change after the first estimate. Avoid tokenizing the continuation a second time.
+    internal static (string Instructions, RequestPrepared Input) WithHeadroom(string instructions, RequestPrepared input)
+    {
+        var available = input.InputLimit - input.EstimatedTokens;
+        // Leave space for the hint itself. When the window is full, keep the original request intact.
+        var spare = Math.Max(0, available - 64);
+        var hint = $"\nEstimated spare input: ~{spare} of {input.InputLimit} tokens.";
+        if (spare < input.InputLimit / 10)
+            hint += " Limit tool output. Prioritize verification and finish soon.";
+        var updated = instructions + hint;
+        var measured = input with { Instructions = 1 + Encoding.Value.CountTokens(updated) };
+        return measured.EstimatedTokens <= input.InputLimit ? (updated, measured) : (instructions, input);
+    }
+
     internal static RequestPrepared? MeasureWithinLimit(BinaryData request, int limit, CancellationToken token)
     {
         using var document = JsonDocument.Parse(request.ToMemory());

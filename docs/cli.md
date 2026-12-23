@@ -16,6 +16,8 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --roo
 
 如果 Web 正在使用目标工作区，可以等待该目录的轮次和后台任务结束，或改用独立 worktree。请勿让并行脚本修改同一份文件。
 
+CLI 返回 `0` 表示这一轮收到了完整回答。测试失败时模型也可以正常回答。标准错误中的 `Evidence` 汇总补丁、标记为验证的前台命令及跳过的操作。脚本可通过 `history CONVERSATION_ID` 查看 `result.evidence` 中的 `commits`、`passed`、`failed`、`pending` 和 `skipped`，再核对 `result.steps[].exchanges` 中的命令、结果及实际产物。没有验证记录时，零项失败也不能算作通过。
+
 ## 检查历史并继续
 
 ```sh

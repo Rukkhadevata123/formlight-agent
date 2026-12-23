@@ -19,6 +19,12 @@ public sealed record ModelRequest(
 
     /// <summary>Host instructions received during this turn, ordered by delivery request.</summary>
     public ImmutableArray<TurnInstruction> Instructions { get; init; } = [];
+
+    /// <summary>Time left on the turn clock at the start of this request, including any tool execution.</summary>
+    public int RemainingSeconds { get; init; }
+
+    /// <summary>Observed changes and checks before this request.</summary>
+    public TurnEvidence? Evidence { get; init; }
 }
 
 /// <summary>Opaque state returned only to the same model on its next request in this turn.</summary>
@@ -77,6 +83,9 @@ public sealed record TurnResult(
 {
     /// <summary>Unavailable for historical turns without measurements.</summary>
     public TurnDiagnostics? Diagnostics { get; init; }
+
+    /// <summary>Tool evidence at termination. Completed describes the response, not task success.</summary>
+    public TurnEvidence? Evidence { get; init; }
 
     /// <summary>Observed cause of cancellation or loss of the model stream, if available.</summary>
     public StopReason? StopReason { get; init; }

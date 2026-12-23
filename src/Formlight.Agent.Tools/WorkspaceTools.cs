@@ -26,7 +26,7 @@ public static class WorkspaceTools
     };
 
     private sealed record ReadArguments(string Path, int StartLine = 1, int? EndLine = null);
-    private sealed record BashArguments(string Command, string Workdir = ".", int TimeoutSeconds = 30);
+    private sealed record BashArguments(string Command, string Workdir = ".", int TimeoutSeconds = 30, bool Verify = false);
 
     private sealed record PatchArguments(string Patch);
     private sealed record CommitArguments(Guid PreviewId);
@@ -48,7 +48,10 @@ public static class WorkspaceTools
         IAgentTool[] tools =
         [
             ReadFile(async (path, start, end, token) =>
-                ForModel(await session.ReadFileAsync(path, start, end, token))),
+            {
+                var result = await session.ReadFileAsync(path, start, end, token);
+                return ForModel(result) with { Observation = new ToolObservation.Read(path, start, end, ResultHash(result)) };
+            }),
             new BashTool(session)
         ];
         if (includePatch)
@@ -94,6 +97,11 @@ public static class WorkspaceTools
     private static ToolResult ForModel<T>(WorkspaceResult<T> result) where T : class
     {
         return new(result.Status, SerializeResult(result, result.Data));
+    }
+
+    private static int ResultHash<T>(WorkspaceResult<T> result) where T : class
+    {
+        return HashCode.Combine(result.Status, result.Outcome, result.Cleanup, result.Data, result.Error);
     }
 
     private static string SerializeResult<T>(WorkspaceResult<T> result, object? data) where T : class
@@ -177,7 +185,10 @@ public static class WorkspaceTools
             if (result is { Status: ToolStatus.Completed, CallId: { } id, Data: { DryRun: true, Commit: null } data })
             {
                 _preview = new(turn, id, patch, data.Diff, data.Revision);
-                return ForModel(result with { Data = data with { Revision = null } });
+                return ForModel(result with { Data = data with { Revision = null } }) with
+                {
+                    Observation = new ToolObservation.Patch(Preview: true)
+                };
             }
             return ForModel(result);
         }
@@ -205,11 +216,13 @@ public static class WorkspaceTools
             var full = ForModel(result);
             if (result.Status != ToolStatus.Completed ||
                 result.Data is not { DryRun: false, Commit: { State: "Committed", CleanupIncomplete: false } commit } data ||
-                result.Patch is { RecordVerified: false } or { CleanupIncomplete: true } ||
-                data.Diff.Length == 0 || data.Diff != previewDiff)
+                result.Patch is { RecordVerified: false } or { CleanupIncomplete: true })
             {
                 return full;
             }
+            full = full with { Observation = new ToolObservation.Patch(Preview: false) };
+            if (data.Diff.Length == 0 || data.Diff != previewDiff)
+                return full;
 
             // Build both views from the receipt. Later turns may no longer include the preview.
             var compact = new { data.DryRun, data.Changes, data.Statistics, data.Commit, diffMatchesPreview = true };
@@ -256,14 +269,23 @@ public static class WorkspaceTools
     {
         public ToolDefinition Definition { get; } = new("bash",
             "Run command in Bash. Optional relative workdir (default .) and timeout_seconds (1..600, default 30). " +
+            "Set verify=true for a build, test or explicit acceptance check, never for exploration. " +
             "Check exitCode, timedOut and outputTruncated in data.", BashSchema, MayWrite: true);
 
         public ToolOperation Prepare(Guid turnId, JsonElement arguments)
         {
             var input = arguments.Deserialize<BashArguments>(Arguments)!;
             ValidateCommand(input.Command, input.Workdir, input.TimeoutSeconds);
-            return async (_, token) => ForModel(await session.BashAsync(
-                input.Command, input.Workdir, input.TimeoutSeconds, token));
+            return async (_, token) =>
+            {
+                var result = await session.BashAsync(input.Command, input.Workdir, input.TimeoutSeconds, token);
+                var exit = result is { Status: ToolStatus.Completed, Cleanup: "Complete", Data.TimedOut: false }
+                    ? result.Data.ExitCode : null;
+                return ForModel(result) with
+                {
+                    Observation = new ToolObservation.Command(input.Command, input.Workdir, input.Verify, exit, ResultHash(result))
+                };
+            };
         }
     }
 

@@ -15,15 +15,73 @@ internal static class EditingChecks
 
     private static string Preview => JsonSerializer.Serialize(new { patch = Patch });
 
+    private static void CreateProject(string root)
+    {
+        File.WriteAllText(Path.Combine(root, "Sample.csproj"),
+            """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>""");
+    }
+
+    internal static async Task RepairAsync(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(token);
+        CreateProject(files.First);
+        const string broken = "public class Sample { public int Value => missing; }";
+        const string fixedLine = "public class Sample { public int Value => 42; }";
+        File.WriteAllText(Path.Combine(files.First, "Sample.cs"), broken + "\n");
+        var check = JsonSerializer.Serialize(new { command = Build, timeout_seconds = 60, verify = true });
+        var patch = $"*** Begin Patch\n*** Update File: Sample.cs\n@@\n-{broken}\n+{fixedLine}\n*** End Patch";
+        var index = 0;
+        var fixture = new ResponseFixture
+        {
+            Respond = request =>
+            {
+                var input = request.GetProperty("input");
+                var prompt = request.GetProperty("instructions").GetString()!;
+                switch (++index)
+                {
+                    case 1:
+                        return ToolStream("build", "bash", check);
+                    case 2:
+                        var diagnostic = input.EnumerateArray().Last().GetProperty("output").GetString()!;
+                        Expect(diagnostic.Contains("CS0103", StringComparison.Ordinal) &&
+                            prompt.Contains("1 failed", StringComparison.Ordinal) &&
+                            prompt.Contains("repair", StringComparison.OrdinalIgnoreCase),
+                            $"Missing compiler diagnostic or repair guidance: {prompt}\n{diagnostic}");
+                        return ToolStream("fix", "apply_patch", JsonSerializer.Serialize(new { patch }));
+                    case 3:
+                        return CommitPreview(input);
+                    case 4:
+                        Expect(prompt.Contains("1 pending", StringComparison.Ordinal),
+                            "A check from before the commit was treated as current.");
+                        return ToolStream("rebuild", "bash", check);
+                    case 5:
+                        Expect(prompt.Contains("1 passed", StringComparison.Ordinal) &&
+                            !request.TryGetProperty("tools", out _), "Missing final verification evidence.");
+                        return Answer("Build fixed.");
+                    default:
+                        throw new InvalidOperationException("Unexpected retry.");
+                }
+            }
+        };
+        using var http = new HttpClient(fixture);
+        var client = new Models.ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "test");
+        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(token));
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 5).RunAsync("Fix the build.", token);
+        Expect(result.Status == TurnStatus.Completed && result.RequestNumber == 5 &&
+            Data(result, 0).GetProperty("exitCode").GetInt32() != 0 && Data(result, 3).GetProperty("exitCode").GetInt32() == 0 &&
+            File.ReadAllText(Path.Combine(files.First, "Sample.cs")) == fixedLine + "\n" &&
+            File.Exists(Path.Combine(files.First, "build", "Sample.dll")), $"Repair failed: {result.Error}");
+        Console.WriteLine("PASS CS0103, reviewed fix, same build exits 0 and produces Sample.dll in 5 requests");
+    }
+
     internal static async Task InterleaveAsync(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(token);
         foreach (var root in new[] { files.First, files.Second })
-        {
-            File.WriteAllText(Path.Combine(root, "Sample.csproj"),
-                """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>""");
-        }
+            CreateProject(root);
 
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         Guid firstId;
@@ -38,7 +96,7 @@ internal static class EditingChecks
             firstId = a.Snapshot.ConversationId;
             firstTurn = a.Snapshot.TurnId;
             var build = Operation("bash", JsonSerializer.Serialize(new { command = Build, timeout_seconds = 60 }));
-            var wait = Operation("bash", """{"command":": > active; sleep 60; : > late","timeout_seconds":90}""");
+            var wait = Operation("bash", """{"command":": > active; sleep 60; : > late","timeout_seconds":90,"verify":true}""");
             static RecordingModel EditThen(params ModelEvent[][] actions)
             {
                 return new RecordingModel
@@ -64,7 +122,8 @@ internal static class EditingChecks
                 Data(result, 3).GetProperty("exitCode").GetInt32() == 7, "Parallel test lost its exit status.");
             Expect(a.Cancel(firstTurn), "Could not cancel task A.");
             var cancelled = await running;
-            Expect(cancelled.Status == TurnStatus.Cancelled && !File.Exists(Path.Combine(files.First, "late")) &&
+            Expect(cancelled.Status == TurnStatus.Cancelled && cancelled.Evidence is { Passed: 0, Pending: 1 } &&
+                !File.Exists(Path.Combine(files.First, "late")) &&
                 cancelled.Steps[3].Exchanges.Single().Result.Status == ToolStatus.Cancelled,
                 "Did not drain the running command.");
         }

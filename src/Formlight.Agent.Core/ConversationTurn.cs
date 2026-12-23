@@ -117,11 +117,11 @@ public sealed class ConversationTurn : IDisposable
         }
     }
 
-    internal ImmutableArray<TurnInstruction> Request(int number, ImmutableArray<AgentStep> history, bool last)
+    internal ImmutableArray<TurnInstruction> Request(int number, ImmutableArray<AgentStep> history, bool last, bool stalled)
     {
         lock (_gate)
         {
-            _sealed |= last;
+            _sealed |= last || stalled && !PendingInstruction;
             Save(_record with { Result = _record.Result with { RequestNumber = number, Steps = history } });
             return _record.Instructions;
         }

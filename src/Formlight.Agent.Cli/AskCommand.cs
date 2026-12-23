@@ -156,6 +156,13 @@ public sealed class AskCommand(HttpClient modelHttp)
         }
         var usage = turn.TotalUsage() is { } total ? $"{total.Input} in, {total.Output} out" : "unknown";
         error.WriteLine($"Turn {turn.Status} | {turn.RequestNumber} requests | Tokens {usage} | {elapsed.TotalSeconds:F2}s");
+        if (turn.Evidence is { } evidence)
+        {
+            if (evidence.Previews + evidence.Commits + evidence.Checks + evidence.Skipped > 0)
+                error.WriteLine($"Evidence: {evidence.Summary()}");
+            if (evidence.Stalled)
+                error.WriteLine("Stopped tool use after repeated results.");
+        }
         if (turn.Error is not null)
             error.WriteLine(turn.Error);
         if (turn.StopReason is { } cause)

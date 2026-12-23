@@ -94,13 +94,14 @@ internal static class MiniMcpChecks
             "A committed patch with a lost reply must stay unconfirmed.");
 
         var model = new RecordingModel([
-            .. Call("write", """{"command":"printf x >> once"}""", "bash"),
+            .. Call("write", """{"command":"printf x >> once","verify":true}""", "bash"),
             .. Call("later", """{"command":": > later"}""", "bash"), new ResponseCompleted()
         ]);
         probe.DropNextReply = true;
         using var current = conversations.Begin(session.Target, "Test reply loss.");
         var turn = await new AgentLoop(model, WorkspaceTools.Create(session)).RunAsync(current, token);
         Expect(turn.Status == TurnStatus.Interrupted && model.Requests.Count == 1 &&
+            turn.Evidence is { Passed: 0, Pending: 1, Skipped: 1 } &&
             turn.Steps.Single().Exchanges is [
             { Call.Id: "write", Result.Status: ToolStatus.Uncertain },
             { Call.Id: "later", Result.Status: ToolStatus.Skipped }

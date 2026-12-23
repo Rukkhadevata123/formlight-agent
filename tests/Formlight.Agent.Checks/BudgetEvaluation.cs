@@ -11,7 +11,7 @@ namespace Formlight.Agent.Checks;
 internal static class BudgetEvaluation
 {
     private const string Patch = "*** Begin Patch\n*** Update File: status.txt\n@@\n-pending\n+ready\n*** End Patch";
-    private const string Verify = """{"command":"grep -qx ready status.txt"}""";
+    private const string Verify = """{"command":"grep -qx ready status.txt","verify":true}""";
 
     internal static async Task RunAsync(CancellationToken token)
     {
@@ -19,6 +19,8 @@ internal static class BudgetEvaluation
         foreach (var limit in new[] { 2, 3, 4, 6, 8, 12 })
             await RunCaseAsync(limit, token);
         await CheckWebBudgetsAsync(token);
+        await EditingChecks.RepairAsync(token);
+        await ProgressChecks.FailedChecksAsync(token);
     }
 
     private static async Task RunCaseAsync(int limit, CancellationToken token)
@@ -76,6 +78,16 @@ internal static class BudgetEvaluation
             calls.Length == fixture.Requests.Count - 1 && calls.All(c => c.Result.Status == ToolStatus.Completed) &&
             content == (limit >= 3 ? "ready\n" : "pending\n") && verified == (limit >= 4),
             $"Budget {limit} did not preserve preview, commit and verification boundaries.");
+        var guidance = fixture.Requests[^1].GetProperty("instructions").GetString()!;
+        var expected = limit switch
+        {
+            2 => "preview only",
+            3 => "no verification",
+            _ => "1 passed"
+        };
+        Expect(guidance.Contains(expected, StringComparison.OrdinalIgnoreCase) &&
+            trace.ToString().Contains(expected, StringComparison.OrdinalIgnoreCase),
+            $"Missing {expected} in the request or CLI evidence for budget {limit}.");
     }
 
     private static async Task CheckWebBudgetsAsync(CancellationToken token)

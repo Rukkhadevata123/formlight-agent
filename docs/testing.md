@@ -23,6 +23,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |
 | `ReadDuringCheckpoint` | 读取历史时并发更新快照，检查记录完整性 |
 | `Steering` | 在两次调用间接收指令，保留完成项，跳过余项，按原 ID 交回结果并附上更正 |
+| `RepeatedReads` | 同一文件换调用 ID、调整参数顺序和显式默认值，核对剩余时间、输入余量、换策略提示与提前总结。收尾前收到更正时继续调用工具 |
 | `FinalRequestSteering`、`PendingMessages` | 末次请求只能排队，核对撤回后的额度、换行、代理对和未确认送达的指令 |
 | `QueuedMessages`、`PausedQueue` | 两个调用者撤回同一项，按顺序合并下一轮，拒绝旧轮次，取消或提供方失效后重启不重放 |
 | `CancelledDraft`、`UnconfirmedCancellation` | 中断时保留已完成工具、部分正文和相关补充，写入未确认时保留待核实状态 |
@@ -82,6 +83,11 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --eva
 | 4、6、8、12 | 4 | 是 | 是 |
 
 Web 另在首次请求途中修改配置，验证正在运行的编辑仍以 9 次为限，下轮问答采用新上限 4 次。这些数字只用于复现预算边界。评估真实任务还应固定仓库快照、模型、问题和验收命令，另行记录实际通过率与费用。
+
+同一命令还会运行两项验证。
+
+- [RepairAsync](../tests/Formlight.Agent.Checks/EditingChecks.cs) 在临时 .NET 项目编译出 `CS0103`，检查下一次请求包含诊断和修复提示。预演并提交修复后，原检查变成待验证。重跑同一条构建命令，核对源文件、退出码和 `Sample.dll`。
+- [FailedChecksAsync](../tests/Formlight.Agent.Checks/ProgressChecks.cs) 用一条返回 `17` 的验证命令和一次成功的目录查询，检查查询成功后失败记录仍在。重复相同失败后第 5 次请求只做总结，原上限为 12 次。这一轮回答正常完成，验证失败数仍为 1。
 
 ## 在两个真实工作区回放
 

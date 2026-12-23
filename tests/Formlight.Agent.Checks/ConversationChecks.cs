@@ -33,7 +33,7 @@ internal static class ConversationChecks
             return Task.FromResult(new ToolResult(ToolStatus.Completed, "first result"));
         });
         var result = await new AgentLoop(model, [read]).RunAsync(turn);
-        Expect(result.Status == TurnStatus.Completed && result.Steps[0].Exchanges is
+        Expect(result.Status == TurnStatus.Completed && result.Evidence?.Skipped == 1 && result.Steps[0].Exchanges is
             [{ Result.Status: ToolStatus.Completed }, { Result.Status: ToolStatus.Skipped }],
             "Lost the active call or dispatched past the correction.");
         var input = fixture.Requests[1].GetProperty("input");

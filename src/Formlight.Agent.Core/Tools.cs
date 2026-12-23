@@ -33,6 +33,10 @@ public enum ToolStatus
 /// <summary>Tool output or a diagnostic that can be sent to the model.</summary>
 public sealed record ToolResult(ToolStatus Status, string Content)
 {
+    /// <summary>Typed observations used only during this turn. The serialized receipt remains authoritative.</summary>
+    [JsonIgnore]
+    public ToolObservation? Observation { get; init; }
+
     /// <summary>Optional shorter evidence for the model. The original receipt stays available for inspection.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CompactContent { get; init; }

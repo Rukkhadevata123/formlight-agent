@@ -8,7 +8,7 @@
         }
         else
         {
-            <strong>@Tool.Name</strong><span class="argument">@Tool.Summary</span>
+            <strong>@(Tool.Verification ? "bash · 验证" : Tool.Name)</strong><span class="argument">@Tool.Summary</span>
         }
         <small class="@(Tool.Pending ? "accent" : Tool.Attention ? "danger" : "success")">@(Tool.PreviewAnchor is null ? Tool.Status : "与预演一致")</small>
         @if (Tool.Exchange.DurationMs is { } ms) { <small class="tool-time">@TurnDetails.Time(ms)</small> }

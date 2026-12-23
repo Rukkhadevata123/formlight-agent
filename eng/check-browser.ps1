@@ -535,6 +535,7 @@ typeDraft('本机项目草稿');
     Send-Prompt $a 'ui-patch 修改入口说明并检查结果'
     Wait-PageState $a "document.querySelectorAll('.tool-group .tool').length===2 && !!document.querySelector('.facts') && !!document.querySelector('.writes')"
     Wait-PageState $a "document.querySelector('[data-call=verify][open]')?.innerText.includes('exit 17') && document.querySelector('.output pre.danger')?.textContent.includes('check wording')"
+    Wait-PageState $a "document.querySelector('[data-call=verify] strong')?.textContent.includes('验证') && document.querySelector('.facts')?.innerText.includes('验证通过 0/1') && document.querySelector('.facts .danger')?.textContent.includes('失败 1')"
     Wait-PageState $a "document.querySelectorAll('.writes .file-row').length===1 && document.querySelector('.writes .patch-count').textContent==='+1−1' && document.querySelector('.usage')?.innerText.includes('115')"
     if ((Get-Content -Raw -LiteralPath (Join-Path $root 'guide.txt')).Trim() -ne 'Start at Program.cs.') { throw 'Guide did not change' }
     Save-View $a 'edit'

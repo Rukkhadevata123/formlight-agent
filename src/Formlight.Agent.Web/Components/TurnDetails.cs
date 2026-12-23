@@ -65,7 +65,7 @@ public sealed class TurnDetails
         }
         Status = running ? "进行中" : record.NeedsReview ? "待核实" : record.Result.Status switch
         {
-            TurnStatus.Completed => "已完成",
+            TurnStatus.Completed => "已回复",
             _ when record.Result.StopReason is StopReason.TurnTimeout or StopReason.RequestTimeout or
                 StopReason.StreamIdle or StopReason.TransportTimeout => "已超时",
             TurnStatus.Cancelled => "已取消",
@@ -88,6 +88,7 @@ public sealed class ToolDisplay
     internal string Status { get; }
     internal bool Pending { get; }
     internal bool Attention { get; }
+    internal bool Verification { get; }
     internal string? Output { get; }
     internal string? Error { get; }
     internal string? Receipt { get; }
@@ -108,6 +109,7 @@ public sealed class ToolDisplay
         Anchor = anchor;
         var (call, result) = exchange;
         var args = JsonElement.Parse(call.Arguments);
+        Verification = Name == "bash" && args.TryGetProperty("verify", out var verify) && verify.ValueKind == JsonValueKind.True;
         if (Name == "commit_patch")
             PreviewId = args.GetProperty("preview_id").GetGuid();
         Argument = Name switch

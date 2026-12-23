@@ -77,6 +77,20 @@
                 var reports = Record.Result.Steps.Count(s => s.Usage is not null) + (Record.Result.Partial?.Usage is null ? 0 : 1);
                 <span> · @(reports == 0 ? "暂无用量" : $"已收到 {reports}/{Record.Result.RequestNumber} 次用量")</span>
             }
+            @if (Record.Result.Evidence is { } evidence)
+            {
+                @if (evidence.Checks > 0)
+                {
+                    <span class="@(evidence.Passed == evidence.Checks ? "" : "accent")">· 验证通过 @evidence.Passed/@evidence.Checks</span>
+                    @if (evidence.Failed > 0) { <span class="danger">失败 @evidence.Failed</span> }
+                    @if (evidence.Pending > 0) { <span class="accent">待验证 @evidence.Pending</span> }
+                }
+                else if (evidence.Commits > 0)
+                {
+                    <span class="accent">· 已写入，未标记验证命令</span>
+                }
+                @if (evidence.Stalled) { <span class="accent">· 结果重复，已停止调用工具</span> }
+            }
         </small>
         @if (!QueueStarted)
         {

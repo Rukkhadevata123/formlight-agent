@@ -154,7 +154,7 @@ internal static class BrowserFixture
         {
             2 => ToolStream("preview", "apply_patch", JsonSerializer.Serialize(new { patch })),
             3 => CommitPreview(input),
-            4 => ToolStream("verify", "bash", """{"command":"printf 'guide.txt: check wording' >&2; exit 17"}"""),
+            4 => ToolStream("verify", "bash", """{"command":"printf 'guide.txt: check wording' >&2; exit 17","verify":true}"""),
             _ => Answer("## 已更新入口说明\n\n已在 `guide.txt` 标明 **Program.cs**。检查命令返回 `17`，请核对报错后再继续。")
         };
     }

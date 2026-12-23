@@ -341,6 +341,15 @@ internal static class ResponsesChecks
         Expect(excess.Status == TurnStatus.InvalidResponse && excess.Error!.Contains("272000 tokens", StringComparison.Ordinal)
             && fixture.Requests.Count == 0,
             "Oversized context reached the model endpoint.");
+        var near = new ResponseFixture(Answer("Enough evidence."));
+        using var nearHttp = new HttpClient(near);
+        var constrained = new ResponsesModelClient(nearHttp, new("https://provider.invalid/api"), "dummy-fixture", "fixture",
+            maxInputTokens: 4096);
+        var close = await new AgentLoop(constrained, []).RunAsync(string.Concat(Enumerable.Repeat(" a", 3700)));
+        Expect(close is { Status: TurnStatus.Completed, Diagnostics.Requests: [{ Input.EstimatedTokens: <= 4096 }] } &&
+            near.Requests.Single().GetProperty("instructions").GetString()!.Contains("Limit tool output", StringComparison.Ordinal),
+            "A nearly full request must include a warning within the configured limit.");
+
         var call = Function("a", "read_file", ReadFirst);
         var privateItem = new
         {

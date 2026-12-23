@@ -22,6 +22,8 @@ dotnet run --project src/Formlight.Agent.Web -c Release --no-build -- --root /pa
 
 ![选择模型、设置预算和更新凭据](images/providers.png)
 
+在「模型与思考」中刷新目录或手填模型，展开「模型能力与上下文」设置[可用窗口、预留输出与费用](configuration.md)。同一模型可以保存多个参数预设，随后在输入区的模型菜单中直接选择。会话详情按币种展示本轮和累计费用，未能计价的请求单独列出。
+
 ## 一轮问答还是一次编辑
 
 | 模式 | 本轮可用的工具 | 使用建议 |

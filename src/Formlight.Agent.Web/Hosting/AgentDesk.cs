@@ -37,6 +37,11 @@ internal sealed class AgentDesk : IAsyncDisposable
 
     internal WebOptions Options { get; }
     internal ProviderCatalog Providers { get; }
+
+    internal Task<ModelDirectory> RefreshModelsAsync(ProviderChoice provider)
+    {
+        return Providers.RefreshAsync(provider, _http, _shutdown.Token);
+    }
     internal DeskUpdates Updates { get; } = new();
     internal BackgroundJobs Jobs { get; }
 

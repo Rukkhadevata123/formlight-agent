@@ -20,6 +20,8 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 
 | 检查 | 关键断言 |
 | --- | --- |
+| `Discovery` | 只向配置端点请求模型目录，覆盖分页、缺字段、小窗口、按模型上限预留输出、离线回退及下线拒绝 |
+| `PresetsAndCosts` | 核对 Web 和 CLI 发出的模型 ID、思考等级与 1M 输入预算。检查预设删除、工具能力、混合币种、缺少计数和跨轮累计 |
 | `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |
 | `ReadDuringCheckpoint` | 读取历史时并发更新快照，检查记录完整性 |
 | `Steering` | 在两次调用间接收指令，保留完成项，跳过余项，按原 ID 交回结果并附上更正 |

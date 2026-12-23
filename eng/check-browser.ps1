@@ -536,6 +536,7 @@ typeDraft('本机项目草稿');
     Wait-PageState $a "document.querySelectorAll('.tool-group .tool').length===2 && !!document.querySelector('.facts') && !!document.querySelector('.writes')"
     Wait-PageState $a "document.querySelector('[data-call=verify][open]')?.innerText.includes('exit 17') && document.querySelector('.output pre.danger')?.textContent.includes('check wording')"
     Wait-PageState $a "document.querySelector('[data-call=verify] strong')?.textContent.includes('验证') && document.querySelector('.facts')?.innerText.includes('验证通过 0/1') && document.querySelector('.facts .danger')?.textContent.includes('失败 1')"
+    Wait-PageState $a "document.querySelector('.context-info progress')?.max===272000"
     Wait-PageState $a "document.querySelectorAll('.writes .file-row').length===1 && document.querySelector('.writes .patch-count').textContent==='+1−1' && document.querySelector('.usage')?.innerText.includes('115')"
     if ((Get-Content -Raw -LiteralPath (Join-Path $root 'guide.txt')).Trim() -ne 'Start at Program.cs.') { throw 'Guide did not change' }
     Save-View $a 'edit'
@@ -575,25 +576,49 @@ typeDraft('本机项目草稿');
     Wait-PageState $a "!!document.querySelector('.manage-models')"
     $null = Invoke-Page $a "document.querySelector('.manage-models').click()"
     Wait-PageState $a "!!document.querySelector('.new-model')"
+    $null = Invoke-Page $a "document.querySelector('.refresh-models').click()"
+    Wait-PageState $a "document.querySelectorAll('.directory-results button').length===2"
+    $null = Invoke-Page $a "var filter=document.querySelector('.directory-bar input');filter.value='alter';filter.dispatchEvent(new Event('input',{bubbles:true}))"
+    Wait-PageState $a "document.querySelectorAll('.directory-results button').length===1 && document.querySelector('.directory-results button').innerText==='alternate'"
     $null = Invoke-Page $a "document.querySelector('.new-model').click()"
     Wait-PageState $a "!!document.querySelector('[name=model-id]:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.directory-results button').click()"
+    Wait-PageState $a "document.querySelector('[name=model-id]').value==='alternate' && !document.querySelector('.window-editor button:nth-child(3)').disabled"
     $null = Invoke-Page $a @'
 function changeField(name,value,event='change') {
     const field=document.querySelector('[name='+name+']');
     field.value=value;
     field.dispatchEvent(new Event(event,{bubbles:true}));
 }
-changeField('model-id','alternate');
+document.querySelector('.capabilities').open=true;
+document.querySelector('.window-editor button:nth-child(3)').click();
+changeField('currency','USD');
+changeField('input-rate',2);
+changeField('output-rate',10);
+changeField('read-rate',1);
 changeField('efforts','none,low,high','input');
 '@
+    Wait-PageState $a "document.querySelector('.window-editor small').textContent.replace(/[^0-9]/g,'').startsWith('920576128000')"
     Wait-PageState $a "!!document.querySelector('.choice-menu.default-effort [data-value=low]')"
     $null = Invoke-Page $a "document.querySelector('button.default-effort').click()"
     Wait-PageState $a "!!document.querySelector('.default-effort:popover-open')"
     $null = Invoke-Page $a "document.querySelector('.default-effort [data-value=low]').click()"
     Wait-PageState $a "document.querySelector('button.default-effort').dataset.choice==='low'"
     $null = Invoke-Page $a "document.querySelector('.model-editor form').requestSubmit()"
-    Wait-PageState $a "document.querySelectorAll('.model-list button').length===3 && !document.querySelector('[name=model-id]:enabled')"
+    Wait-PageState $a "document.querySelectorAll('.model-editor > .model-list:not(.directory-results) button').length===3 && !document.querySelector('[name=model-id]:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.capabilities').scrollIntoView({block:'center',behavior:'instant'})"
     Save-View $a 'models'
+    $null = Invoke-Page $a "document.querySelector('.capabilities summary').click();document.querySelector('.model-presets summary').click()"
+    Wait-PageState $a "!!document.querySelector('.model-presets[open] summary .icon') && !document.querySelector('.capabilities').open"
+    $null = Invoke-Page $a "changeField('preset-name','审查');changeField('preset-requests',11);changeField('preset-reserve',64000);document.querySelector('.model-presets form').requestSubmit()"
+    Wait-PageState $a "document.querySelector('.model-presets summary').innerText.includes('1')"
+    $named = dotnet $cli providers --settings $config | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.preset -eq '审查' }
+    if ($named.maxInputTokens -ne 984576 -or $named.maxRequests -ne 11) { throw 'Preset did not inherit the model window' }
+    $null = Invoke-Page $a "document.querySelector('.model-presets .model-list button').click();document.querySelector('.model-presets').scrollIntoView({block:'center',behavior:'instant'})"
+    Wait-PageState $a "document.querySelector('[name=preset-name]').disabled && document.querySelector('[name=preset-requests]').value==='11' && document.querySelector('.model-presets .window-editor small').textContent.replace(/[^0-9]/g,'').startsWith('98457664000')"
+    Wait-PageState $a "document.querySelector('.model-presets summary').clientWidth===document.querySelector('.capabilities summary').clientWidth && document.querySelector('.model-presets form').clientWidth===document.querySelector('.model-editor > form').clientWidth"
+    Save-View $a 'preset'
+    'PASS model directory search, 1M window, named preset and shared CLI limits'
     $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
     Wait-PageState $a "!!document.querySelector('.choice-menu.model-picker button[data-value*=alternate]') && !document.querySelector('.panel')"
     $null = Invoke-Page $a "document.querySelector('button.model-picker').click()"
@@ -609,6 +634,8 @@ changeField('efforts','none,low,high','input');
     Wait-PageState $a "Array.from(document.querySelectorAll('.toolbar .picker')).every(p=>p.querySelector('.icon:last-child').getBoundingClientRect().left - p.querySelector('.choice-title').getBoundingClientRect().right <= 8)"
     Send-Prompt $a 'model-check 核实当前项目的入口'
     Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('Received alternate / high') && document.querySelector('.turn-effort')?.innerText==='high'"
+    Wait-PageState $a "document.querySelector('.costs')?.innerText.includes('USD') && document.querySelector('.costs').innerText.includes('费用未知')"
+    'PASS known request estimate and missing cache usage shown separately'
     if (!(Invoke-Page $a "document.querySelector('.output').textContent.includes('A different entry point.')")) { throw 'Same-name workspace cross-read' }
     $null = Invoke-BrowserCommand $a Page.reload
     Wait-PageState $a "document.querySelector('.turn-effort')?.innerText==='high' && document.querySelector('button.effort')?.dataset.choice===''"
@@ -620,7 +647,7 @@ changeField('efforts','none,low,high','input');
     Wait-PageState $a "document.querySelector('article:last-child .reasoning[open]')?.innerText.includes('已核对入口文件')"
     $null = Invoke-Page $a "document.querySelector('article:first-child .request-link').click()"
     Wait-PageState $a "document.querySelectorAll('.effort-report strong').length===3 && [...document.querySelectorAll('.effort-report strong')].every(el=>el.textContent==='high')"
-    Wait-PageState $a "document.querySelector('.request-panel').innerText.includes('1,250') && document.querySelector('.request-panel').innerText.includes('87') && document.querySelector('.request-panel progress').max===272000"
+    Wait-PageState $a "document.querySelector('.request-panel').innerText.includes('1,250') && document.querySelector('.request-panel').innerText.includes('87') && document.querySelector('.request-panel progress').max===920576 && document.querySelector('.request-panel').innerText.includes('0.00537')"
     Save-View $a 'diagnostics'
     $null = Invoke-Page $a "document.querySelector('.request-tabs button').click()"
     Wait-PageState $a "document.querySelector('.effort-report strong:last-child') && document.querySelector('.effort-report').innerText.includes('未回报') && !!document.querySelector('.tool-time')"

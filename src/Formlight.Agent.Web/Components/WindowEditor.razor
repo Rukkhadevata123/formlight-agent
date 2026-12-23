@@ -1,0 +1,61 @@
+<div class="window-editor">
+    <div class="model-list">
+        @foreach (var (label, value) in Windows)
+        {
+            <button type="button" aria-pressed="@(Window == value ? "true" : "false")" disabled="@Disabled(value)"
+                    @onclick="() => WindowChanged.InvokeAsync(value)">@label</button>
+        }
+    </div>
+    <div class="limit-fields">
+        <label>窗口总量
+            <input type="number" name="@(Prefix + "window")" min="2" max="@(Maximum ?? TokenLimits.ContextWindow)"
+                   placeholder="@(Window == 0 ? "模型最大值" : "继承")" value="@(Window == 0 ? null : Window)"
+                   @onchange="e => WindowChanged.InvokeAsync(Parse(e))" />
+        </label>
+        <label>预留输出
+            <input type="number" name="@(Prefix + "reserve")" min="1" max="@(OutputLimit ?? TokenLimits.MaxOutput)"
+                   placeholder="继承" value="@Output" @onchange="e => OutputChanged.InvokeAsync(Parse(e))" />
+        </label>
+    </div>
+    <small>@Effective</small>
+</div>
+
+@code {
+    [Parameter] public string Prefix { get; set; } = "";
+    [Parameter] public int? Maximum { get; set; }
+    [Parameter] public int? OutputLimit { get; set; }
+    [Parameter] public int? Window { get; set; }
+    [Parameter] public int? Output { get; set; }
+    [Parameter] public EventCallback<int?> WindowChanged { get; set; }
+    [Parameter] public EventCallback<int?> OutputChanged { get; set; }
+    [Parameter, EditorRequired] public ProviderChoice Model { get; set; } = default!;
+
+    private static readonly (string Label, int? Value)[] Windows =
+        [("继承", null), ("400K", 400_000), ("1M", 1_048_576), ("模型最大值", 0)];
+
+    private bool Disabled(int? value)
+    {
+        return value == 0 ? Maximum is null : value > (Maximum ?? TokenLimits.ContextWindow);
+    }
+
+    private static int? Parse(ChangeEventArgs e)
+    {
+        return int.TryParse(e.Value?.ToString(), out var count) ? count : null;
+    }
+
+    private string Effective
+    {
+        get
+        {
+            try
+            {
+                var preset = Prefix.Length > 0;
+                var (input, output) = TokenLimits.Resolve(new(Maximum, OutputLimit),
+                    preset ? Model.Settings.Budget : new(Window, Output),
+                    preset ? new(Window: Window, Output: Output) : null, Model.ProviderInput, Model.ProviderOutput);
+                return $"输入 {input:N0} · 输出 {output:N0} token";
+            }
+            catch (InvalidDataException e) { return e.Message; }
+        }
+    }
+}

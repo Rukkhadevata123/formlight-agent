@@ -10,7 +10,27 @@ public sealed record ProviderChoice(string Id, string Address, string Model, boo
     int? MaxEditRequests, TimeLimits Timeouts)
 {
     /// <summary>Identify both the deployment and model in history.</summary>
-    public string Label => $"{Id} · {Model} · {Address["https://".Length..].TrimEnd('/')}";
+    public string Label => $"{Id} · {Model} · {Address["https://".Length..].TrimEnd('/')}" +
+        (Preset is null ? "" : $" · {Preset}");
+
+    /// <summary>Combined display name. Only Model is sent to the endpoint.</summary>
+    public string DisplayName => Preset is null ? Model : $"{Model} / {Preset}";
+    /// <summary>Null for the base model.</summary>
+    public string? Preset { get; init; }
+    /// <summary>Differences from the base model.</summary>
+    public ModelPreset? Overrides { get; init; }
+    /// <summary>Manually specified settings, independent of directory refreshes.</summary>
+    public ModelSettings Settings { get; init; } = new();
+    /// <summary>Effective, merged metadata.</summary>
+    public ModelCapabilities Capabilities { get; init; } = new();
+    /// <summary>Last successful directory refresh, if present.</summary>
+    public DateTimeOffset? ListedAt { get; init; }
+    /// <summary>An unavailable selection stays visible until the user can correct it.</summary>
+    public string? Problem { get; init; }
+    /// <summary>Provider defaults before any model or preset limits.</summary>
+    public int ProviderInput { get; init; }
+    /// <summary>Provider output reservation before any model or preset limits.</summary>
+    public int ProviderOutput { get; init; }
 
     /// <summary>Editing inherits the general limit unless the provider has an explicit override.</summary>
     public int RequestLimit(bool editing)
@@ -41,8 +61,10 @@ public sealed class ProviderCatalog
         int? MaxEditRequests = null,
         int MaxInputTokens = TokenLimits.DefaultInput, int MaxOutputTokens = TokenLimits.MaxOutput,
         string? ReasoningEffort = null, string? ApiKeyFile = null, string? ProtectedKey = null,
-        string? Efforts = null, Dictionary<string, ExtraModel>? AdditionalModels = null, TimeLimits? Timeouts = null);
-    private sealed record ExtraModel(string? ReasoningEffort = null, string? Efforts = null);
+        string? Efforts = null, Dictionary<string, ExtraModel>? AdditionalModels = null, TimeLimits? Timeouts = null,
+        ModelSettings? Options = null, Dictionary<string, ModelPreset>? Presets = null, ModelDirectory? Directory = null);
+    private sealed record ExtraModel(string? ReasoningEffort = null, string? Efforts = null,
+        ModelSettings? Options = null, Dictionary<string, ModelPreset>? Presets = null);
     private sealed record Settings(string? DefaultProvider, Dictionary<string, Profile> Providers);
 
     private static readonly JsonSerializerOptions Json = new()
@@ -88,6 +110,8 @@ public sealed class ProviderCatalog
                 throw new InvalidDataException("Expected a Responses model, valid budgets and exactly one credential source.");
             }
             Validate(id, profile.Endpoint, profile.Model);
+            if (profile.Directory is { } directory && directory.Endpoint != profile.Endpoint.AbsoluteUri)
+                throw new InvalidDataException("目录与当前端点不匹配，请清除该提供方的 directory 后刷新。");
             ValidateRequests(profile.MaxRequests, profile.MaxEditRequests);
             TokenLimits.Validate(profile.MaxInputTokens, profile.MaxOutputTokens);
             profile.Timeouts?.Validate();
@@ -96,7 +120,8 @@ public sealed class ProviderCatalog
             foreach (var model in DescribeModels(id, profile))
             {
                 Validate(id, profile.Endpoint, model.Model);
-                model.ResolveEffort(null);
+                if (model.Problem is null)
+                    model.ResolveEffort(null);
             }
         }
     }
@@ -121,14 +146,47 @@ public sealed class ProviderCatalog
         }
     }
 
+    /// <summary>Read the last complete directory without accessing credentials or the network.</summary>
+    public ModelDirectory? CachedDirectory(string id)
+    {
+        lock (_gate)
+            return _settings.Providers.GetValueOrDefault(id)?.Directory;
+    }
+
+    /// <summary>Refresh one provider on explicit request. Do not hold the settings lock during I/O.</summary>
+    public async Task<ModelDirectory> RefreshAsync(ProviderChoice expected, HttpClient http, CancellationToken token)
+    {
+        Profile profile;
+        lock (_gate)
+        {
+            VerifySource();
+            profile = RequireCurrent(expected);
+        }
+        var key = await _credentials.ReadAsync(expected.Id, profile.Endpoint, profile.ApiKeyFile, profile.ProtectedKey, token);
+        var directory = await ModelDiscovery.FetchAsync(http, profile.Endpoint, key, profile.Directory, token);
+        foreach (var model in directory.Models.Values)
+            Levels(profile.Endpoint, model.Efforts, null);
+        lock (_gate)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(profile, RequireCurrent(expected)))
+                throw new InvalidDataException("刷新期间提供方已更新，请重试。");
+            var updated = profile with { Directory = directory };
+            Commit(_settings with { Providers = new(_settings.Providers) { [expected.Id] = updated } });
+        }
+        Changed?.Invoke();
+        return directory;
+    }
+
     /// <summary>An explicit ID overrides a saved selection. Never substitute the default if either is missing.</summary>
-    public ProviderChoice? SelectProvider(string? id, string? label, string? model = null)
+    public ProviderChoice? SelectProvider(string? id, string? label, string? model = null, string? preset = null)
     {
         var all = Choices();
         var selected = all.SingleOrDefault(choice => id is not null ? choice.Id == id && choice.Primary
             : label is not null ? choice.Label == label : choice.IsDefault);
-        return model is null || selected is null ? selected :
-            all.SingleOrDefault(choice => choice.Id == selected.Id && choice.Model == model);
+        return (model is null && preset is null) || selected is null ? selected :
+            all.SingleOrDefault(choice => choice.Id == selected.Id && choice.Model == (model ?? selected.Model) &&
+                choice.Preset == preset);
     }
 
     /// <summary>Editable protocol presets. Individual models may support fewer levels.</summary>
@@ -156,22 +214,70 @@ public sealed class ProviderCatalog
 
     private IEnumerable<ProviderChoice> DescribeModels(string id, Profile profile)
     {
-        yield return Describe(profile.Model, true, profile.ReasoningEffort, profile.Efforts);
+        foreach (var choice in Describe(profile.Model, true, new(profile.ReasoningEffort, profile.Efforts, profile.Options, profile.Presets)))
+            yield return choice;
         if (profile.AdditionalModels is not null)
         {
             foreach (var (name, model) in profile.AdditionalModels)
             {
-                yield return model is null ? throw new InvalidDataException("附加模型的配置不能为空。")
-                    : Describe(name, false, model.ReasoningEffort, model.Efforts);
+                if (model is null)
+                    throw new InvalidDataException("附加模型的配置不能为空。");
+                foreach (var choice in Describe(name, false, model))
+                    yield return choice;
             }
         }
 
-        ProviderChoice Describe(string name, bool primary, string? effort, string? levels)
+        IEnumerable<ProviderChoice> Describe(string name, bool primary, ExtraModel model)
         {
-            return new(id, profile.Endpoint.AbsoluteUri, name, primary && id == _settings.DefaultProvider,
-                profile.ProtectedKey is not null ? "DPAPI" : "file", profile.MaxInputTokens, profile.MaxOutputTokens,
-                primary, effort, Levels(profile.Endpoint, levels, effort), profile.MaxRequests, profile.MaxEditRequests,
-                profile.Timeouts ?? new());
+            var settings = model.Options ?? new();
+            settings.Rates?.Validate();
+            settings.Capabilities?.Validate();
+            var remote = profile.Directory?.Models.GetValueOrDefault(name);
+            var caps = (remote ?? new ModelCapabilities()).Overlay(settings.Capabilities ?? new());
+            caps.Validate();
+            var levels = caps.Reasoning == false ? "" : Levels(profile.Endpoint, model.Efforts ?? caps.Efforts, model.ReasoningEffort);
+            yield return Choice(null, null);
+            if (model.Presets is not null)
+            {
+                foreach (var (key, preset) in model.Presets)
+                {
+                    yield return preset is null || string.IsNullOrWhiteSpace(key) || key.Length > 48 || key.Contains('·') || key.Any(char.IsControl)
+                        ? throw new InvalidDataException("预设名称无效。") : Choice(key, preset);
+                }
+            }
+
+            ProviderChoice Choice(string? key, ModelPreset? preset)
+            {
+                var effort = preset?.Effort switch { "omit" => null, null => model.ReasoningEffort, var value => value };
+                var requests = preset?.Requests ?? profile.MaxRequests;
+                var edits = preset?.Requests is null ? profile.MaxEditRequests : null;
+                ValidateRequests(requests, edits);
+                var input = profile.MaxInputTokens;
+                var output = profile.MaxOutputTokens;
+                string? problem = null;
+                try
+                {
+                    (input, output) = TokenLimits.Resolve(caps, settings.Budget, preset, input, output);
+                    if (effort is not null && !levels.Split(',').Contains(effort))
+                        problem = "请检查当前模型或预设的思考等级。";
+                }
+                catch (InvalidDataException error) { problem = error.Message; }
+                if (profile.Directory?.Removed.Contains(name) == true)
+                    problem = "此模型已从服务端目录移除，请刷新目录或重新选择。";
+                return new(id, profile.Endpoint.AbsoluteUri, name, primary && key is null && id == _settings.DefaultProvider,
+                    profile.ProtectedKey is not null ? "DPAPI" : "file", input, output, primary && key is null, effort,
+                    levels, requests, edits, profile.Timeouts ?? new())
+                {
+                    Settings = settings,
+                    Capabilities = caps,
+                    Preset = key,
+                    Overrides = preset,
+                    Problem = problem,
+                    ProviderInput = profile.MaxInputTokens,
+                    ProviderOutput = profile.MaxOutputTokens,
+                    ListedAt = remote is null ? null : profile.Directory!.FetchedAt
+                };
+            }
         }
     }
 
@@ -193,10 +299,17 @@ public sealed class ProviderCatalog
             VerifySource();
             profile = RequireCurrent(selected);
         }
+        if (selected.Problem is { } problem)
+            throw new InvalidDataException(problem);
+        if (selected.Capabilities.Tools == false ||
+            selected.Capabilities.InputModalities?.Split(',').Contains("text") == false)
+        {
+            throw new InvalidDataException("此模型缺少文本输入或工具调用能力，请选择其他模型。");
+        }
         var resolved = selected.ResolveEffort(effort);
         var key = await _credentials.ReadAsync(id, profile.Endpoint, profile.ApiKeyFile, profile.ProtectedKey, token);
         var client = new ResponsesModelClient(http, profile.Endpoint, key, selected.Model,
-            profile.MaxOutputTokens, resolved, profile.MaxInputTokens);
+            selected.MaxOutputTokens, resolved, selected.MaxInputTokens, selected.Capabilities, selected.Settings.Rates);
         return (client, new OutputRedactor(key), selected.RequestLimit(editing));
     }
 
@@ -218,7 +331,7 @@ public sealed class ProviderCatalog
             }
             var entry = previous ?? new Profile("responses", endpoint, model);
             var (file, blob) = _credentials.Save(id, endpoint, key, allowPrivateFile);
-            entry = entry with { ApiKeyFile = file, ProtectedKey = blob };
+            entry = entry with { ApiKeyFile = file, ProtectedKey = blob, Directory = null };
             var profiles = new Dictionary<string, Profile>(_settings.Providers) { [id] = entry };
             Commit(new(_settings.DefaultProvider ?? id, profiles));
         }
@@ -226,7 +339,8 @@ public sealed class ProviderCatalog
     }
 
     /// <summary>Edit a model without duplicating the provider's credential or connection settings.</summary>
-    public void ConfigureModel(ProviderChoice expected, string model, string levels, string? effort, bool remove = false)
+    public void ConfigureModel(ProviderChoice expected, string model, string levels, string? effort, bool remove = false,
+        ModelSettings? settings = null)
     {
         lock (_gate)
         {
@@ -237,18 +351,56 @@ public sealed class ProviderCatalog
                 throw new InvalidDataException("模型已存在或配置已更改，请重新选择。");
             if (model == current.Model && remove)
                 throw new InvalidDataException("不能单独移除主模型。");
+            if (expected.Preset is not null)
+                throw new InvalidDataException("请选择基础模型。");
             var normalized = Levels(current.Endpoint, levels, effort);
+            var options = (settings ?? (expected.Model == model ? expected.Settings : new())) with { UpdatedAt = DateTimeOffset.UtcNow };
             if (model == current.Model)
-                current = current with { Efforts = normalized, ReasoningEffort = effort };
+                current = current with { Efforts = normalized, ReasoningEffort = effort, Options = options };
             else if (remove)
                 extra.Remove(model);
             else
-                extra[model] = new(effort, normalized);
+                extra[model] = new(effort, normalized, options, extra.GetValueOrDefault(model)?.Presets);
             current = current with { AdditionalModels = extra };
             if (!remove)
-                DescribeModels(expected.Id, current).Single(c => c.Model == model).ResolveEffort(null);
+                ValidateModel(expected.Id, current, model);
             var entries = new Dictionary<string, Profile>(_settings.Providers) { [expected.Id] = current };
             Commit(_settings with { Providers = entries });
+        }
+        Changed?.Invoke();
+    }
+
+    private void ValidateModel(string id, Profile profile, string model)
+    {
+        foreach (var choice in DescribeModels(id, profile).Where(c => c.Model == model))
+        {
+            if (choice.Problem is { } problem)
+                throw new InvalidDataException(problem);
+        }
+    }
+
+    /// <summary>Create, replace or remove one named set of parameter differences.</summary>
+    public void SetPreset(ProviderChoice expected, string name, ModelPreset? preset)
+    {
+        lock (_gate)
+        {
+            var current = RequireCurrent(expected);
+            var model = expected.Model;
+            var alternate = current.AdditionalModels?.GetValueOrDefault(model);
+            var items = new Dictionary<string, ModelPreset>((alternate is null ? current.Presets : alternate.Presets) ?? []);
+            if (expected.Preset != (items.ContainsKey(name) ? name : null))
+                throw new InvalidDataException("预设已更改，请重新选择。");
+            if (preset is null)
+                items.Remove(name);
+            else
+                items[name] = preset;
+            current = alternate is null ? current with { Presets = items } : current with
+            {
+                AdditionalModels = new(current.AdditionalModels!) { [model] = alternate with { Presets = items } }
+            };
+            if (preset is not null)
+                ValidateModel(expected.Id, current, model);
+            Commit(_settings with { Providers = new(_settings.Providers) { [expected.Id] = current } });
         }
         Changed?.Invoke();
     }

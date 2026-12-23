@@ -10,6 +10,7 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
 {
     internal List<JsonElement> Requests { get; } = [];
     internal Func<JsonElement, string>? Respond { get; init; }
+    internal Func<string, string>? DirectoryPage { get; init; }
     internal Func<int, CancellationToken, Task>? BeforeResponse { get; init; }
     internal Uri Endpoint { get; init; } = new("https://provider.invalid/api/responses");
     internal string Credential { get; set; } = "dummy-fixture";
@@ -17,8 +18,15 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
-        Expect(request.RequestUri == Endpoint, "Wrong endpoint.");
         Expect(request.Headers.Authorization?.ToString() == $"Bearer {Credential}", "Wrong model credential.");
+        if (request.Method == HttpMethod.Get)
+        {
+            var url = request.RequestUri!;
+            Expect(url.GetLeftPart(UriPartial.Path) == new Uri(Endpoint, "models").AbsoluteUri && DirectoryPage is not null,
+                "Unexpected model listing.");
+            return new(HttpStatusCode.OK) { Content = new StringContent(DirectoryPage!(url.Query), Encoding.UTF8, "application/json") };
+        }
+        Expect(request.RequestUri == Endpoint, "Wrong endpoint.");
         var body = await request.Content!.ReadAsStringAsync(token);
         Expect(!body.Contains(Credential, StringComparison.Ordinal), "Credential in model request body.");
         var payload = JsonElement.Parse(body);

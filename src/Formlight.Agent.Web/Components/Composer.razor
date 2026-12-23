@@ -43,8 +43,8 @@
             else
             {
                 <ChoiceMenu Css="model-picker" IconName="model" Label="模型提供方" Hint="@Selected" Selected="@Selected"
-                            Caption="@(Choice is { } selected ? $"{selected.Model} · {selected.Id}" : "选择模型")"
-                            Items="@Providers.Select(p => new ChoiceMenu.Choice(p.Label, p.Model, $"{p.Id} · {new Uri(p.Address).Authority}")).ToArray()"
+                            Caption="@(Choice is { } selected ? $"{selected.DisplayName} · {selected.Id}" : "选择模型")"
+                            Items="@Providers.Select(p => new ChoiceMenu.Choice(p.Label, p.DisplayName, p.Problem ?? $"{p.Id} · {new Uri(p.Address).Authority}")).ToArray()"
                             Changed="v => Select.InvokeAsync(v)" />
                 @if (Choice is { } model && model.Efforts.Length > 0)
                 {

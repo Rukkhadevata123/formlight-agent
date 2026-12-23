@@ -2,9 +2,30 @@
 
 <section class="model-editor">
     <h3>模型与思考</h3>
-    <p>同一连接下的模型共用密钥和请求预算。候选档位可按模型调整，服务端实际支持情况以提供方说明为准。</p>
+    <div class="directory-bar">
+        <input type="search" aria-label="搜索模型目录" placeholder="搜索服务端模型" @bind="_search" @bind:event="oninput"/>
+        <button type="button" class="refresh-models" disabled="@_refreshing" @onclick="RefreshAsync">
+            @(_refreshing ? "正在刷新" : "刷新目录")
+        </button>
+    </div>
+    @if (Directory is { } listing)
+    {
+        <small>上次刷新 @listing.FetchedAt.ToLocalTime().ToString("MM-dd HH:mm") · 共 @listing.Models.Count 个模型@(listing.Models.Count > 30 ? "，显示前 30 个匹配项" : "")</small>
+        <div class="directory-results model-list">
+            @foreach (var name in listing.Models.Keys.Where(id => id.Contains(_search, StringComparison.OrdinalIgnoreCase)).Take(30))
+            {
+                <button type="button" @onclick="() => Choose(name)">@name</button>
+            }
+        </div>
+    }
+    else
+    {
+        <small>点击刷新从当前提供方获取可用模型，也可以直接手填。</small>
+    }
+    @if (_discoveryError is not null) { <p role="alert">@_discoveryError</p> }
+    <h4>已配置模型</h4>
     <div class="model-list">
-        @foreach (var model in Models)
+        @foreach (var model in Models.Where(m => m.Preset is null))
         {
             <button @key="model.Label" aria-pressed="@(model == _editing ? "true" : "false")" @onclick="() => Edit(model)">
                 @model.Model @(model.Primary ? "· 主模型" : "")
@@ -14,12 +35,48 @@
     </div>
     <form @onsubmit="() => Save(false)" @onsubmit:preventDefault>
         <label>模型 ID<input name="model-id" required disabled="@(_editing is not null)" maxlength="160" @bind="_name"/></label>
+        @if (_editing?.Problem is { } warning) { <p role="alert">@warning</p> }
+        @if (Remote is { } caps)
+        {
+            <small>目录 · 窗口 @(caps.ContextWindow?.ToString("N0") ?? "未知") · 输出 @(caps.MaxOutputTokens?.ToString("N0") ?? "未知") · @(caps.InputModalities ?? "输入类型未知")</small>
+        }
+        @if (_editing?.Settings.UpdatedAt is { } at) { <small>本地设置 · @at.ToLocalTime().ToString("MM-dd HH:mm")</small> }
         <label>可选思考等级<input name="efforts" @bind="_levels" @bind:event="oninput" @bind:after="CheckDefault" placeholder="逗号分隔，留空不提供档位"/></label>
         <div class="default-level">
             <span>默认思考等级</span>
             <ChoiceMenu Css="default-effort" Label="默认思考等级" Caption="@(_default.Length == 0 ? "省略参数，由服务端决定" : _default)"
                         Items="DefaultOptions()" Selected="@_default" Changed="v => _default = v" />
         </div>
+        <details class="capabilities">
+            <summary>模型能力与上下文<Icon Name="down"/></summary>
+            <small>手填值优先，留空沿用目录。选择 1M 前请确认模型上限。</small>
+            <div class="limit-fields">
+                <label>最大窗口<input name="maximum" type="number" min="2" placeholder="@(Remote?.ContextWindow?.ToString() ?? "未知")" @bind="_maximum"/></label>
+                <label>最大输出<input name="output-limit" type="number" min="1" placeholder="@(Remote?.MaxOutputTokens?.ToString() ?? "未知")" @bind="_outputLimit"/></label>
+            </div>
+            <label>输入类型<input name="modalities" placeholder="@(Remote?.InputModalities ?? "text,image")" @bind="_modalities"/></label>
+            <div class="limit-fields">
+                <div class="default-level">工具调用
+                    <ChoiceMenu Css="tools-support" Label="工具调用" Items="Flags" Selected="@_tools" Caption="@Support(_tools, Remote?.Tools)" Changed="v => _tools = v"/>
+                </div>
+                <div class="default-level">思考控制
+                    <ChoiceMenu Css="reasoning-support" Label="思考控制" Items="Flags" Selected="@_reasoning" Caption="@Support(_reasoning, Remote?.Reasoning)" Changed="v => _reasoning = v"/>
+                </div>
+            </div>
+            <WindowEditor Model="Models[0]" Maximum="@(_maximum ?? Remote?.ContextWindow)" OutputLimit="@(_outputLimit ?? Remote?.MaxOutputTokens)"
+                          @bind-Window="_window" @bind-Output="_output"/>
+        </details>
+        <details class="rates">
+            <summary>费用估算<Icon Name="down"/></summary>
+            <small>填写每百万 token 单价。没有价格或缓存用量时，费用显示未知。</small>
+            <label>货币代码<input name="currency" placeholder="USD 或 CNY" maxlength="3" @bind="_currency"/></label>
+            <div class="limit-fields">
+                <label>普通输入<input type="number" step="any" min="0" name="input-rate" @bind="_inputRate"/></label>
+                <label>输出<input type="number" step="any" min="0" name="output-rate" @bind="_outputRate"/></label>
+                <label>缓存读取<input type="number" step="any" min="0" name="read-rate" @bind="_readRate"/></label>
+                <label>缓存写入<input type="number" step="any" min="0" name="write-rate" @bind="_writeRate"/></label>
+            </div>
+        </details>
         @if (_error is not null) { <p role="alert">@_error</p> }
         <footer>
             @if (_editing is { Primary: false })
@@ -29,6 +86,10 @@
             <button class="primary" type="submit">保存模型</button>
         </footer>
     </form>
+    @if (_editing is { } current)
+    {
+        <PresetEditor @key="current" Model="current" Presets="Models.Where(p => p.Model == current.Model && p.Preset is not null).ToArray()"/>
+    }
 </section>
 
 @code {
@@ -37,6 +98,51 @@
     private string _name = "", _levels = "", _default = "";
     private bool _confirm;
     private string? _error;
+    private string _search = "", _tools = "", _reasoning = "", _modalities = "", _currency = "";
+    private string? _discoveryError;
+    private bool _refreshing;
+    private int? _maximum, _outputLimit, _window, _output;
+    private decimal? _inputRate, _outputRate, _readRate, _writeRate;
+    private ModelDirectory? Directory => Desk.Providers.CachedDirectory(Models[0].Id);
+    private ModelCapabilities? Remote => Directory?.Models.GetValueOrDefault(_name);
+    private static readonly ChoiceMenu.Choice[] Flags = [new("", "沿用目录"), new("True", "支持"), new("False", "不支持")];
+
+    private static string Support(string value, bool? remote)
+    {
+        return value == "" ? remote switch { true => "目录 · 支持", false => "目录 · 不支持", _ => "未知" }
+            : value == "True" ? "支持" : "不支持";
+    }
+
+    private void Choose(string name)
+    {
+        Edit(Desk.Providers.SelectProvider(Models[0].Id, null, name));
+        _name = name;
+        if (_editing is null && Remote?.Efforts is { } levels)
+            _levels = levels;
+    }
+
+    private async Task RefreshAsync()
+    {
+        _refreshing = true;
+        _discoveryError = null;
+        try
+        {
+            await Desk.RefreshModelsAsync(Models[0]);
+            if (_editing is { } previous)
+            {
+                _editing = Desk.Providers.SelectProvider(previous.Id, null, previous.Model);
+                if (_levels == previous.Efforts && _editing is not null)
+                    _levels = _editing.Efforts;
+            }
+        }
+        catch (InvalidDataException e) { _discoveryError = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException
+            or OperationCanceledException or FormatException)
+        {
+            _discoveryError = "目录刷新失败，已保留本地配置。";
+        }
+        finally { _refreshing = false; }
+    }
 
     protected override void OnInitialized()
     {
@@ -61,6 +167,19 @@
         _name = model?.Model ?? "";
         _levels = model?.Efforts ?? ProviderCatalog.SuggestedEfforts(Models[0].Address);
         _default = model?.ReasoningEffort ?? "";
+        var options = model?.Settings;
+        _maximum = options?.Capabilities?.ContextWindow;
+        _outputLimit = options?.Capabilities?.MaxOutputTokens;
+        _modalities = options?.Capabilities?.InputModalities ?? "";
+        _tools = options?.Capabilities?.Tools?.ToString() ?? "";
+        _reasoning = options?.Capabilities?.Reasoning?.ToString() ?? "";
+        _window = options?.Budget?.Window;
+        _output = options?.Budget?.Output;
+        _currency = options?.Rates?.Currency ?? "";
+        _inputRate = options?.Rates?.Input;
+        _outputRate = options?.Rates?.Output;
+        _readRate = options?.Rates?.CacheRead;
+        _writeRate = options?.Rates?.CacheWrite;
         _confirm = false;
         _error = null;
     }
@@ -77,7 +196,18 @@
             var primary = Models[0];
             if (_editing is null && Models.Any(m => m.Model == _name))
                 throw new InvalidDataException("此模型已存在，请先选中它再修改。");
-            Desk.Providers.ConfigureModel(_editing ?? primary, _name, _levels, _default.Length == 0 ? null : _default, remove);
+            TokenRates? rates = null;
+            if (!remove && (_currency.Length > 0 || _inputRate.HasValue || _outputRate.HasValue || _readRate.HasValue || _writeRate.HasValue))
+            {
+                if (_inputRate is null || _outputRate is null)
+                    throw new InvalidDataException("请填写普通输入与输出单价。");
+                rates = new(_currency.ToUpperInvariant(), _inputRate.Value, _outputRate.Value, _readRate, _writeRate);
+            }
+            var input = string.Join(',', _modalities.ToLowerInvariant().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+            var caps = new ModelCapabilities(_maximum, _outputLimit, input.Length > 0 ? input : null,
+                bool.TryParse(_tools, out var tools) ? tools : null, bool.TryParse(_reasoning, out var reasoning) ? reasoning : null);
+            Desk.Providers.ConfigureModel(_editing ?? primary, _name, _levels, _default.Length == 0 ? null : _default, remove,
+                new(caps, new(_window, _output), rates));
             Edit(remove ? primary : Desk.Providers.SelectProvider(primary.Id, null, _name));
         }
         catch (InvalidDataException e) { _error = e.Message; }

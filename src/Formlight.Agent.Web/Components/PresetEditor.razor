@@ -1,0 +1,75 @@
+@inject AgentDesk Desk
+
+<details class="model-presets">
+    <summary>参数预设 · @Presets.Count<Icon Name="down"/></summary>
+    <div class="model-list">
+        @foreach (var item in Presets)
+        {
+            <button type="button" aria-pressed="@(item == _selected ? "true" : "false")"
+                    @onclick="() => Edit(item)">@item.Preset</button>
+        }
+        <button type="button" @onclick="() => Edit(null)"><Icon Name="add"/>新增</button>
+    </div>
+    <form @onsubmit="() => Save(false)" @onsubmit:preventDefault>
+        <div class="limit-fields">
+            <label>名称<input required name="preset-name" maxlength="48" disabled="@(_selected is not null)" @bind="_name" placeholder="如深入审查"/></label>
+            <label>每轮请求<input type="number" name="preset-requests" min="2" max="32" @bind="_requests" placeholder="继承问答或编辑上限"/></label>
+        </div>
+        <div class="default-level">
+            <ChoiceMenu Css="preset-effort" Label="预设思考等级" Items="Levels" Selected="@_effort"
+                        Caption="@(Levels.FirstOrDefault(c => c.Value == _effort)?.Text ?? "重新选择思考等级")" Changed="v => _effort = v"/>
+        </div>
+        <WindowEditor Model="Model" Prefix="preset-" Maximum="Model.Capabilities.ContextWindow" OutputLimit="Model.Capabilities.MaxOutputTokens"
+                      @bind-Window="_window" @bind-Output="_output" />
+        @if (_error is not null) { <p role="alert">@_error</p> }
+        <footer>
+            @if (_selected is not null)
+            {
+                <button type="button" @onclick="() => Save(true)" class="danger">@(_confirm ? "确认移除" : "移除预设")</button>
+            }
+            <button type="submit" class="primary">保存预设</button>
+        </footer>
+    </form>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public ProviderChoice Model { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<ProviderChoice> Presets { get; set; } = [];
+    private string _name = "", _effort = "";
+    private int? _requests, _window, _output;
+    private bool _confirm;
+    private ProviderChoice? _selected;
+    private string? _error;
+
+    private ChoiceMenu.Choice[] Levels => [new("", "继承模型思考等级"), new("omit", "省略参数"),
+        .. Model.Efforts.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => new ChoiceMenu.Choice(s, s))];
+
+    private void Edit(ProviderChoice? choice)
+    {
+        _selected = choice;
+        _name = choice?.Preset ?? "";
+        _effort = choice?.Overrides?.Effort ?? "";
+        _requests = choice?.Overrides?.Requests;
+        _window = choice?.Overrides?.Window;
+        _output = choice?.Overrides?.Output;
+        _error = null;
+        _confirm = false;
+    }
+
+    private void Save(bool remove)
+    {
+        if (remove && !_confirm)
+        {
+            _confirm = true;
+            return;
+        }
+        try
+        {
+            Desk.Providers.SetPreset(_selected ?? Model, _name.Trim(), remove ? null :
+                new(_effort.Length == 0 ? null : _effort, _window, _output, _requests));
+            Edit(null);
+        }
+        catch (InvalidDataException e) { _error = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _error = "无法保存预设。"; }
+    }
+}

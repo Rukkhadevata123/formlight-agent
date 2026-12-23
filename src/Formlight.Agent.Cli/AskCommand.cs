@@ -17,7 +17,8 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
-        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--effort LEVEL|omit] [--resume ID [--reviewed TURN]]" +
+        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--resume ID [--reviewed TURN]]" +
+        "\n       Formlight.Agent.Cli models PROVIDER_ID [--refresh] [--settings PATH]" +
         "\n       Formlight.Agent.Cli history [--settings PATH] [ID]\n       Formlight.Agent.Cli providers [--settings PATH]";
 
     private static readonly JsonSerializerOptions Export = new(JsonSerializerDefaults.Web)
@@ -28,6 +29,10 @@ public sealed class AskCommand(HttpClient modelHttp)
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        var providerId = args is ["models", var directoryId, ..] ? directoryId : null;
+        var refresh = args is ["models", _, "--refresh", ..];
+        if (providerId is not null)
+            args = ["providers", .. args[(refresh ? 3 : 2)..]];
         var list = args is ["providers"] or ["providers", "--settings", _];
         if (AskOptions.Parse(list ? ["history", .. args[1..]] : args) is not { } input)
         {
@@ -41,7 +46,16 @@ public sealed class AskCommand(HttpClient modelHttp)
             var home = new AgentHome(input.Settings);
             if (list)
             {
-                output.WriteLine(JsonSerializer.Serialize(home.OpenProviders().Choices(), Export));
+                var registry = home.OpenProviders();
+                if (providerId is null)
+                {
+                    output.WriteLine(JsonSerializer.Serialize(registry.Choices(), Export));
+                    return 0;
+                }
+                var target = registry.SelectProvider(providerId, null)
+                    ?? throw new InvalidDataException("Unknown provider.");
+                var listing = refresh ? await registry.RefreshAsync(target, modelHttp, token) : registry.CachedDirectory(providerId);
+                output.WriteLine(JsonSerializer.Serialize(listing, Export));
                 return 0;
             }
             if (input.Question is null)
@@ -53,7 +67,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             var previous = input.Conversation is { } id ? home.Store.Recent(id).FirstOrDefault() : null;
             if (input.Service is null && previous?.Target.DirectoryId is not null)
                 input = input with { Project = previous.Target.ProjectId };
-            var settings = providers.SelectProvider(input.Provider, previous?.Model, input.Model)
+            var settings = providers.SelectProvider(input.Provider, previous?.Model, input.Model, input.Preset)
                 ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
             await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
@@ -63,10 +77,12 @@ public sealed class AskCommand(HttpClient modelHttp)
             using var run = new AgentRun(home.Store, session, request, provider, timeouts: settings.Timeouts);
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
-            error.WriteLine($"Model {settings.Model} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
+            error.WriteLine($"Model {settings.DisplayName} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
             var since = Stopwatch.GetTimestamp();
             var turn = await run.RunAsync(token);
             Report(turn, Stopwatch.GetElapsedTime(since), error);
+            ReportCosts(error, "Turn", CostSummary.Include(turn));
+            ReportCosts(error, "Conversation", CostSummary.Include(turn, current.PriorCosts));
             if (run.Turn.Snapshot.NeedsReview)
                 error.WriteLine("Unverified effects. Inspect history and files before resuming. Do not replay the command.");
             if (turn.Status == TurnStatus.Completed)
@@ -143,6 +159,14 @@ public sealed class AskCommand(HttpClient modelHttp)
             throw new WorkspaceException("Conversation storage overlaps the workspace.");
         var catalog = await home.CreateCatalogAsync([new(new(input.Project), [workspace])], protectedPaths, token);
         return new LocalWorkspaceHost(catalog);
+    }
+
+    private static void ReportCosts(TextWriter error, string label, CostSummary costs)
+    {
+        foreach (var total in costs.Totals)
+            error.WriteLine($"{label} {(total.Reported ? "reported" : "estimated")}: {total.Currency} {total.Amount:G29}");
+        if (costs.Missing > 0)
+            error.WriteLine($"{label} cost unknown for {costs.Missing} request(s).");
     }
 
     private static void Report(TurnResult turn, TimeSpan elapsed, TextWriter error)

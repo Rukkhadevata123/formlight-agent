@@ -18,6 +18,18 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --roo
 
 CLI 返回 `0` 表示这一轮收到了完整回答。测试失败时模型也可以正常回答。标准错误中的 `Evidence` 汇总补丁、标记为验证的前台命令及跳过的操作。脚本可通过 `history CONVERSATION_ID` 查看 `result.evidence` 中的 `commits`、`passed`、`failed`、`pending` 和 `skipped`，再核对 `result.steps[].exchanges` 中的命令、结果及实际产物。没有验证记录时，零项失败也不能算作通过。
 
+## 查询目录与使用预设
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- models sample --refresh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- models sample
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --provider sample --preset 审查 --root /path/to/project "检查测试覆盖情况"
+```
+
+将 `sample` 换成实际提供方 ID。第一条命令请求服务端目录，第二条只读本地缓存，没有记录时返回 `null`。自定义配置时在末尾加 `--settings PATH`。刷新会更新配置文件，已运行的 Web 请从页面内刷新，避免两个进程同时修改配置。
+
+`providers` 列出已配置的模型和预设。通过 `--model ID --preset NAME` 选择附加模型的预设，省略模型时选用当前模型。未指定新选择时，续接保留原预设。显式 `--effort` 仅覆盖当轮。标准错误分开列出本轮与整段对话中已知的估算、回报金额和未知次数。费用规则见[配置说明](configuration.md#费用)。
+
 ## 检查历史并继续
 
 ```sh

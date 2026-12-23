@@ -37,6 +37,9 @@ public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, 
     /// <summary>This prompt was started by the previous live turn's completion.</summary>
     public bool FromQueue { get; init; }
 
+    /// <summary>All earlier turns, independent of the history page currently loaded.</summary>
+    public CostSummary? PriorCosts { get; init; }
+
     /// <summary>Bound the number of individual messages and checkpoint writes per batch.</summary>
     public const int MessageLimit = 16;
 
@@ -151,7 +154,10 @@ public sealed class ConversationStore(string directory)
             var entry = new TurnRecord(id, Guid.NewGuid(), (last?.Sequence ?? 0) + 1, DateTimeOffset.UtcNow,
                 target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."),
                 model, reasoningEffort)
-            { FromQueue = fromQueue };
+            {
+                FromQueue = fromQueue,
+                PriorCosts = last is null ? null : CostSummary.Include(last.Result, last.PriorCosts)
+            };
             var file = FileFor(path, entry.Sequence);
             Save(file, entry, replace: false);
             return new ConversationTurn(lease, entry, context, next => Save(file, next, replace: true));

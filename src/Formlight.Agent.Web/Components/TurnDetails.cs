@@ -45,7 +45,12 @@ public sealed class TurnDetails
     internal TurnDetails(TurnRecord record, bool running = false)
     {
         Record = record;
-        Model = record.Model?.Split(" · ").ElementAtOrDefault(1) ?? record.Model ?? "模型未知";
+        Model = record.Model?.Split(" · ") switch
+        {
+            [_, var name, _, var preset] => $"{name} / {preset}",
+            [_, var name, ..] => name,
+            _ => record.Model ?? "模型未知"
+        };
         Steps = [.. record.Result.Steps.Select((step, index) => step.Exchanges.Select((exchange, n) =>
             new ToolDisplay(exchange, $"tool-{record.TurnId:N}-{index}-{n}",
                 running && index + 1 == record.Result.RequestNumber)).ToArray())];

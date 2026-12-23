@@ -194,6 +194,24 @@ nav > small { display: block; margin: 1rem .9rem; }
 .target-card span { font-size: 13px; color: var(--soft); }
 .model-editor { border-radius: 12px; margin-top: 8px; padding: 14px; background: var(--sub); }
 .model-editor h3 { margin-top: 0; }
+.model-editor h4 { margin: 16px 0 4px; }
+.model-editor details { margin-top: 12px; border-top: 1px solid var(--line); }
+.model-editor summary { display: flex; align-items: center; justify-content: space-between; font-weight: 550; padding: 12px 0 6px; }
+.model-editor summary .icon { width: 15px; color: var(--quiet); transition: rotate .16s; }
+.model-editor details[open] > summary .icon { rotate: 180deg; }
+.model-editor summary:hover, .model-editor summary:hover .icon { color: var(--accent); }
+.model-editor .limit-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.model-editor .default-level { min-width: 0; margin-block: 8px; }
+.model-editor .picker { min-width: 0; }
+.directory-bar { display: flex; align-items: center; gap: 8px; }
+.directory-bar input { min-width: 0; }
+.directory-bar button { flex-shrink: 0; color: var(--accent); }
+.directory-results { max-height: 132px; overflow: auto; }
+.directory-results button { font-size: .85rem; }
+.window-editor { margin-top: 12px; }
+.model-editor small { display: block; margin: 5px 0; color: var(--quiet); }
+.model-editor .model-presets { margin-top: 16px; }
+.model-editor .model-presets .model-list { margin-top: 8px; }
 .model-list { display: flex; flex-wrap: wrap; gap: 3px; }
 .model-list button { overflow-wrap: anywhere; }
 .default-level { font-size: .9rem; }

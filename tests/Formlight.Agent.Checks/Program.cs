@@ -66,6 +66,8 @@ if (args.Length != 0)
     (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
     (nameof(ProviderChecks.SharedCatalog), ProviderChecks.SharedCatalog),
     (nameof(SelectionChecks.ModelSelection), SelectionChecks.ModelSelection),
+    (nameof(ModelChecks.Discovery), ModelChecks.Discovery),
+    (nameof(ModelChecks.PresetsAndCosts), ModelChecks.PresetsAndCosts),
     (nameof(SelectionChecks.WorkspaceSelection), SelectionChecks.WorkspaceSelection),
     (nameof(HostingChecks.TurnOwnership), HostingChecks.TurnOwnership),
     (nameof(ConversationChecks.Steering), ConversationChecks.Steering),

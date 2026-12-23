@@ -11,7 +11,7 @@
             @if (item.IsDefault) { <small class="accent">默认</small> }
             else { <button @onclick="() => Update(item, false)">设为默认</button> }
             <button class="manage-models" @onclick="() => _models = _models == item.Id ? null : item.Id">模型与思考</button>
-            <button class="budget" title="调整请求次数、用量和时限" @onclick="() => EditLimit(item)">输入 @item.MaxInputTokens · 输出 @item.MaxOutputTokens · 预算</button>
+            <button class="budget" title="调整提供方默认预算和时限" @onclick="() => EditLimit(item)">输入 @item.ProviderInput · 输出 @item.ProviderOutput · 预算</button>
             <button @onclick="() => Rotate(item)">换密钥</button>
             <button class="danger" @onclick="() => Update(item, true)">@(_deleting == item.Id ? "确认删除" : "删除")</button>
         </div>
@@ -34,7 +34,8 @@
                     </label>
                 </div>
                 <small class="request-hint">@RequestHint</small>
-                <h3>单次请求</h3>
+                <h3>单次请求默认值</h3>
+                <small>在「模型与思考」中可单独设置更大窗口与输出空间。</small>
                 <div class="limit-fields">
                     <label>输入上限（本地估算）
                         <input type="number" name="input-tokens" min="1" max="@(TokenLimits.ContextWindow - 1)" required @bind="_input" />
@@ -116,8 +117,8 @@
     private void EditLimit(ProviderChoice item)
     {
         _limitFor = item;
-        _input = item.MaxInputTokens;
-        _output = item.MaxOutputTokens;
+        _input = item.ProviderInput;
+        _output = item.ProviderOutput;
         _requests = item.MaxRequests;
         _editRequests = item.MaxEditRequests;
         (_turnSeconds, _requestSeconds, _idleSeconds) = item.Timeouts;

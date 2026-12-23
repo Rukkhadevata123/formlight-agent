@@ -31,7 +31,11 @@ public sealed record ModelRequest(
 public abstract class ModelContinuation;
 
 /// <summary>Token counts reported by the provider for one response.</summary>
-public sealed record TokenUsage(int Input, int Output, int? CachedInput = null, int? CacheWrite = null, int? ReasoningOutput = null);
+public sealed record TokenUsage(int Input, int Output, int? CachedInput = null, int? CacheWrite = null, int? ReasoningOutput = null)
+{
+    /// <summary>Calculated when usage arrives so later price changes cannot reprice history.</summary>
+    public RequestCost? Cost { get; init; }
+}
 
 /// <summary>A provider-independent part of a single streamed response.</summary>
 public abstract record ModelEvent;

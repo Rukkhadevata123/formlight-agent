@@ -19,6 +19,7 @@ public sealed class ResponsesModelClient : IModelClient
     private readonly int _maxInputTokens;
     private readonly int _maxOutputTokens;
     private readonly string _apiKey;
+    private readonly TokenRates? _rates;
 
     /// <summary>Configured effort for this turn. A null value omits the request parameter.</summary>
     public string? ReasoningEffort { get; }
@@ -32,12 +33,16 @@ public sealed class ResponsesModelClient : IModelClient
 
     /// <summary>Use a dedicated caller-owned HTTP client with redirects disabled and a trusted API base URI.</summary>
     public ResponsesModelClient(HttpClient http, Uri endpoint, string apiKey, string model,
-        int maxOutputTokens = TokenLimits.MaxOutput, string? reasoningEffort = null, int maxInputTokens = TokenLimits.DefaultInput)
+        int maxOutputTokens = TokenLimits.MaxOutput, string? reasoningEffort = null, int maxInputTokens = TokenLimits.DefaultInput,
+        ModelCapabilities? capabilities = null, TokenRates? rates = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
         _apiKey = apiKey;
-        TokenLimits.Validate(maxInputTokens, maxOutputTokens);
+        TokenLimits.Validate(maxInputTokens, maxOutputTokens, capabilities?.ContextWindow ?? TokenLimits.ContextWindow,
+            capabilities?.MaxOutputTokens ?? TokenLimits.MaxOutput);
+        _rates = rates;
+        _rates?.Validate();
         if (!endpoint.IsAbsoluteUri || endpoint.Scheme != Uri.UriSchemeHttps ||
             endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
         {
@@ -158,13 +163,26 @@ public sealed class ResponsesModelClient : IModelClient
         }
     }
 
-    private static TokenUsage? Usage(ResponseTokenUsage? usage)
+    private TokenUsage? Usage(ResponseTokenUsage? usage)
     {
+        if (usage is null)
+            return null;
         // The SDK initializes missing detail counters to zero. Do not report those as measured hits.
-        return usage is null ? null : new TokenUsage(usage.InputTokenCount, usage.OutputTokenCount,
+        var tokens = new TokenUsage(usage.InputTokenCount, usage.OutputTokenCount,
             usage.InputTokenDetails?.CachedTokenCount is > 0 and var read ? read : null,
             usage.InputTokenDetails?.CacheWriteTokenCount is > 0 and var written ? written : null,
             usage.OutputTokenDetails?.ReasoningTokenCount is > 0 and var reasoning ? reasoning : null);
+        // Some compatible services extend usage with a numeric cost and explicit currency.
+        var fields = JsonElement.Parse(ModelReaderWriter.Write(usage).ToMemory().Span);
+        RequestCost? cost = null;
+        if (fields.TryGetProperty("cost", out var price) && price.ValueKind == JsonValueKind.Number &&
+            price.TryGetDecimal(out var amount) && amount is >= 0 and <= 1_000_000_000m &&
+            fields.TryGetProperty("cost_currency", out var code) && code.ValueKind == JsonValueKind.String &&
+            TokenRates.ValidCurrency(code.GetString()))
+        {
+            cost = new(code.GetString()!, amount, true);
+        }
+        return tokens with { Cost = cost ?? _rates?.Estimate(tokens) };
     }
 
     private CreateResponseOptions CreateOptions(ModelRequest request, bool compactPatches = false)

@@ -63,6 +63,21 @@
                 }
             }
         </section>
+        <section class="costs">
+            <h2><Icon Name="dash" />费用</h2>
+            @foreach (var (title, prior) in new[] { ("本轮", (CostSummary?)null), ("会话累计", Details.Record.PriorCosts) })
+            {
+                var costs = CostSummary.Include(Details.Record.Result, prior);
+                @foreach (var amount in costs.Totals)
+                {
+                    <div class="kv"><span>@title · @(amount.Reported ? "回报" : "估算")</span><span>@amount.Currency @amount.Amount.ToString("G29")</span></div>
+                }
+                @if (costs.Missing > 0)
+                {
+                    <div class="kv"><span>@title</span><span>@costs.Missing 次费用未知</span></div>
+                }
+            }
+        </section>
         <section>
             <h2><Icon Name="activity" />运行信息</h2>
             <div class="kv"><span>执行端</span><span>本机 · Execution</span></div>

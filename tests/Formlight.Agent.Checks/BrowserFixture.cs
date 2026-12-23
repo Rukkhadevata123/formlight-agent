@@ -18,7 +18,12 @@ internal static class BrowserFixture
         var second = Directory.CreateDirectory(Path.Combine("other", "demo-project"));
         File.WriteAllText(Path.Combine(second.FullName, "guide.txt"), "A different entry point.");
         await AgentServer.RunAsync(["--settings", "settings.json", "--port", port],
-            new ResponseFixture { Credential = "browser-fixture", Respond = Respond }, deadline.Token);
+            new ResponseFixture
+            {
+                Credential = "browser-fixture",
+                DirectoryPage = _ => """{"data":[{"id":"demo-model"},{"id":"alternate","context_window":1048576,"max_output_tokens":128000}]}""",
+                Respond = Respond
+            }, deadline.Token);
     }
 
     private static string Respond(JsonElement body)

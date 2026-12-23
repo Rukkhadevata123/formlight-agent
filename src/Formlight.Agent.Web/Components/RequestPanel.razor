@@ -53,6 +53,18 @@
         <div class="kv"><span>输出中的推理用量</span><span>@(Usage?.ReasoningOutput?.ToString("N0") ?? "—")</span></div>
         <div class="kv"><span>整轮累计输入 / 输出</span><span>@Pair(Details.Usage?.Input, Details.Usage?.Output)</span></div>
         <small>缓存和推理用量仅在大于零时显示。</small>
+        @if (Usage?.Cost is { } cost)
+        {
+            <div class="kv"><span>本次费用 · @(cost.Reported ? "服务端回报" : "估算")</span><span>@cost.Currency @cost.Total.ToString("G29")</span></div>
+            @if (!cost.Reported)
+            {
+                <small>输入 @cost.Input?.ToString("G29") · 缓存 @cost.Cache?.ToString("G29") · 输出 @cost.Output?.ToString("G29")</small>
+            }
+        }
+        else
+        {
+            <div class="kv"><span>本次费用</span><span>未知</span></div>
+        }
     </section>
     <section>
         <h3>本次耗时</h3>

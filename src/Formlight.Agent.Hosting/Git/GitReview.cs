@@ -14,12 +14,11 @@ internal sealed record GitReview(ReviewScope Scope, TurnAttachment.Source Eviden
         internal string[] Revisions => Root ? [Tip] : [Base, Tip];
     }
 
-    internal static async Task<GitReview> PrepareAsync(IWorkspaceSession session, ReviewTarget target,
+    internal static async Task<GitReview> PrepareAsync(LocalGit? git, IWorkspaceSession session, ReviewTarget target,
         OutputRedactor redact, int inputLimit, CancellationToken token)
     {
-        if (session.LocalWorkspace is not { } workspace || session.Target.RepositoryId is null)
+        if (git is null)
             throw new InvalidDataException("审查需要本机 Git 工作区，请选择仓库根目录。");
-        var git = new LocalGit(workspace);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         try

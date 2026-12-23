@@ -26,15 +26,18 @@ internal sealed record GitSnapshot(string Head, Dictionary<string, GitEntry> Fil
     }
 }
 
+/// <summary>Read one bounded Git report against the selected checkout.</summary>
+public delegate Task<string> GitReport(string root, CancellationToken token, params string[] arguments);
+
 // Keep Git plumbing local. No checkout, index refresh, shell, external diff or textconv.
-internal sealed class LocalGit(ProjectWorkspace workspace)
+internal sealed class LocalGit(ProjectWorkspace workspace, GitReport read)
 {
     internal async Task<string> RunAsync(CancellationToken token, params string[] args)
     {
         workspace.VerifyIdentity();
         if (!Path.Exists(Path.Combine(workspace.Root, ".git")))
             throw new InvalidDataException("当前目录不是 Git 工作区根目录。");
-        var output = await GitWorktree.ReportAsync(workspace.Root, token,
+        var output = await read(workspace.Root, token,
             ["--literal-pathspecs", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", .. args]);
         workspace.VerifyIdentity();
         return output;

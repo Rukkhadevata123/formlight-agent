@@ -14,10 +14,14 @@ internal static class BrowserFixture
         File.WriteAllText(Path.Combine(root, "guide.txt"), "The entry point is Program.cs.");
         JobChecks.Project(root);
         GeometryChecks.CopyReport(root);
-        await GitChecks.SeedAsync(Path.Combine(Environment.CurrentDirectory, "review-example"));
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        await new GitChecks(deadline.Token).SeedAsync(Path.Combine(Environment.CurrentDirectory, "review-example"));
         var second = Directory.CreateDirectory(Path.Combine("other", "demo-project"));
         File.WriteAllText(Path.Combine(second.FullName, "guide.txt"), "A different entry point.");
+        // No HTTP shutdown route. Only the driver writes to the fixture's private root.
+        using var stop = new FileSystemWatcher(Environment.CurrentDirectory, "stop-host");
+        stop.Created += (_, _) => deadline.Cancel();
+        stop.EnableRaisingEvents = true;
         await AgentServer.RunAsync(["--settings", "settings.json", "--port", port],
             new ResponseFixture
             {

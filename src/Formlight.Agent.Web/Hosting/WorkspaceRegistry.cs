@@ -109,7 +109,7 @@ internal sealed class WorkspaceRegistry(AgentHome home, ProviderCatalog provider
         }
     }
 
-    // AgentDesk serializes mutations with admission. Readers see one complete snapshot.
+    // AgentDesk serializes registry mutations. Admissions recheck the selected slot before publishing.
     internal async Task<Checkout> RegisterAsync(Checkout preview, CancellationToken token)
     {
         var current = await InspectAsync(preview.Root, token, preview.Id);

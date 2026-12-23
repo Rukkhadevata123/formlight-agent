@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 namespace Formlight.Agent.Core.Loop;
 
 // Keep only per-turn comparison keys. Neither dispatch IDs nor generated call IDs indicate progress.
@@ -21,13 +19,13 @@ internal sealed class TurnProgress(int repeatLimit)
         _repeats = 0;
     }
 
-    internal void Observe(ImmutableArray<ToolExchange> batch)
+    internal void Observe(AgentStep step)
     {
-        if (batch.IsEmpty)
+        if (step.Exchanges.IsEmpty)
             return;
         var repeated = true;
-        var rejected = batch.Any(e => e.Result.Status == ToolStatus.InvalidArguments);
-        foreach (var (_, result) in batch)
+        var rejected = step.RejectedBatch();
+        foreach (var (_, result) in step.Exchanges)
         {
             if (result.Status == ToolStatus.Skipped)
                 _skipped++;

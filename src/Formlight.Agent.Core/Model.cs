@@ -211,6 +211,20 @@ public sealed record AgentStep(string Text, ImmutableArray<ToolExchange> Exchang
 {
     /// <summary>Only successful summary steps become durable context boundaries. Text holds the summary.</summary>
     public ContextCheckpoint? Compaction { get; init; }
+
+    /// <summary>One invalid argument prevents dispatch of every call in the batch.</summary>
+    public bool RejectedBatch()
+    {
+        return Exchanges.Any(e => e.Result.Status == ToolStatus.InvalidArguments);
+    }
+
+    /// <summary>Keep IDs and diagnostics, but never resubmit arguments from an undispatched rejected batch.</summary>
+    public ImmutableArray<ToolExchange> ModelExchanges()
+    {
+        return RejectedBatch()
+            ? [.. Exchanges.Select(e => e with { Call = e.Call with { Arguments = "{}" } })]
+            : Exchanges;
+    }
 }
 
 /// <summary>Pairs a tool's result with the exact request that produced it.</summary>

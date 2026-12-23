@@ -58,6 +58,67 @@ internal static class ReliabilityChecks
             result.Recording!.Requests[1].Replay(result.Steps[1]) == "Matched", $"Failed correction: {result.Error}");
     }
 
+    internal static async Task RejectedBatchSummary()
+    {
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(default);
+        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(default));
+        await using var session = await host.OpenAsync("alpha", "main");
+        var store = new ConversationStore(files.History);
+        var write = Function("prefix", "bash", """{"command":"echo UNSENT_BASH > forbidden"}""");
+        var patch = Function("preview", "apply_patch", """{"patch":"*** Begin Patch\n*** Add File: never\n+UNSENT_PATCH\n*** End Patch"}""");
+        var bad = Function("bad", "read_output", """{"output_id":"invalid-id","field":"content"}""");
+        var batch = Start(0, "prefix", "bash") + Finish(0, write) + Start(1, "preview", "apply_patch") + Finish(1, patch) +
+            Start(2, "bad", "read_output") + Finish(2, bad) + Completed(write, patch, bad);
+        foreach (var compact in new[] { false, true })
+        {
+            Guid id;
+            var read = ToolStream("read", "read_file", """{"path":"guide.txt"}""");
+            var fixture = new ResponseFixture(batch, read, Answer(compact ? "Checkpoint" : "Done"), Answer("Next"));
+            using var http = new HttpClient(fixture);
+            var loop = new AgentLoop(Client(http), WorkspaceTools.Create(session, true), compact ? 5 : 3);
+            using (var turn = store.Begin(session.Target, "Inspect", editing: true))
+            {
+                id = turn.Snapshot.ConversationId;
+                if (compact)
+                {
+                    loop.Progress += (number, _) =>
+                    {
+                        if (number == 2 && turn.Snapshot.Instructions.IsEmpty)
+                            Expect(turn.Steer(turn.Snapshot.TurnId, "/compact"), "Could not request compaction.");
+                    };
+                }
+                var result = await loop.RunAsync(turn);
+                Expect(result.Status == TurnStatus.Completed && result.Diagnostics!.Requests[0].Dispatched == 0,
+                    "Rejected batch interrupted the turn or executed.");
+            }
+            var saved = store.Latest().Single(t => t.ConversationId == id);
+            var receipts = saved.Result.Steps[0].Exchanges;
+            Expect(receipts is
+                [{ Call.OperationId: null, Result.Status: ToolStatus.Skipped },
+                { Result.Status: ToolStatus.Skipped }, { Result.Status: ToolStatus.InvalidArguments }] &&
+                receipts[0].Call.Arguments.Contains("UNSENT_BASH", StringComparison.Ordinal) &&
+                receipts[1].Call.Arguments.Contains("UNSENT_PATCH", StringComparison.Ordinal) &&
+                !File.Exists(Path.Combine(files.First, "forbidden")), "Local receipt lost or rejected command executed.");
+            if (!compact)
+            {
+                using var later = store.Begin(session.Target, "Next turn", resume: id);
+                await loop.RunAsync(later);
+            }
+            Expect(fixture.Requests.Count == 4 && fixture.Requests[2].GetProperty("instructions").GetString()!
+                .Contains("conversation checkpoint", StringComparison.Ordinal) == compact, "Missing summary, history or compaction request.");
+            var summary = fixture.Requests[2].GetProperty("input").GetRawText();
+            Expect(summary.Contains("output_id", StringComparison.Ordinal) && summary.Contains("Skipped", StringComparison.Ordinal) &&
+                summary.Contains("InvalidArguments", StringComparison.Ordinal), "Summary omitted the rejection or correction field.");
+            foreach (var body in fixture.Requests.Skip(1))
+            {
+                var input = body.GetProperty("input").GetRawText();
+                Expect(!input.Contains("UNSENT_", StringComparison.Ordinal) && !input.Contains("invalid-id", StringComparison.Ordinal),
+                    "Rejected arguments resurfaced in model input.");
+            }
+        }
+    }
+
     internal static async Task RejectedUsage()
     {
         var reported = new TokenUsage(123, 45) { Cost = new("USD", 0.25m, true) };

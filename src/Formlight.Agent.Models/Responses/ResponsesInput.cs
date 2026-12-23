@@ -37,7 +37,7 @@ internal sealed class ResponsesInput
         var first = checkpoint?.Compaction?.ThroughStep ?? 0;
         var end = plan?.Boundary.ThroughStep ?? request.History.Length;
         var steps = request.History.Skip(first).Take(end - first).Where(s => s.Compaction is null).ToArray();
-        ToolExchange[] exchanges = standalone ? [.. steps.SelectMany(s => s.Exchanges)]
+        ToolExchange[] exchanges = standalone ? [.. steps.SelectMany(s => s.ModelExchanges())]
             : steps.Length == 0 ? [] : [.. steps[^1].Exchanges];
         if (plan is not null)
             exchanges = [.. exchanges.Where(e => e.Result.SkillSource is null)];
@@ -78,7 +78,7 @@ internal sealed class ResponsesInput
             if (request.Continuation is not Continuation previous || previous.Owner != owner)
                 throw new InvalidDataException("Missing continuation for this model.");
             // Keep the SDK's item IDs and opaque continuation, but never echo rejected arguments.
-            if (exchanges.Any(e => e.Result.Status == ToolStatus.InvalidArguments))
+            if (steps[^1].RejectedBatch())
             {
                 foreach (var item in previous.Items.Skip(previous.LastResponse))
                 {
@@ -145,7 +145,7 @@ internal sealed class ResponsesInput
             var (call, result) = exchange;
             var (output, note) = outputs.Render(exchange, historical: true);
             var arguments = call.Arguments;
-            if (call.Name == "apply_patch" && result.Status != ToolStatus.InvalidArguments && (reduced || Encoding.UTF8.GetByteCount(arguments) > 8192))
+            if (call.Name == "apply_patch" && arguments != "{}" && (reduced || Encoding.UTF8.GetByteCount(arguments) > 8192))
             {
                 arguments = PatchSize(arguments);
                 note = note is null ? "总结已省略补丁正文" : note + "，总结已省略补丁正文";

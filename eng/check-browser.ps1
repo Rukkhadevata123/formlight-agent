@@ -4,7 +4,6 @@ param([string]$Screenshots, [string]$Chrome = "$env:ProgramFiles\Google\Chrome\A
 $ErrorActionPreference = 'Stop'
 $fixture = [IO.Directory]::CreateTempSubdirectory('formlight-browser-')
 $clients = [Collections.Generic.List[object]]::new()
-$processes = [Collections.Generic.List[object]]::new()
 $script:requestId = 0
 
 function Start-TestProcess([string]$File, [string[]]$Arguments) {
@@ -15,9 +14,34 @@ function Start-TestProcess([string]$File, [string[]]$Arguments) {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
-    $process = [Diagnostics.Process]::Start($start)
-    $processes.Add($process)
-    return $process
+    return [Diagnostics.Process]::Start($start)
+}
+
+function Stop-TestProcess($Process, [string]$Name) {
+    if (!$Process) { return }
+    try {
+        if (!$Process.HasExited) {
+            try {
+                if ($Name -eq 'Chrome') {
+                    if ($a) { $null = Invoke-BrowserCommand $a Browser.close }
+                } else {
+                    [IO.File]::WriteAllText((Join-Path $fixture.FullName 'stop-host'), '')
+                }
+            } catch {
+                # Chrome may close the DevTools socket before acknowledging Browser.close.
+                if (!$Process.HasExited) { Write-Verbose "$Name shutdown signal: $_" }
+            }
+        }
+        if (!$Process.WaitForExit(8000)) {
+            Write-Warning "$Name did not exit after shutdown. Stopping the test process tree."
+            try { $Process.Kill($true) }
+            catch { if (!$Process.WaitForExit(2000)) { throw } }
+            if (!$Process.WaitForExit(5000)) { throw "$Name is still running." }
+        } elseif ($Process.ExitCode -ne 0) {
+            throw "$Name exited with code $($Process.ExitCode)."
+        }
+        "Stopped $Name (PID $($Process.Id))"
+    } finally { $Process.Dispose() }
 }
 
 function Invoke-BrowserCommand($Tab, $Method, $Params = @{}) {
@@ -289,6 +313,8 @@ document.querySelector('.panel form').requestSubmit()
     'PASS cross-tab steering, skipped operations and cancellation'
     Send-Prompt $a '整理项目入口'
     Wait-PageState $a "!!document.querySelector('.queue') && !!document.querySelector('article:last-child .tool')"
+    $queueTurn = Invoke-Page $a "document.querySelector('article:last-child').dataset.turn"
+    $priorCount = Invoke-Page $a "document.querySelectorAll('.turn').length"
     $null = Invoke-Page $a "var area=document.querySelector('textarea');area.value='再看测试';area.dispatchEvent(new Event('input',{bubbles:true}));area.focus()"
     Wait-PageState $a "!!document.querySelector('.queue-shortcut:enabled')"
     $null = Invoke-Page $a "['shiftKey','isComposing','repeat'].every(key=>{area.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,[key]:true}));return true})"
@@ -316,8 +342,8 @@ document.querySelector('.panel form').requestSubmit()
     Save-View $b 'queue-mobile'
     [IO.File]::WriteAllText($signal,'done')
     foreach ($tab in $a,$b) {
-        Wait-PageState $tab "document.querySelectorAll('.facts').length===5 && document.querySelector('article:last-child .user-message').textContent==='再看离线测试\n\n最后写个总结' && !document.querySelector('.cancel')"
-        Wait-PageState $tab "document.querySelectorAll('.unsent').length===1 && document.querySelectorAll('article:nth-child(4) .tool').length===2 && !document.querySelector('article:nth-child(4) .correction')"
+        Wait-PageState $tab "document.querySelectorAll('.facts').length===$($priorCount + 1) && document.querySelector('article:last-child .user-message').textContent==='再看离线测试\n\n最后写个总结' && !document.querySelector('.cancel')"
+        Wait-PageState $tab "document.querySelectorAll('.unsent').length===1 && document.querySelectorAll('article[data-turn=`"$queueTurn`"] .tool').length===2 && !document.querySelector('article[data-turn=`"$queueTurn`"] .correction')"
     }
     'PASS queue hotkey, mouse, withdrawal, reload, single ordered successor and draft recovery'
     $null = Invoke-Page $a "document.querySelector('.manage').click()"
@@ -1048,15 +1074,21 @@ true
     Save-View $a 'review-mobile'
     'PASS empty review, actual Bash diff, scope selection, read-only review, reload and mobile layout'
 }
+catch {
+    $testFailure = $_
+    throw
+}
 finally {
+    $failures = @()
+    try { Stop-TestProcess $browser 'Chrome' } catch { $failures += "Chrome: $_" }
     foreach ($client in $clients) { $client.Dispose() }
-    foreach ($process in $processes) {
-        if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
-        $process.Dispose()
-    }
-    if ($errors) { $errors.GetAwaiter().GetResult() | Write-Host }
-    if ($logs) { $logs.GetAwaiter().GetResult() | Write-Host }
-    if ($fixture.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
+    try { Stop-TestProcess $web 'Web fixture' } catch { $failures += "Web fixture: $_" }
+    if ($errors -and $errors.IsCompletedSuccessfully) { $errors.Result | Write-Host }
+    if ($logs -and $logs.IsCompletedSuccessfully) { $logs.Result | Write-Host }
+    if ($failures.Count) {
+        if (!$testFailure) { throw ($failures -join [Environment]::NewLine) }
+        Write-Warning ($failures -join [Environment]::NewLine)
+    } elseif ($fixture.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
         $fixture.Name.StartsWith('formlight-browser-')) {
         $objects = Join-Path $fixture.FullName 'review-example/.git/objects'
         if ($IsWindows -and (Test-Path -LiteralPath $objects)) {

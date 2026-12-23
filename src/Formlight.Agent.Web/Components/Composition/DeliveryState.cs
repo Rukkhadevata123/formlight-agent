@@ -32,7 +32,7 @@ internal readonly record struct DeliveryState(int Remaining, DeliveryBlock Reaso
             _ when attachmentBlocked => DeliveryBlock.Attachment,
             { Length: 0 } or { QuestionLength: 0 } => DeliveryBlock.Empty,
             { Aside: true } => DeliveryBlock.None,
-            _ when active?.Cancelling == true => DeliveryBlock.Stopping,
+            _ when active?.ControlsClosed == true => DeliveryBlock.Stopping,
             _ when reviewRequired => DeliveryBlock.ReviewRequired,
             { Compact: true } when !hasConversation => DeliveryBlock.MissingConversation,
             _ when queue && active is null => DeliveryBlock.NoActiveTurn,

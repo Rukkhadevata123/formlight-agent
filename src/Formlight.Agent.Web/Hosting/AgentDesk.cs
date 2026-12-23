@@ -1,5 +1,6 @@
 using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
+using Formlight.Agent.Hosting.Git;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
 using Formlight.Agent.Web.Hosting.Jobs;
@@ -18,19 +19,23 @@ internal sealed class AgentDesk : IAsyncDisposable
     private readonly Lock _gate = new();
     // Readers must not race a directory rename. Always acquire this before _gate when both are needed.
     private readonly Lock _history = new();
-    private readonly SemaphoreSlim _admission = new(1, 1);
+    private readonly SemaphoreSlim _registry = new(1, 1);
+    private readonly HashSet<Task> _preparing = [];
 
     // Publish the summary and its live owner together. A completed entry holds no execution state.
     private sealed class Entry(ConversationSummary summary, ActiveTurn? owner = null)
     {
         internal ConversationSummary Summary { get; } = summary with { Active = owner is not null };
         internal ActiveTurn? Owner => owner;
+        internal bool Preparing { get; set; }
+        internal bool Busy => Preparing || Owner is not null;
     }
 
     private readonly Dictionary<Guid, Entry> _threads = [];
     private readonly Dictionary<string, List<ConversationSummary>> _unregistered = [];
     private readonly ConversationStore _store;
     private readonly HttpClient _http;
+    private readonly GitReport? _gitReport;
     private readonly CancellationTokenSource _shutdown;
     private readonly ILogger<AgentDesk> _log;
     private readonly Func<TurnRecord, OutputRedactor, WorkspaceSlot.Lease, JobTools?> _bindJobs;
@@ -46,9 +51,10 @@ internal sealed class AgentDesk : IAsyncDisposable
     internal BackgroundJobs Jobs { get; }
 
     internal AgentDesk(WebOptions options, HttpMessageHandler handler, IHostApplicationLifetime lifetime, ILogger<AgentDesk> log,
-        Func<TurnRecord, OutputRedactor, WorkspaceSlot.Lease, JobTools?>? bindJobs = null)
+        Func<TurnRecord, OutputRedactor, WorkspaceSlot.Lease, JobTools?>? bindJobs = null, GitReport? gitReport = null)
     {
         Options = options;
+        _gitReport = gitReport;
         _log = log;
         Providers = options.Providers;
         Providers.Changed += Updates.Signal;
@@ -79,7 +85,8 @@ internal sealed class AgentDesk : IAsyncDisposable
 
     internal async Task<Checkout> RegisterAsync(Checkout preview, CancellationToken token)
     {
-        await _admission.WaitAsync(token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, token);
+        await _registry.WaitAsync(linked.Token);
         try
         {
             // Reopening a directory used with --root can reuse its original binding, never another directory's ID.
@@ -87,7 +94,7 @@ internal sealed class AgentDesk : IAsyncDisposable
             var existing = pending?.FirstOrDefault(t => Options.Workspaces.Find(t.Project) is null);
             if (existing is not null && Options.Workspaces.Find(preview.Id) is null)
                 preview = preview with { Id = existing.Project };
-            var selected = await Options.Workspaces.RegisterAsync(preview, token);
+            var selected = await Options.Workspaces.RegisterAsync(preview, linked.Token);
             if (pending is not null)
             {
                 lock (_gate)
@@ -100,18 +107,19 @@ internal sealed class AgentDesk : IAsyncDisposable
             Updates.Signal();
             return selected;
         }
-        finally { _admission.Release(); }
+        finally { _registry.Release(); }
     }
 
     internal async Task ForgetAsync(string project, CancellationToken token)
     {
-        await _admission.WaitAsync(token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, token);
+        await _registry.WaitAsync(linked.Token);
         try
         {
             Options.Workspaces.Forget(project);
             Updates.Signal();
         }
-        finally { _admission.Release(); }
+        finally { _registry.Release(); }
     }
 
     private ConversationSummary Describe(TurnRecord record)
@@ -192,7 +200,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (!_threads.TryGetValue(location.ConversationId, out var source) || source.Owner is not null)
+                if (!_threads.TryGetValue(location.ConversationId, out var source) || source.Busy)
                     throw new InvalidDataException("请等原对话结束后再创建分支。");
             }
             branch = _store.Fork(location);
@@ -209,7 +217,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (!_threads.TryGetValue(conversation, out var current) || current.Owner is not null)
+                if (!_threads.TryGetValue(conversation, out var current) || current.Busy)
                     throw new InvalidDataException("请等本轮结束后再删除录制。");
                 _store.DeleteRecording(conversation, turn);
                 _threads[conversation] = new(current.Summary with { Revision = current.Summary.Revision + 1 });
@@ -247,7 +255,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (!_threads.TryGetValue(expected.Id, out var current) || current.Owner is not null || current.Summary.LastTurn != expected.LastTurn)
+                if (!_threads.TryGetValue(expected.Id, out var current) || current.Busy || current.Summary.LastTurn != expected.LastTurn)
                     throw new InvalidDataException("对话正在运行或已更新，请重新确认。");
                 if (Jobs.HasActive(expected.Id))
                     throw new InvalidDataException("后台任务仍在运行，请先停止任务或等待完成。");
@@ -329,18 +337,25 @@ internal sealed class AgentDesk : IAsyncDisposable
             throw new InvalidDataException("请检查消息长度和当前对话。");
         }
         var token = _shutdown.Token;
-        await _admission.WaitAsync(token);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Entry? previous = null;
+        lock (_gate)
+        {
+            token.ThrowIfCancellationRequested();
+            if (input.ConversationId is { } id)
+            {
+                if (!_threads.TryGetValue(id, out previous) || previous.Preparing || previous.Owner != predecessor ||
+                    previous.Summary.LastTurn != input.ExpectedTurn || previous.Summary.Project != input.Project)
+                {
+                    throw new InvalidDataException("对话正在准备或已更新，请核对最新一轮。");
+                }
+                previous.Preparing = true;
+            }
+            _preparing.Add(ready.Task);
+        }
+        // A reservation belongs to one thread. No registry or desk lock spans model setup, Git or file reads.
         try
         {
-            lock (_gate)
-            {
-                if (input.ConversationId is { } id && (!_threads.TryGetValue(id, out var previous) ||
-                    previous.Summary.LastTurn != input.ExpectedTurn || previous.Summary.Project != input.Project ||
-                    previous.Owner != predecessor))
-                {
-                    throw new InvalidDataException("对话已更新，请核对最新一轮。");
-                }
-            }
             var workspace = Options.Workspaces.Find(input.Project);
             if (workspace?.Slot is null || input.ConversationId is null && !workspace.Recent ||
                 input.Selection is { } expected && (workspace.Identity != expected.Identity || workspace.Head != expected.Head))
@@ -362,11 +377,20 @@ internal sealed class AgentDesk : IAsyncDisposable
                     input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
                     Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs);
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
-                    (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn);
+                    (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn, _gitReport);
+                if (await workspace.Slot.Workspace.CurrentHeadAsync(token) != workspace.Head)
+                    throw new InvalidDataException("准备期间 Git 分支已改变，请重新选择工作区。");
                 var entry = Describe(agent.Turn.Snapshot);
                 var run = new ActiveTurn(agent, input.Provider, workspace);
                 lock (_gate)
                 {
+                    token.ThrowIfCancellationRequested();
+                    var current = Options.Workspaces.Find(input.Project);
+                    if (current?.Slot != workspace.Slot || current.Head != workspace.Head ||
+                        previous is null && !current.Recent || _threads.GetValueOrDefault(entry.Id) != previous)
+                    {
+                        throw new InvalidDataException("准备期间工作区或对话已更新，请重新核对。");
+                    }
                     _threads[entry.Id] = new(entry, run);
                     run.Completion = ExecuteAsync(entry.Id, run, session, lease);
                 }
@@ -394,7 +418,12 @@ internal sealed class AgentDesk : IAsyncDisposable
         }
         finally
         {
-            _admission.Release();
+            lock (_gate)
+            {
+                previous?.Preparing = false;
+                _preparing.Remove(ready.Task);
+            }
+            ready.SetResult();
         }
     }
 
@@ -480,14 +509,19 @@ internal sealed class AgentDesk : IAsyncDisposable
     {
         Providers.Changed -= Updates.Signal;
         await _shutdown.CancelAsync();
-        await _admission.WaitAsync();
+        await _registry.WaitAsync();
+        // Pending admissions own sessions and may still publish a running turn or repair a failed Begin.
+        Task[] preparing;
+        lock (_gate)
+            preparing = [.. _preparing];
+        await Task.WhenAll(preparing);
         Task[] running;
         lock (_gate)
             running = [.. _threads.Values.Select(entry => entry.Owner?.Completion).OfType<Task>()];
         await Task.WhenAll(running);
         await Jobs.DrainAsync();
         _http.Dispose();
-        _admission.Dispose();
+        _registry.Dispose();
         _shutdown.Dispose();
     }
 }

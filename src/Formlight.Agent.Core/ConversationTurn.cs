@@ -16,7 +16,8 @@ public sealed class ConversationTurn : IDisposable
     private bool _finishRequested;
     private bool _finished;
     private bool _disposed;
-    internal StopReason? Cancellation { get; private set; }
+    private bool _finalizing;
+    private StopReason? _cancellation;
 
     internal ConversationTurn(IDisposable lease, TurnRecord record, ConversationContext context,
         HarnessPolicy policy, Action<TurnRecord> save)
@@ -98,7 +99,7 @@ public sealed class ConversationTurn : IDisposable
 
     private bool CanChange(Guid expectedTurn)
     {
-        return !_disposed && !_finished && !_stop.IsCancellationRequested && expectedTurn == _record.TurnId;
+        return !_disposed && !_finished && !_finalizing && !_stop.IsCancellationRequested && expectedTurn == _record.TurnId;
     }
 
     /// <summary>Accept a correction before the next model request. Never redirect it to a different turn.</summary>
@@ -125,9 +126,9 @@ public sealed class ConversationTurn : IDisposable
     {
         lock (_gate)
         {
-            if (_disposed || _finished || expectedTurn != _record.TurnId || _stop.IsCancellationRequested)
+            if (!CanChange(expectedTurn))
                 return false;
-            Cancellation = reason;
+            _cancellation = reason;
             _sealed = true;
             _ = _stop.CancelAsync();
             return true;
@@ -210,6 +211,16 @@ public sealed class ConversationTurn : IDisposable
                 return false;
             Save(_record with { Result = _record.Result with { Steps = steps } });
             return true;
+        }
+    }
+
+    // Freeze the queue and decide which side won the stop race before any optional Git I/O.
+    internal StopReason? BeginFinalization()
+    {
+        lock (_gate)
+        {
+            _finalizing = _sealed = true;
+            return _cancellation;
         }
     }
 

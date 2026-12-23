@@ -25,7 +25,9 @@ public enum RequestPhase
     /// <summary>Publishing a durable checkpoint.</summary>
     Saving,
     /// <summary>Waiting for cancellation to unwind.</summary>
-    Cancelling
+    Cancelling,
+    /// <summary>The main result and queue are sealed while the host samples local changes.</summary>
+    InspectingChanges
 }
 
 /// <summary>Monotonic timestamps are meaningful only in the current live host.</summary>

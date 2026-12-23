@@ -82,7 +82,7 @@
             @if (Active is not null && note.RequestNumber > Record.Result.RequestNumber)
             {
                 <small>等待第 @note.RequestNumber 次请求送达
-                    <button class="withdraw" disabled="@Active.Cancelling" @onclick="() => Withdraw.InvokeAsync((Record.TurnId, note.Id))">撤回编辑</button>
+                    <button class="withdraw" disabled="@Active.ControlsClosed" @onclick="() => Withdraw.InvokeAsync((Record.TurnId, note.Id))">撤回编辑</button>
                 </small>
             }
             else if (Active is null)

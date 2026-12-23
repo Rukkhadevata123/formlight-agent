@@ -18,10 +18,12 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 
 [Fixtures](../tests/Formlight.Agent.Checks/Fixtures) 中的 `ReplayFixture` 直接提供模型事件，`ResponseFixture` 模拟 HTTP 端点，让真实 SDK 处理请求和流。需要停在某次请求时，用 `ResponseGate` 等待到达并显式放行。工作区夹具提供隔离目录和异常退出子进程。[Integration](../tests/Formlight.Agent.Checks/Integration) 集中放置本机执行、浏览器、后台任务和 MiniMcp 联调代码。默认执行范围以入口登记的用例为准。
 
-[GitChecks](../tests/Formlight.Agent.Checks/Integration/GitChecks.cs) 在临时目录真实创建提交、分支、暂存区和未跟踪文件，模型端点使用固定响应。可据此检查差异选择、工具权限和报告处理。评估模型发现缺陷的能力需要另做真实对照。
+[GitChecks](../tests/Formlight.Agent.Checks/Integration/GitChecks.cs) 在临时目录真实创建提交、分支、暂存区和未跟踪文件，模型端点使用固定响应。可据此检查差异选择、工具权限和报告处理。评估模型发现缺陷的能力需要另做真实对照。每个 Git 用例有 30 秒的独立预算，取消信号传给 Git 进程、CLI 调用或 Web 宿主。测试等待实际清理结束。其他离线用例沿用 10 秒等待上限。
 
 | 检查 | 关键断言 |
 | --- | --- |
+| [ConcurrentReviewAdmission、ShutdownDuringAdmission](../tests/Formlight.Agent.Checks/Integration/GitLifecycleChecks.cs) | 暂停一次 Git 采集。另一工作区可以完成问答并移出最近列表，同一对话拒绝重复提交。停服释放准备中的租约 |
+| `CancelDuringGitInspection` | 暂停轮末采样，核对迟到的停止请求被拒绝，原回答不变，已排队的下一轮只启动一次 |
 | `ReviewComparisons` | 空范围零请求，首提交按空树比较，指定提交和分支忽略工作区噪声。固定的两条发现按风险排列，干净样例不增加问题 |
 | `ReviewBoundaries` | 非 Git、非法基准、受保护路径、已跟踪和未跟踪长文本截断、密钥过滤、范围外引用以及模型调用 Bash 的拒绝路径 |
 | `ReviewPathScope` | 目录与文件双向替换，核对未提交、指定提交、分支和本地面板均未带出受保护子文件，普通文件仍可见 |
@@ -51,11 +53,12 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `FinalRequestSteering`、`PendingMessages` | 末次请求只能排队，核对撤回后的额度、换行、代理对和未确认送达的指令 |
 | `QueuedMessages`、`PausedQueue` | 两个调用者撤回同一项，按顺序合并下一轮，拒绝旧轮次，取消或提供方失效后重启不重放 |
 | `CancelledDraft`、`UnconfirmedCancellation` | 中断时保留已完成工具、部分正文和相关补充，写入未确认时保留待核实状态 |
-| `Deadlines`、`ProviderTimeout` | 模拟时钟覆盖 210 秒连续进展、停滞及多项时限相继触发，断言收尾时保留首因。用不返回响应的模拟端点验证 Web 与 CLI 共用时限 |
+| `Deadlines`、`ProviderTimeout` | 模拟时钟覆盖 210 秒连续进展、停滞及多项时限相继触发，断言收尾时保留首因。轮末核对期间触发整轮期限和宿主关闭，核对已完成的回答及队列不丢失。用不返回响应的模拟端点验证 Web 与 CLI 共用时限 |
 | `BoundedHistory` | 10 轮长回答完整保存，限制发送片段，历史损坏时拒绝续接 |
 | `RestartAfterWrite` | 子进程在写入后退出，重启后仍区分待核实和未执行，原操作没有重放 |
 | `CompleteCall` | 合并分片，仅读一次指定行，按原 ID 返回 |
 | `InterruptedCall` | 参数中间、参数完整后、工具项结束后断流，均执行零次 |
+| [RejectedBatchSummary](../tests/Formlight.Agent.Checks/ReliabilityChecks.cs) | 核对续接、独立总结、压缩和下一轮请求正文。拒绝批次仍有错误提示，跳过的 Bash 与补丁参数只保留在本机回执中 |
 | [CorrectOutputId、RepeatedRejection、RejectedUsage](../tests/Formlight.Agent.Checks/ReliabilityChecks.cs) | 原批次写入零次，纠正 ID 后补读原快照，重复错误提前总结，拒绝响应仍按请求计量 |
 | `HistoryPages` | 128、129、160 个历史页进入独立总结和压缩，省略正文不增加已交付的差异范围 |
 | `FinishAtBoundary`、`LateSteering`、`StreamDrain` | 等待首事件、仅收到模型进展、完成后无 EOF、工具执行中收尾、中途追加跳过 11 项，核对取消原因及用量 |
@@ -189,6 +192,8 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 ```
 
 [浏览器脚本](../eng/check-browser.ps1)从未登记目录的 Web 开始，覆盖同名目录切换、独立草稿、构建期间另开对话、两页重连后的日志与产物。脚本还检查桌面与窄屏下的几何报告、补丁差异、单轮思考设置和新对话的默认选择。审查样例从空差异开始，用真实 Bash 修改临时仓库，再检查变更面板、范围选择、报告位置、刷新和 360 像素布局。切换对话后应保留相对分支 `main`，发送后提示没有差异。改选未提交范围，再次切换并发送，模拟端点核对实际请求包含读取工具，且未开放 Bash 和写入工具。截图可能含临时目录、用户名和命令，分享前先逐张核对。
+
+测试结束时通过 DevTools 的 `Browser.close` 关闭本次 Chrome，在独立临时目录创建 `stop-host` 通知 Web 测试宿主退出。脚本分别等待两个进程退出，超时才尝试终止测试进程树。若所有场景均已通过但步骤仍失败，查看末尾的进程名称和清理错误。
 
 [请求回放](../tests/Formlight.Agent.Checks/ResponsesChecks.cs)覆盖 SDK 请求参数与回报不同、公开摘要、私有续接项、缓存、缺失用量和中断。浏览器回放还覆盖菜单定位、弹窗关闭动画、字段排序、保存后重载以及窄屏下的请求明细。
 

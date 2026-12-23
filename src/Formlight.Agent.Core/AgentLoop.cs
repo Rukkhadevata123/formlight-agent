@@ -18,7 +18,7 @@ public sealed class AgentLoop
     public ImmutableArray<GuidanceItem> Guidance { get; init; } = [];
 
     /// <summary>Host-side comparison after dispatch drains and before publishing the terminal snapshot.</summary>
-    public Func<TurnResult, Task<GitChanges>>? InspectChangesAsync { get; init; }
+    public Func<TurnResult, CancellationToken, Task<GitChanges>>? InspectChangesAsync { get; init; }
 
     /// <summary>Request one tool-free answer without taking a conversation lease.</summary>
     public bool Aside { get; init; }
@@ -70,15 +70,26 @@ public sealed class AgentLoop
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(_limits.TurnSeconds), _clock);
             using var timeout = deadline.Token.Register(() => turn.Cancel(snapshot.TurnId, StopReason.TurnTimeout));
             result = await RunLoopAsync(snapshot.Prompt, turn, token);
+            var stop = turn.BeginFinalization();
+            if (stop.HasValue && result.Status == TurnStatus.Completed)
+                result = result with { Status = TurnStatus.Cancelled };
             if (result.Status == TurnStatus.Cancelled ||
-                result is { Status: TurnStatus.Interrupted, StopReason: null } && turn.Cancellation.HasValue)
+                result is { Status: TurnStatus.Interrupted, StopReason: null } && stop.HasValue)
             {
-                result = WithReason(result, turn.Cancellation ?? StopReason.UnknownCancellation);
+                result = WithReason(result, stop ?? StopReason.UnknownCancellation);
             }
             if (snapshot.Review is { } review)
                 result = review.Render(result);
             if (InspectChangesAsync is not null)
-                result = result with { Changes = await InspectChangesAsync(result) };
+            {
+                Activity?.Invoke(new(result.RequestNumber, _maxRequests, RequestPhase.InspectingChanges, _clock.GetTimestamp(), null, _clock));
+                using var inspection = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+                try { result = result with { Changes = await InspectChangesAsync(result, inspection.Token) }; }
+                catch (OperationCanceledException) when (inspection.IsCancellationRequested)
+                {
+                    result = result with { Changes = new(null, null, [], "", "", "Git 变更核对已中止。") };
+                }
+            }
             return result;
         }
         finally
@@ -190,7 +201,7 @@ public sealed class AgentLoop
             continuation = response.Completion!.Continuation;
             history = history.Add(step);
             measurements.ObserveResults(step);
-            progress.Observe(step.Exchanges);
+            progress.Observe(step);
             if (stop is ToolStatus.Uncertain or ToolStatus.Unavailable)
                 return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");
             if (stop == ToolStatus.Cancelled || cancellationToken.IsCancellationRequested)

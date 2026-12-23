@@ -13,9 +13,12 @@ public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, s
 public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer,
     bool FinishRequested, RequestActivity? Activity)
 {
+    internal bool Inspecting => Activity?.Phase == RequestPhase.InspectingChanges;
+    internal bool ControlsClosed => Cancelling || Inspecting;
+
     internal string Stage => Activity?.Phase switch
     {
-        _ when Cancelling => "正在停止",
+        _ when Cancelling && !Inspecting => "正在停止",
         RequestPhase.Writing when Turn.Result.Diagnostics?.Requests.LastOrDefault()?.Input?.Compaction is not null
             => "正在压缩上下文",
         var phase => Label(phase)
@@ -25,7 +28,7 @@ public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, 
     {
         get
         {
-            if (Cancelling || Activity is not { } stage)
+            if (ControlsClosed || Activity is not { } stage)
                 return null;
             if (FinishRequested)
             {
@@ -56,6 +59,7 @@ public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, 
             RequestPhase.Executing => "执行工具",
             RequestPhase.Saving => "保存检查点",
             RequestPhase.Cancelling => "等待取消清理",
+            RequestPhase.InspectingChanges => "正在核对 Git 变更",
             _ => "准备输入"
         };
     }

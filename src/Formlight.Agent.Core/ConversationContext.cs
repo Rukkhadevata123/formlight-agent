@@ -120,7 +120,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
             text.Append(boundary.RecentExchange);
         }
         foreach (var (call, output) in result.Steps.Skip(checkpoint?.Compaction?.ThroughStep ?? 0)
-            .SelectMany(s => s.Exchanges).TakeLast(6))
+            .SelectMany(s => s.ModelExchanges()).TakeLast(6))
         {
             // A preview is never actionable in a later turn. Writes are covered in the facts above.
             if (call.Name is "apply_patch" or "commit_patch" or "read_skill" || output.SkillSource is not null)

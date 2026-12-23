@@ -5,36 +5,35 @@ using Formlight.Agent.Tools;
 namespace Formlight.Agent.Hosting.Git;
 
 // A failure to observe Git must not fail a tool call or change the turn's termination reason.
-internal sealed class GitChangeTracker(IWorkspaceSession session, OutputRedactor redact)
+internal sealed class GitChangeTracker(LocalGit? git, IWorkspaceSession session, OutputRedactor redact)
 {
-    private readonly LocalGit? _git = session.LocalWorkspace is { } directory && session.Target.RepositoryId is not null
-        ? new(directory) : null;
     private GitSnapshot? _start;
 
     internal async Task StartAsync(CancellationToken token)
     {
-        if (_git is null)
+        if (git is null)
             return;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(4));
-        try { _start = await _git.SnapshotAsync(deadline.Token); }
+        try { _start = await git.SnapshotAsync(deadline.Token); }
         catch (Exception error) when (LocalGit.Unavailable(error) || error is OperationCanceledException)
         {
             token.ThrowIfCancellationRequested();
         }
     }
 
-    internal async Task<GitChanges> FinishAsync(TurnResult result)
+    internal async Task<GitChanges> FinishAsync(TurnResult result, CancellationToken cancellationToken)
     {
-        if (_git is null)
+        if (git is null)
             return Missing(session.LocalWorkspace is null ? "远程会话不读取本机 Git。" : "当前目录没有 Git 工作区。");
         if (_start is null)
             return Missing("未取得轮初快照，无法比较。");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var token = deadline.Token;
         try
         {
-            var end = await _git.SnapshotAsync(token);
+            var end = await git.SnapshotAsync(token);
             var partial = _start.Partial || end.Partial;
             var moved = _start.Head != end.Head;
             var staged = await PreviewAsync(end, staged: true, token);
@@ -49,7 +48,7 @@ internal sealed class GitChangeTracker(IWorkspaceSession session, OutputRedactor
                     verified[path] = id;
             }
             var stability = end.Files.Count > 0 || verified.Count > 0
-                ? end.Compare(await _git.SnapshotAsync(token)) : GitStability.Stable;
+                ? end.Compare(await git.SnapshotAsync(token)) : GitStability.Stable;
             var unstable = stability == GitStability.Changed;
             var files = new List<GitFileChange>();
             foreach (var path in _start.Files.Keys.Union(end.Files.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
@@ -93,6 +92,6 @@ internal sealed class GitChangeTracker(IWorkspaceSession session, OutputRedactor
     private async Task<GitDiff> PreviewAsync(GitSnapshot snapshot, bool staged, CancellationToken token)
     {
         var entries = snapshot.Files.Values.Where(e => staged ? e.HasStagedDiff : e.HasWorkingDiff).ToArray();
-        return entries.Length == 0 ? new() : await _git!.DiffAsync(staged ? ["--cached"] : [], entries, token);
+        return entries.Length == 0 ? new() : await git!.DiffAsync(staged ? ["--cached"] : [], entries, token);
     }
 }

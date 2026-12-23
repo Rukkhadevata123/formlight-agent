@@ -41,10 +41,10 @@ internal static class DeskFixture
         return WaitAsync(desk, () => desk.Current(id) is null, token);
     }
 
-    internal sealed class Lifetime : IHostApplicationLifetime
+    internal sealed class Lifetime(CancellationToken stopping = default) : IHostApplicationLifetime
     {
         public CancellationToken ApplicationStarted => default;
-        public CancellationToken ApplicationStopping => default;
+        public CancellationToken ApplicationStopping => stopping;
         public CancellationToken ApplicationStopped => default;
 
         public void StopApplication() { }

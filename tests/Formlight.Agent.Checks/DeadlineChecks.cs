@@ -49,6 +49,37 @@ internal static class DeadlineChecks
         await CheckAsync(new(), StopReason.User);
         await CheckAsync(new(), StopReason.TransportTimeout);
         await CheckAsync(new(120, 115, 100), StopReason.StreamIdle);
+        await InspectionDeadlineAsync(shutdown: true);
+        await InspectionDeadlineAsync(shutdown: false);
+    }
+
+    private static async Task InspectionDeadlineAsync(bool shutdown)
+    {
+        using var files = new WorkspaceFixture();
+        var store = new ConversationStore(files.History);
+        using var stop = new CancellationTokenSource();
+        using var turn = store.Begin(new("sample", "main", null, null, "test"), "Inspect.");
+        var clock = new ManualClock();
+        var model = new RecordingModel([new TextDelta("Done"), new ResponseCompleted()]);
+        var loop = new AgentLoop(model, [], limits: new(30), clock: clock)
+        {
+            InspectChangesAsync = (_, token) =>
+            {
+                if (shutdown)
+                    stop.Cancel();
+                else
+                    clock.Advance(31);
+                token.ThrowIfCancellationRequested();
+                throw new InvalidOperationException("Git inspection ignored host cancellation or the turn deadline.");
+            }
+        };
+        Expect(turn.Queue(turn.Snapshot.TurnId, "pending"), "Missing queue before inspection.");
+        await loop.RunAsync(turn, stop.Token, StopReason.HostShutdown);
+        Expect(store.Latest().Single() is
+        {
+            Answer: "Done", Result.StopReason: null, Result.Changes.Warning: not null,
+            FollowUps: [{ Text: "pending" }]
+        }, "An expired optional inspection replaced the answer or dropped the queue.");
     }
 
     private static async Task CheckAsync(TimeLimits limits, StopReason? expected)

@@ -30,6 +30,8 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 [WorkspaceRegistry](../src/Formlight.Agent.Web/Hosting/WorkspaceRegistry.cs) 维护最近目录、物理目录身份和 Git 引用。选中时复核，续接时再对照原对话的绑定。[WorkspaceSlot](../src/Formlight.Agent.Web/Hosting/WorkspaceSlot.cs) 让同一目录中的活动轮次共用一个执行宿主。后台任务在确认接收前独立持有该宿主，最后一个使用者完成清理后释放写入权。配置目录中保存的工作区列表本身不持有锁。
 
+[AgentDesk](../src/Formlight.Agent.Web/Hosting/AgentDesk.cs) 在短锁内核对上一轮并预留对话。模型连接、Git 采集、附件读取和规则加载都在锁外完成。其他工作区可以同时开始请求，重复提交同一对话会被拒绝。发布前再核对目录身份、Git 引用、工作区绑定和原对话。准备失败时释放预留与工作会话。若历史已经写入新轮次，侧栏同步到该轮。关闭服务时先取消并等待准备中的请求退出，再等待活动轮次和后台任务。
+
 ### 只读审查如何固定范围
 
 Web 的 [ComposerDrafts](../src/Formlight.Agent.Web/Components/Composition/ComposerDrafts.cs) 按工作区和对话保存未发送的文字、附件、模式、审查范围和输入的基准。宿主接受请求后清除已发送的草稿，保留等待期间的新输入。上轮未知操作的确认、录制和思考等级只在当前输入组件中生效。
@@ -80,7 +82,7 @@ Web 的 [ComposerDrafts](../src/Formlight.Agent.Web/Components/Composition/Compo
 
 [AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 通过 `CreateRequest` 组装本次输入，`ConsumeAsync` 读完整个流后才交给 [ToolBatch.Bind](../src/Formlight.Agent.Core/Loop/ToolBatch.cs) 校验。批次通过后由 `ExecuteAsync` 按顺序分派。未知工具、重复 ID 或参数格式错误会阻止整批分派。参数已经拼成合法 JSON 时如果断流，同样不会执行。模型文本中的调用标记不会被解释成命令。
 
-已知工具可以用 `ToolArgumentException` 指定可纠正的字段和安全提示，例如 `read_output` 的输出编号、字段或范围。发生这种错误时，整批执行零次。有误的项收到 `InvalidArguments`，其他项收到 `Skipped`。模型续接保留每个调用 ID 的配对，省略被拒批次的函数参数。新请求使用原有预算，模型可以更正或总结。同类错误按工具名和字段计入重复检测。未知工具、协议异常和未明确分类的参数错误仍会终止本轮。
+已知工具可以用 `ToolArgumentException` 指定可纠正的字段和安全提示，例如 `read_output` 的输出编号、字段或范围。发生这种错误时，整批执行零次。有误的项收到 `InvalidArguments`，其他项收到 `Skipped`。模型续接保留每个调用 ID 的配对。续接、独立总结、压缩和跨轮历史都省略被拒批次的所有函数参数，保留工具名、状态和纠错提示。本机回执仍保留同批合法但未执行的调用参数。新请求使用原有预算，模型可以更正或总结。同类错误按工具名和字段计入重复检测。未知工具、协议异常和未明确分类的参数错误仍会终止本轮。
 
 校验通过后，程序按调用开始的顺序逐项执行，按原 ID 交还结果。缺少文件等单项失败会保留诊断，其余项仍可完成。取消、执行端不可用或结果未知时，程序停止分派，保留已完成和跳过的项。中途补充指令在工具间生效。**整批校验不会回滚已经执行的命令。**
 
@@ -117,7 +119,7 @@ Web 的 [ComposerDrafts](../src/Formlight.Agent.Web/Components/Composition/Compo
 
 同一路径的暂存删除和未跟踪替换合并显示为 `D?`，保留原索引信息和新文件指纹。超过 256 KiB 或无法读取的工作区文件没有指纹。两次采样都缺少指纹时，比较结果仍为未知。审查和面板都会跳过这部分工作区内容，其他文件与可核验的暂存层仍可使用。
 
-轮初采样限 4 秒，轮末核对限 5 秒。采样异常会显示提示，保留原有工具结果。暂存与工作区各保存一份有长度上限的已跟踪差异，仅在最终快照写入。未跟踪文件不自动存正文。对话历史组装不会把这份面板数据追加到下一次模型请求。
+轮初采样限 4 秒。模型与工具结束后，轮次锁固定停止原因和队列，此后不再接受停止、补充、排队和撤回。轮末 Git 核对最多 5 秒，整轮期限或宿主关闭也会中止核对。采样失败时面板显示提示，保留主任务结果。暂存与工作区各保存一份有长度上限的已跟踪差异，仅在最终快照写入。未跟踪文件不自动存正文。对话历史组装不会把这份面板数据追加到下一次模型请求。
 
 ### 同一笔写入如何供三处使用
 

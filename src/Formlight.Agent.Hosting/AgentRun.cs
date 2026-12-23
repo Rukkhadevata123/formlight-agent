@@ -2,6 +2,7 @@ using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Hosting.Git;
 using Formlight.Agent.Tools;
+using Formlight.Execution;
 
 namespace Formlight.Agent.Hosting;
 
@@ -24,7 +25,8 @@ public sealed class AgentRun : IDisposable
     /// <summary>Resolve conventions once against this session, without changing the selected provider or tool grants.</summary>
     public static async Task<AgentRun> CreateAsync(AgentHome home, ProviderCatalog providers, IWorkspaceSession session,
         TurnRequest request, (IModelClient Model, OutputRedactor Redact, int MaxRequests) provider, CancellationToken token,
-        Func<TurnRecord, OutputRedactor, JobTools?>? bindJobs = null, Action<TurnRecord>? published = null)
+        Func<TurnRecord, OutputRedactor, JobTools?>? bindJobs = null, Action<TurnRecord>? published = null,
+        GitReport? gitReport = null)
     {
         token.ThrowIfCancellationRequested();
         if (SideQuestion.Parse(request.Prompt) is not null)
@@ -33,9 +35,11 @@ public sealed class AgentRun : IDisposable
         var compact = ContextCheckpoint.Focus(request.Prompt) is not null;
         if (selection is not null && (request.Editing || compact))
             throw new InvalidDataException("请单独发送审查请求。");
-        var review = selection is null ? null : await GitReview.PrepareAsync(session, selection,
+        var git = session.LocalWorkspace is { } workspace && session.Target.RepositoryId is not null
+            ? new LocalGit(workspace, gitReport ?? GitWorktree.ReportAsync) : null;
+        var review = selection is null ? null : await GitReview.PrepareAsync(git, session, selection,
             provider.Redact, request.Provider.MaxInputTokens, token);
-        var tracker = review is null && !compact ? new GitChangeTracker(session, provider.Redact) : null;
+        var tracker = review is null && !compact ? new GitChangeTracker(git, session, provider.Redact) : null;
         if (tracker is not null)
             await tracker.StartAsync(token);
         var attachments = request.Inputs is null ? [] :

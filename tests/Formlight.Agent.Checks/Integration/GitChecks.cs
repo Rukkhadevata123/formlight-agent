@@ -7,7 +7,7 @@ using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
 
 namespace Formlight.Agent.Checks.Integration;
 
-internal static class GitChecks
+internal sealed partial class GitChecks(CancellationToken token)
 {
     private const string Good = "static int Last(int[] a) => a[a.Length - 1];";
     private const string Bad = "static int Last(int[] a) => a[a.Length];";
@@ -19,18 +19,23 @@ internal static class GitChecks
         ],"limitations":"静态检查，未运行测试。"}
         """;
 
-    private static async Task<string> Git(string root, params string[] args)
+    private async Task<string> Git(string root, params string[] args)
     {
-        var report = await GitWorktree.QueryAsync(root, default, ["-c", "user.name=Fixture", "-c",
+        var report = await GitWorktree.QueryAsync(root, token, ["-c", "user.name=Fixture", "-c",
             "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", .. args]);
         Expect(report.ExitStatus.ExitCode == 0, $"Git {args[0]} failed.");
         return report.StandardOutput.TrimEnd();
     }
 
-    internal static async Task<string> SeedAsync(string root)
+    private async Task InitAsync(string root)
     {
         Directory.CreateDirectory(root);
         await Git(root, "init", "-q", "-b", "main");
+    }
+
+    internal async Task<string> SeedAsync(string root)
+    {
+        await InitAsync(root);
         File.WriteAllText(Path.Combine(root, "Bounds.cs"), Good + "\n");
         File.WriteAllText(Path.Combine(root, "start file.txt"), "move me\n");
         await Git(root, "add", "--", "Bounds.cs", "start file.txt");
@@ -38,7 +43,7 @@ internal static class GitChecks
         return await Git(root, "rev-parse", "HEAD");
     }
 
-    private static async Task<(int Exit, string Answer, string Log)> RunAsync(WorkspaceFixture files,
+    private async Task<(int Exit, string Answer, string Log)> RunAsync(WorkspaceFixture files,
         ResponseFixture fixture, string verb, params string[] args)
     {
         var key = Path.Combine(files.Home, "credential");
@@ -53,7 +58,8 @@ internal static class GitChecks
         using var output = new StringWriter();
         using var error = new StringWriter();
         using var http = new HttpClient(fixture);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
         var result = await new AskCommand(http).RunAsync([verb, "--root", files.First, "--settings", files.Settings, .. args],
             output, error, timeout.Token);
         return (result, output.ToString(), error.ToString());
@@ -66,7 +72,7 @@ internal static class GitChecks
             tools.All(name => name is "read_file" or "read_output" or "read_skill"), "Unexpected read-only review tools.");
     }
 
-    internal static async Task ReviewComparisons()
+    internal async Task ReviewComparisons()
     {
         using var files = new WorkspaceFixture();
         var root = files.First;
@@ -120,7 +126,7 @@ internal static class GitChecks
             "Missing layer, rename or untracked evidence, or review wrote to Git.");
     }
 
-    internal static async Task ReviewBoundaries()
+    internal async Task ReviewBoundaries()
     {
         using var files = new WorkspaceFixture();
         var repo = files.First;
@@ -158,7 +164,7 @@ internal static class GitChecks
         Expect(write.Exit == 1 && !File.Exists(Path.Combine(repo, "unexpected")), "Review dispatched a side effect.");
     }
 
-    internal static async Task ReviewPathScope()
+    internal async Task ReviewPathScope()
     {
         using var files = new WorkspaceFixture();
         var root = files.First;
@@ -208,7 +214,7 @@ internal static class GitChecks
         }
     }
 
-    internal static async Task ReviewReplacement()
+    internal async Task ReviewReplacement()
     {
         using var files = new WorkspaceFixture();
         var root = files.First;
@@ -231,7 +237,7 @@ internal static class GitChecks
             partial.Log.Contains("Omitted: start file.txt", StringComparison.Ordinal), "An unreadable replacement hid its staged deletion.");
     }
 
-    internal static async Task ReviewUnverifiedWorktree()
+    internal async Task ReviewUnverifiedWorktree()
     {
         using var files = new WorkspaceFixture();
         var root = files.First;
@@ -259,7 +265,7 @@ internal static class GitChecks
             !panel.Working.Contains("UNVERIFIED_BODY", StringComparison.Ordinal), "Panel trusted an unknown fingerprint or discarded other layers.");
     }
 
-    private static async Task<GitChanges> PanelAsync(WorkspaceFixture files, Action? duringTurn = null)
+    private async Task<GitChanges> PanelAsync(WorkspaceFixture files, Action? duringTurn = null)
     {
         var service = new ResponseFixture
         {
@@ -275,7 +281,7 @@ internal static class GitChecks
         return new AgentHome(files.Settings).Store.Latest().Single(t => t.Prompt == "Panel").Result.Changes!;
     }
 
-    internal static async Task GitAttribution()
+    internal async Task GitAttribution()
     {
         using var files = new WorkspaceFixture();
         var root = files.First;

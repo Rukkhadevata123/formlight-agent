@@ -12,7 +12,7 @@
             {
                 <div @key="item.Id">
                     <small>下一轮</small><span title="@item.Text">@item.Text</span>
-                    <button disabled="@running.Cancelling" class="withdraw" title="撤回到输入框"
+                    <button disabled="@running.ControlsClosed" class="withdraw" title="撤回到输入框"
                             @onclick="() => Withdraw.InvokeAsync((running.Turn.TurnId, item.Id))"><Icon Name="edit"/>撤回编辑</button>
                 </div>
             }
@@ -100,7 +100,7 @@
         @if (Draft.Aside && Active is not null)
         {
             <span class="aside-mode"><Icon Name="chat"/>临时追问 · @(Providers.SingleOrDefault(p => p.Label == Active.Turn.Model)?.DisplayName)</span>
-            <button class="cancel" disabled="@Active.Cancelling" @onclick="() => Stop.InvokeAsync(Active.Turn.TurnId)">停止主任务</button>
+            <button class="cancel" disabled="@Active.ControlsClosed" @onclick="() => Stop.InvokeAsync(Active.Turn.TurnId)">停止主任务</button>
         }
         else if (Active is null)
         {
@@ -156,18 +156,18 @@
             <div class="modes delivery" aria-label="发送时间">
                 <button class="steer" disabled="@(!Active.CanSteer)" aria-pressed="@(!_queue ? "true" : "false")"
                         title="在本轮下一次模型请求时补充指令" @onclick="() => _queue = false">追加本轮</button>
-                <button class="queue" disabled="@Active.Cancelling" aria-pressed="@(_queue ? "true" : "false")"
+                <button class="queue" disabled="@Active.ControlsClosed" aria-pressed="@(_queue ? "true" : "false")"
                         title="本轮完成后按顺序合并发送，沿用当前模式和模型 (Alt+Enter)" @onclick="() => _queue = true">下一轮</button>
             </div>
             <button class="start-aside aside-shortcut" disabled="@Busy" title="临时追问，不改变主任务" @onclick="StartAside">/btw</button>
-            <small class="delivery-hint">@(Active.Cancelling ? "正在停止…" : _queue ? $"合并发送 · {(Active.Turn.Review is not null ? "审查" : Active.Turn.Editing ? "编辑" : "问答")}" : Active.CanSteer ? "Alt+Enter 排到下一轮" : "本轮正在收尾")</small>
+            <small class="delivery-hint">@(Active.Inspecting ? "本轮已结束" : Active.Cancelling ? "正在停止…" : _queue ? $"合并发送 · {(Active.Turn.Review is not null ? "审查" : Active.Turn.Editing ? "编辑" : "问答")}" : Active.CanSteer ? "Alt+Enter 排到下一轮" : "本轮正在收尾")</small>
             <button hidden class="queue-shortcut" disabled="@Delivery(true).Blocked" @onclick="() => Send(true)"></button>
             @if (Active.CanSteer)
             {
                 <button class="finish-early" aria-label="现在收尾" title="等当前响应或工具完成，再用已有证据总结"
                         @onclick="() => Finish.InvokeAsync(turn)"><span>现在</span>收尾</button>
             }
-            <button @key="turn" class="cancel" disabled="@Active.Cancelling" @onclick="() => Stop.InvokeAsync(turn)"><Icon Name="stop" />停止</button>
+            <button @key="turn" class="cancel" disabled="@Active.ControlsClosed" @onclick="() => Stop.InvokeAsync(turn)"><Icon Name="stop" />停止</button>
         }
         <button @key="(Active?.Turn.TurnId, ReviewTurn)" class="send" disabled="@(!delivery.CanSend)"
                 aria-label="发送" title="@(Draft.Aside ? "临时追问 (Enter)" : _queue ? "排到下一轮 (Enter)" : "发送 (Enter)")" @onclick="() => Send(_queue)"><Icon Name="play" /></button>
@@ -236,7 +236,7 @@
     private Guid? _confirmedTurn;
     private bool Confirmed { get => NeedsConfirmation && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
     private bool _sending, _queue;
-    private string Placeholder => Active is not null ?
+    private string Placeholder => Active?.Inspecting == true ? "正在核对 Git 变更，可先写下一个问题…" : Active is not null ?
         _queue ? "本轮完成后发送，沿用当前模式和模型…" :
         Active.CanSteer ? "补充指令，正在执行的工具会先完成…" : "本轮正在收尾，可选择「下一轮」…" :
         Reviewing ? "希望重点核对哪些行为或风险…" : Editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";

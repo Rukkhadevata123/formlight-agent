@@ -65,14 +65,21 @@ if (args.Length != 0)
     return 2;
 }
 
+(string Name, Func<GitChecks, Task> Run)[] gitChecks =
+[
+    (nameof(GitChecks.ConcurrentReviewAdmission), git => git.ConcurrentReviewAdmission()),
+    (nameof(GitChecks.ShutdownDuringAdmission), git => git.ShutdownDuringAdmission()),
+    (nameof(GitChecks.CancelDuringGitInspection), git => git.CancelDuringGitInspection()),
+    (nameof(GitChecks.ReviewComparisons), git => git.ReviewComparisons()),
+    (nameof(GitChecks.ReviewBoundaries), git => git.ReviewBoundaries()),
+    (nameof(GitChecks.ReviewPathScope), git => git.ReviewPathScope()),
+    (nameof(GitChecks.ReviewReplacement), git => git.ReviewReplacement()),
+    (nameof(GitChecks.ReviewUnverifiedWorktree), git => git.ReviewUnverifiedWorktree()),
+    (nameof(GitChecks.GitAttribution), git => git.GitAttribution())
+];
+
 (string Name, Func<Task> Run)[] checks =
 [
-    (nameof(GitChecks.ReviewComparisons), GitChecks.ReviewComparisons),
-    (nameof(GitChecks.ReviewBoundaries), GitChecks.ReviewBoundaries),
-    (nameof(GitChecks.ReviewPathScope), GitChecks.ReviewPathScope),
-    (nameof(GitChecks.ReviewReplacement), GitChecks.ReviewReplacement),
-    (nameof(GitChecks.ReviewUnverifiedWorktree), GitChecks.ReviewUnverifiedWorktree),
-    (nameof(GitChecks.GitAttribution), GitChecks.GitAttribution),
     (nameof(RecoveryChecks.ReadCheckpoints), RecoveryChecks.ReadCheckpoints),
     (nameof(RecoveryChecks.FailedAdmission), RecoveryChecks.FailedAdmission),
     (nameof(RecoveryChecks.FailedPublication), RecoveryChecks.FailedPublication),
@@ -86,6 +93,7 @@ if (args.Length != 0)
     (nameof(ReliabilityChecks.FinishAtBoundary), ReliabilityChecks.FinishAtBoundary),
     (nameof(ReliabilityChecks.LateSteering), ReliabilityChecks.LateSteering),
     (nameof(ReliabilityChecks.StreamDrain), ReliabilityChecks.StreamDrain),
+    (nameof(ReliabilityChecks.RejectedBatchSummary), ReliabilityChecks.RejectedBatchSummary),
     (nameof(ReliabilityChecks.CorrectOutputId), ReliabilityChecks.CorrectOutputId),
     (nameof(ReliabilityChecks.RejectedUsage), ReliabilityChecks.RejectedUsage),
     (nameof(ReliabilityChecks.HistoryPages), ReliabilityChecks.HistoryPages),
@@ -151,18 +159,32 @@ if (args.Length != 0)
     (nameof(ResponsesChecks.ResponsesStopBeforeDispatch), ResponsesChecks.ResponsesStopBeforeDispatch)
 ];
 
+foreach (var (name, run) in gitChecks)
+{
+    // Real Git and CLI processes must see cancellation and finish cleanup before their fixture disappears.
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    if (!await CheckAsync(name, () => run(new GitChecks(deadline.Token))))
+        return 1;
+}
 foreach (var (name, run) in checks)
+{
+    if (!await CheckAsync(name, () => run().WaitAsync(TimeSpan.FromSeconds(10))))
+        return 1;
+}
+Console.WriteLine($"{gitChecks.Length + checks.Length} checks passed.");
+return 0;
+
+static async Task<bool> CheckAsync(string name, Func<Task> run)
 {
     try
     {
-        await run().WaitAsync(TimeSpan.FromSeconds(10));
+        await run();
         Console.WriteLine($"PASS {name}");
+        return true;
     }
     catch (Exception error)
     {
         Console.Error.WriteLine($"FAIL {name} — {error}");
-        return 1;
+        return false;
     }
 }
-Console.WriteLine($"{checks.Length} checks passed.");
-return 0;

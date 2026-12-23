@@ -1,8 +1,9 @@
-using Formlight.Agent.Core;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using CallOutcome = Formlight.Execution.CallOutcome;
+using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
+using Formlight.Execution;
 using Formlight.Execution.Patching;
 using Formlight.Execution.Processes;
 using ReadResult = Formlight.Execution.ReadResult;
@@ -51,6 +52,15 @@ internal static class MiniMcpResults
         var valid = data switch
         {
             ReadResult => process == "NotStarted" && outcome == "Completed",
+            SkillIndex index => process == "NotStarted" && outcome == "Completed"
+                && index.Invalid >= 0 && index.Invalid <= SkillDirectory.MaxSkills - index.Skills.Length
+                && (!index.TooMany || index.Skills.Length == 0)
+                && index.Skills.All(s => s is { Description.Length: > 0 and <= SkillDirectory.MaxDescriptionChars }
+                    && SkillDirectory.ValidName(s.Name))
+                && index.Skills.DistinctBy(s => s.Name).Count() == index.Skills.Length,
+            SkillFile document => process == "NotStarted" && outcome == "Completed"
+                && Encoding.UTF8.GetByteCount(document.Content) <= SkillDirectory.MaxDocumentBytes
+                && !document.Content.Contains('\0'),
             BashResult { TimedOut: true, ExitCode: null } => process == "Complete" && outcome == "TimedOut",
             BashResult { TimedOut: false, ExitCode: not null } => process == "Complete" && outcome == "Completed",
             PatchApplyResult patch => process == "NotStarted" && outcome == "Completed"

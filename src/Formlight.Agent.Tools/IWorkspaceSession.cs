@@ -24,6 +24,9 @@ public interface IWorkspaceSession : IAsyncDisposable
     /// <summary>Verified local directory for host-side discovery. Remote workspaces expose no local path.</summary>
     ProjectWorkspace? LocalWorkspace { get; }
 
+    /// <summary>Open project skill discovery for this turn. Local exclusions never cross the transport.</summary>
+    ISkillDirectory ProjectSkills(IReadOnlyList<string> protectedPaths);
+
     /// <summary>Paths still matching a verified local write. No restoration or approval capability.</summary>
     Task<string[]> VerifiedPathsAsync(Guid changeId, CancellationToken token)
     {

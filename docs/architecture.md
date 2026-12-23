@@ -66,7 +66,9 @@ Web 的 [ComposerDrafts](../src/Formlight.Agent.Web/Components/Composition/Compo
 
 两个入口通过 [AgentRun.CreateAsync](../src/Formlight.Agent.Hosting/AgentRun.cs) 核对工作区和历史绑定，再由 [TurnGuidance](../src/Formlight.Agent.Hosting/TurnGuidance.cs) 读取规则并建立本轮索引。项目文本不会被解析成宿主设置。规则与索引使用带来源的用户消息，内置指令独立保存。每次重新组装输入都沿用本轮的同一份规则。独立压缩请求不加载这些规则和技能结果。
 
-本机宿主在发现前后校验工作区身份，借用 Execution 的常规文件和链接检查读取专用目录。`read_file` 和补丁工具仍然限制访问 `.agents`。[技能文件头](../src/Formlight.Agent.Hosting/SkillHeader.cs) 只提取名称和说明。[read_skill](../src/Formlight.Agent.Tools/ReadSkillTool.cs) 只接受本轮实际列出的名称。读取正文时重新核对文件头，读取资料前检查同轮更早批次中已完成的正文调用。资料按调用时的磁盘内容读取。工具回执和补读页携带同一来源，原件留在对话中，跨轮时不把这些回执拼入历史片段。
+工作会话通过 [ProjectSkills](../src/Formlight.Agent.Tools/IWorkspaceSession.cs) 提供项目技能目录。本机直接创建 Execution 的 `SkillDirectory`，[MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpWorkspaceSession.cs)用 `list_skills` 和 `read_skill` 访问服务端同一实现。两端校验工作区身份和文件路径，发现时只提取名称和说明。`read_file` 和补丁工具仍然限制访问 `.agents`。全局技能始终由 Agent 读取，配置路径不发给服务。
+
+Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Agent.Tools/ReadSkillTool.cs) 只接受本轮实际列出的名称。读取正文和资料时重新核对文件头，资料还要求同轮更早批次已成功读取正文。资料按调用时的磁盘内容读取。工具回执和补读页携带同一来源，原件留在对话中，跨轮时不把这些回执拼入历史片段。
 
 ## 2. 模型先提出操作，程序再执行
 

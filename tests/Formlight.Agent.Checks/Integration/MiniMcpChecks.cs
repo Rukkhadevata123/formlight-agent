@@ -20,9 +20,12 @@ internal static class MiniMcpChecks
         using var http = server.CreateHttp(probe);
         await using var client = await MiniMcpClient.ConnectAsync(server.Endpoint, http, token);
         await LocalChecks.ExpectBusyAsync(files, token);
-        await ResponsesChecks.AskWithWorkspace(files.Home,
-            ["--project", "alpha", "--workspace", "main", "--minimcp-config", server.Settings], token);
-        Console.WriteLine("PASS ask with configured model, private key file and live MiniMcp tools");
+        if (!legacy)
+        {
+            await ResponsesChecks.AskWithWorkspace(files.Home,
+                ["--project", "alpha", "--workspace", "main", "--minimcp-config", server.Settings], token);
+            Console.WriteLine("PASS ask with configured model, private key file and live MiniMcp tools");
+        }
         await WorkspaceChecks.RunAsync(client, files, token);
         var conversations = new ConversationStore(Path.Combine(files.Home, "transport"));
         await using (var first = await client.OpenAsync("alpha", "main", cancellationToken: token))
@@ -47,7 +50,7 @@ internal static class MiniMcpChecks
             Console.WriteLine("PASS wrong target, invalid credential and lost replies without retry");
         }
         await GuidanceChecks.RemoteAsync(files, server.Settings, token);
-        Console.WriteLine("PASS MiniMcp project AGENTS.md with host-owned global skills");
+        Console.WriteLine("PASS MiniMcp project rules, skill precedence, references and host-owned global skills");
         await CheckRestartAsync(server, client, files.First, conversations, token);
         Console.WriteLine("PASS rejected stale session after listener restart and explicit rebind");
     }

@@ -1,6 +1,6 @@
 # 测试与回放
 
-按 [README](../README.md) 准备同级执行库。以下命令在 Agent 仓库根目录运行。Windows 需要 Git for Windows，Linux 需要 Git、Bash 和 `/usr/bin/setsid`。默认[工作流](../.github/workflows/ci.yml)不需要模型密钥。还原 NuGet 包和下载指定版本的 MiniMcp 需要网络。
+按 [README](../README.md) 准备同级执行库。以下命令在 Agent 仓库根目录运行。Windows 需要 Git for Windows，Linux 需要 Git、Bash 和 `/usr/bin/setsid`。默认[工作流](../.github/workflows/ci.yml)不需要模型密钥。还原 NuGet 包和检出指定提交的 MiniMcp 需要网络。
 
 ```sh
 dotnet restore Formlight.Agent.slnx
@@ -138,12 +138,18 @@ Web 另在首次请求途中修改配置，验证正在运行的编辑仍以 9 �
 
 ```sh
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --local
-bash eng/check-minimcp.sh
 ```
 
 [本机检查](../tests/Formlight.Agent.Checks/Integration/LocalChecks.cs)直接调用执行库。另可用 `--folio PATH` 对 Folio `29e4651` 的快照做确定性回放，核对测试注册、源码行和断言。这项检查使用预设回答，不评估模型的判断能力。
 
-[脚本](../eng/check-minimcp.sh)将 [MiniMcp 2.2.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.2.0) 的框架依赖版下载到 `artifacts/`，校验 SHA-256 后解压 CLI。已有该版本时，可直接指定发布包里的 DLL，跳过下载。
+[CI](../.github/workflows/ci.yml) 按提交固定 MiniMcp 和 Execution。[联调脚本](../eng/check-minimcp.sh) 从同级的 MiniMcp 源码构建 CLI，产物放在 Agent 的 `artifacts/` 下。已有检出时核对版本，跳过克隆。
+
+```sh
+git clone --branch v2.3.0 --depth 1 https://github.com/Rukkhadevata123/formlight-minimcp.git ../formlight-minimcp
+bash eng/check-minimcp.sh
+```
+
+也可以直接指定 [MiniMcp 2.3.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.3.0) 发布包中的 DLL，跳过源码构建。
 
 ```sh
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --minimcp /path/to/cli/minimcp.dll
@@ -154,6 +160,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --min
 [集成检查](../tests/Formlight.Agent.Checks/Integration/MiniMcpChecks.cs)启动独立的本机服务，临时生成凭据、回环端口、恢复目录和两个带中文路径的项目，结束后移除测试目录。它不读取日用配置。Bash 仍以当前系统账号运行，临时目录只用于隔离测试数据。
 
 - [宿主](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)在同一个 MCP 客户端上核对工作区和 Git 状态，为不同对话分别开会话。[工具](../src/Formlight.Agent.Tools/WorkspaceTools.cs)按本轮模式绑定到宿主选择的会话。项目、工作区和会话标识由适配器填写。
+- [指令与技能](../tests/Formlight.Agent.Checks/GuidanceChecks.cs)对本机和 MiniMcp 运行同一组模拟模型请求，核对项目规则、同名覆盖、技能正文及资料的按需读取、全局技能来源和凭据过滤。
 - [工作区回放](../tests/Formlight.Agent.Checks/Integration/WorkspaceChecks.cs)交错读取同名文件，核对范围、换行、失败原因和调用 ID。Bash 返回 `Completed` 时仍须检查 `exitCode`，超时则保留已有输出和清理状态。
 - 取消执行中的请求会关闭该工作会话，等待排队或运行中的操作收尾。下一次任务由宿主新开会话。关闭回包丢失时，原命令的结果仍可单独核实。
 - 测试让命令向文件追加一次内容，再模拟回包丢失。Agent 将结果标为 `Uncertain`，跳过后续调用并中断本轮。测试检查文件只写入一次。认证失败或读取目标不符也会停止本轮。

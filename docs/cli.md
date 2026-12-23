@@ -111,7 +111,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording 
 
 ## 已经在运行 MiniMcp
 
-默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.2.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.2.0) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
+默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.3.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.3.0) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
 
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --project sample --workspace main --minimcp-config /path/to/minimcp/settings.json "测试在哪里注册？"
@@ -120,9 +120,9 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --pro
 
 `--minimcp-config` 指定服务端口和同目录的 `local-mcp-token`。`--settings` 仍指向 Agent 的模型配置。当前只连接本机回环地址，不支持 Cloudflare Access。客户端无法从项目 ID 判断实际根目录。续接前在服务端核对目录，沿用原连接参数，另加 `--resume CONVERSATION_ID --confirm-workspace`。
 
-连接 MiniMcp 2.2.0 时，全局指令和技能仍来自 Agent 配置目录。普通轮次会通过当前会话的 `read_file` 尝试读取一次项目根的 `AGENTS.md`，文件缺失时可能在服务端留下失败记录。该版本没有技能目录发现接口，文件工具也保护 `.agents`。需要项目技能时使用本机 Web 或 CLI 的 `--root`。
+全局指令和技能仍由 Agent 在本机加载。每轮开始时，CLI 通过当前工作会话的 `read_file` 尝试读取项目根的 `AGENTS.md`，文件缺失时可能在服务端留下失败记录。随后调用 `list_skills` 获取 `.agents/skills/` 的名称与说明。同名项目技能优先，模型可按需用 `read_skill` 读取正文，再读取同一技能的资料。目录发现不启动 Bash。具体限制见[指令与技能](configuration.md#全局规则与技能目录)。
 
-**从旧服务升级。** MiniMcp 2.1.0 仍能读文件、执行 Bash 和预演。旧版预演缺少 `data.revision`，Agent 的 `commit_patch` 会拒绝写入。先停服，换用新版程序和原配置启动，再重新读取和预演。不要改用 Bash 绕过冲突。Web 和传入 `--root` 的 CLI 都直接调用执行库，独立于 MiniMcp 版本。
+**从旧服务升级**　MiniMcp 2.2.0 及更早版本缺少技能目录接口。即使项目没有技能，普通问答和编辑也需要服务端确认目录为空。请停服后换用新版程序和原配置启动。Web 和传入 `--root` 的 CLI 都直接调用执行库，独立于 MiniMcp 版本。
 
 ## 退出码与本机打包
 

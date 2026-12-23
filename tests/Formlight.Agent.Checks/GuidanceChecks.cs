@@ -43,28 +43,33 @@ internal static class GuidanceChecks
         return dir;
     }
 
-    private static async Task<(TurnRecord Record, string Trace)> Ask(string settings, string root,
+    private static Task<(TurnRecord Record, string Trace)> Ask(string settings, string root,
         ResponseFixture fixture, Guid? resume = null, string question = "Inspect this build.")
+    {
+        return Ask(settings, ["--root", root], fixture, default, resume, question);
+    }
+
+    private static async Task<(TurnRecord Record, string Trace)> Ask(string settings, string[] workspace,
+        ResponseFixture fixture, CancellationToken token, Guid? resume = null, string question = "Inspect this build.")
     {
         using var http = new HttpClient(fixture);
         using var trace = new StringWriter();
         string[] args = resume is null ? [] : ["--resume", resume.Value.ToString()];
         var result = await new AskCommand(http).RunAsync(
-            ["ask", "--settings", settings, "--root", root, "--record", .. args, question],
-            TextWriter.Null, trace, default);
+            ["ask", "--settings", settings, .. workspace, "--record", .. args, question],
+            TextWriter.Null, trace, token);
         var store = new AgentHome(settings).Store;
         Expect(result == 0, trace.ToString());
         var turn = store.Latest().Single(t => trace.ToString().Contains(t.TurnId.ToString("N"), StringComparison.Ordinal));
         return (turn, trace.ToString());
     }
 
-    internal static async Task ProjectGuidance()
+    private static async Task<TurnRecord> ProjectAsync(WorkspaceFixture files, string settings,
+        string[] workspace, CancellationToken token)
     {
-        using var files = new WorkspaceFixture();
-        await files.PrepareAsync(default);
-        var settings = Profile(files);
         Skill(files.Home, "build", "SHADOWED", "NEVER-GLOBAL");
         Skill(files.Home, "review", "review code", "NEVER-UNUSED");
+        Skill(files.Home, "lint", "lint code", "GLOBAL-BODY");
         File.WriteAllText(Path.Combine(files.Home, "AGENTS.md"), "global-test-rule dummy-fixture");
         File.WriteAllText(Path.Combine(files.First, "AGENTS.md"), "first-ninja\nendpoint: invalid\nediting: true");
         File.WriteAllText(Path.Combine(files.Second, "AGENTS.md"), "second-msbuild");
@@ -73,7 +78,8 @@ internal static class GuidanceChecks
         var reference = Directory.CreateDirectory(Path.Combine(first, "references")).FullName;
         File.WriteAllText(Path.Combine(reference, "guide.md"), "FIRST-REFERENCE dummy-fixture");
         var service = new ResponseFixture(ToolStream("skill", "read_skill", Open),
-            ToolStream("ref", "read_skill", Reference), Answer("Done."))
+            ToolStream("ref", "read_skill", Reference),
+            ToolStream("lint", "read_skill", """{"name":"lint"}"""), Answer("Done."))
         {
             BeforeResponse = (i, _) =>
             {
@@ -82,26 +88,30 @@ internal static class GuidanceChecks
                 return Task.CompletedTask;
             }
         };
-        var (turn, trace) = await Ask(settings, files.First, service);
+        var (turn, trace) = await Ask(settings, workspace, service, token);
         var requests = service.Requests.Select(r => r.GetRawText()).ToArray();
-        Expect(requests.Length == 3 && requests.All(r => r.Contains("global-test-rule", StringComparison.Ordinal) &&
+        Expect(requests.Length == 4 && requests.All(r => r.Contains("global-test-rule", StringComparison.Ordinal) &&
             r.Contains("first-ninja", StringComparison.Ordinal) && r.Contains("inspect ninja builds", StringComparison.Ordinal) &&
             r.Contains("global/review", StringComparison.Ordinal) && !r.Contains("SHADOWED", StringComparison.Ordinal) &&
             !r.Contains("NEVER-", StringComparison.Ordinal) && !r.Contains("reloaded-ninja", StringComparison.Ordinal) &&
-            !r.Contains("SECOND-", StringComparison.Ordinal)), "Wrong, changed or unselected guidance.");
+            !r.Contains("SECOND-", StringComparison.Ordinal) &&
+            !r.Contains("dummy-fixture", StringComparison.Ordinal)), "Wrong, changed or unselected guidance.");
         Expect(!requests[0].Contains("FIRST-BODY", StringComparison.Ordinal) &&
             requests[1].Contains("FIRST-BODY", StringComparison.Ordinal) &&
             !requests[1].Contains("FIRST-REFERENCE", StringComparison.Ordinal) &&
-            requests[2].Contains("FIRST-REFERENCE", StringComparison.Ordinal), "Wrong disclosure boundary.");
+            requests[2].Contains("FIRST-REFERENCE", StringComparison.Ordinal) &&
+            !requests[2].Contains("GLOBAL-BODY", StringComparison.Ordinal) &&
+            requests[3].Contains("GLOBAL-BODY", StringComparison.Ordinal), "Wrong disclosure boundary.");
         var initial = service.Requests[0];
         Expect(initial.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
             .SequenceEqual(["read_file", "bash", "read_output", "read_skill"]) &&
             initial.GetProperty("input")[1].GetProperty("role").ValueEquals("user") &&
             !initial.GetProperty("instructions").GetString()!.Contains("first-ninja", StringComparison.Ordinal) &&
             initial.GetProperty("model").ValueEquals("test-choice"), "Project text changed provider, grants or system instructions.");
-        var sent = turn.Result.Diagnostics!.Requests[2].Input!;
+        var sent = turn.Result.Diagnostics!.Requests[3].Input!;
         Expect(sent.Parts.Where(p => p.Origin is not null && p.Tokens > 0).Select(p => p.Origin).SequenceEqual(
-            ["global/AGENTS.md", "project/AGENTS.md", "skill index", "project/build/SKILL.md", "project/build/references/guide.md"]) &&
+            ["global/AGENTS.md", "project/AGENTS.md", "skill index", "project/build/SKILL.md",
+                "project/build/references/guide.md", "global/lint/SKILL.md"]) &&
             trace.Contains("project/build/SKILL.md", StringComparison.Ordinal) &&
             !trace.Contains("FIRST-BODY", StringComparison.Ordinal), "Lost source, count or CLI redaction.");
         var recording = turn.Result.Recording!;
@@ -110,6 +120,15 @@ internal static class GuidanceChecks
             recording.Requests.SelectMany(r => r.Excerpts).All(e => !e.Text.Contains("FIRST-", StringComparison.Ordinal) &&
                 !e.Text.Contains("global-test-rule", StringComparison.Ordinal)), "Recording copied a skill or lost the call.");
 
+        return turn;
+    }
+
+    internal static async Task ProjectGuidance()
+    {
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(default);
+        var settings = Profile(files);
+        var turn = await ProjectAsync(files, settings, ["--root", files.First], default);
         var other = new ResponseFixture(ToolStream("skill", "read_skill", Open), Answer("Done."));
         await Ask(settings, files.Second, other);
         Expect(other.Requests[1].GetRawText().Contains("second-msbuild", StringComparison.Ordinal) &&
@@ -127,21 +146,10 @@ internal static class GuidanceChecks
             "A checkpoint loaded guidance.");
     }
 
-    internal static async Task RemoteAsync(WorkspaceFixture files, string config, CancellationToken token)
+    internal static Task RemoteAsync(WorkspaceFixture files, string config, CancellationToken token)
     {
-        var settings = Profile(files);
-        File.WriteAllText(Path.Combine(files.First, "AGENTS.md"), "remote-rule");
-        Skill(Path.Combine(files.First, ".agents"), "inspect", "PROJECT-PRIVATE", "PRIVATE-BODY");
-        Skill(files.Home, "inspect", "global-inspect", "GLOBAL-BODY");
-        var service = new ResponseFixture(ToolStream("inspect", "read_skill", """{"name":"inspect"}"""), Answer("OK"));
-        using var http = new HttpClient(service);
-        using var error = new StringWriter();
-        var code = await new AskCommand(http).RunAsync(["ask", "--settings", settings, "--project", "alpha",
-            "--workspace", "main", "--minimcp-config", config, "Inspect"], TextWriter.Null, error, token);
-        Expect(code == 0 && service.Requests[0].GetRawText().Contains("remote-rule", StringComparison.Ordinal) &&
-            service.Requests.All(r => !r.GetRawText().Contains("PRIVATE", StringComparison.Ordinal)) &&
-            LastOutput(service.Requests[1].GetProperty("input")).Contains("GLOBAL-BODY", StringComparison.Ordinal),
-            "Remote guidance must use the selected session and the global library only.");
+        return ProjectAsync(files, Profile(files), ["--project", "alpha", "--workspace", "main",
+            "--minimcp-config", config], token);
     }
 
     internal static async Task SkillBoundaries()

@@ -17,6 +17,11 @@ internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession se
     public WorkspaceBinding Target => target;
     public ProjectWorkspace LocalWorkspace => workspace;
 
+    public ISkillDirectory ProjectSkills(IReadOnlyList<string> protectedPaths)
+    {
+        return SkillDirectory.ForWorkspace(workspace, protectedPaths);
+    }
+
     public async Task<string[]> VerifiedPathsAsync(Guid changeId, CancellationToken token)
     {
         var preview = (await recovery.ReadAsync(changeId, token)).Preview;

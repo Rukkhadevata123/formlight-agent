@@ -3,6 +3,7 @@ using System.Text.Json;
 using Formlight.Agent.Core;
 using ModelContextProtocol;
 using Formlight.Agent.Tools;
+using Formlight.Execution;
 using Formlight.Execution.Patching;
 using Formlight.Execution.Processes;
 using ReadResult = Formlight.Execution.ReadResult;
@@ -12,13 +13,37 @@ using ModelContextProtocol.Protocol;
 namespace Formlight.Agent.MiniMcp;
 
 internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding target, Guid sessionId)
-    : IWorkspaceSession
+    : IWorkspaceSession, ISkillDirectory
 {
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(10);
     private readonly Lazy<Task> _close = new(() => CloseAsync(client, sessionId));
 
     public WorkspaceBinding Target => target;
-    public Formlight.Execution.ProjectWorkspace? LocalWorkspace => null;
+    public ProjectWorkspace? LocalWorkspace => null;
+
+    public ISkillDirectory ProjectSkills(IReadOnlyList<string> protectedPaths)
+    {
+        return this;
+    }
+
+    public async Task<SkillIndex> ListAsync(CancellationToken token)
+    {
+        var response = await ExecuteAsync<SkillIndex>("list_skills", [], false, token);
+        token.ThrowIfCancellationRequested();
+        return response.Data ?? throw new InvalidDataException("无法从 MiniMcp 核对项目技能目录，请确认服务版本为 2.3.0 或更高。");
+    }
+
+    public async Task<SkillFile> ReadAsync(string name, string file, CancellationToken token)
+    {
+        var response = await ExecuteAsync<SkillFile>("read_skill", new()
+        {
+            ["name"] = name,
+            ["file"] = file
+        }, false, token);
+        token.ThrowIfCancellationRequested();
+        return response.Data is { } document && document.Name == name && document.File == file
+            ? document : throw new IOException("MiniMcp did not confirm the selected skill document.");
+    }
 
     public Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default)

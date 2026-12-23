@@ -17,6 +17,17 @@
     <div class="output">
         @if (Tool.Patch is { } change)
         {
+            @if (Tool.Coverage is not null || Tool.PreviewAnchor is not null)
+            {
+                <div class="diff-coverage">
+                    @if (Tool.PreviewAnchor is not null) { <span class="success">执行端版本核对通过</span> }
+                    @if (Tool.Coverage is not null) { <span>@Tool.Coverage</span> }
+                    @if (Tool.Ranges is not null)
+                    {
+                        <details><summary>已发送范围</summary>@Tool.Ranges</details>
+                    }
+                </div>
+            }
             @if (Tool.PreviewAnchor is { } preview)
             {
                 <div class="patch-actions">
@@ -55,7 +66,8 @@
 
     protected override void OnParametersSet()
     {
-        _changed = _previous is null || !ReferenceEquals(_previous.Exchange, Tool.Exchange) || _previous.Pending != Tool.Pending;
+        _changed = _previous is null || !ReferenceEquals(_previous.Exchange, Tool.Exchange) || _previous.Pending != Tool.Pending
+            || _previous.Coverage != Tool.Coverage || _previous.Ranges != Tool.Ranges || _previous.PreviewAnchor != Tool.PreviewAnchor;
         _previous = Tool;
     }
 

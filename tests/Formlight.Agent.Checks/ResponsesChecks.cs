@@ -40,7 +40,7 @@ internal static class ResponsesChecks
             trace.Contains("bash Completed", StringComparison.Ordinal) &&
             !trace.Contains("dummy-fixture", StringComparison.Ordinal), $"CLI answer or usage lost: {trace}");
         var first = fixture.Requests[0];
-        Expect(first.GetProperty("model").GetString() == "test-choice" && first.GetProperty("tools").GetArrayLength() == 2 &&
+        Expect(first.GetProperty("model").GetString() == "test-choice" && first.GetProperty("tools").GetArrayLength() == 3 &&
             first.GetProperty("tools")[1].GetProperty("parameters").GetProperty("required")[0].GetString() == "command",
             "Wrong model or Bash schema.");
         var input = fixture.Requests[1].GetProperty("input");

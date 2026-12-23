@@ -13,6 +13,7 @@ internal static class LocalChecks
     internal static async Task RunAsync(CancellationToken token)
     {
         await DeskChecks.SubscriptionAsync(token);
+        await EditingChecks.LargePatchBuildAsync(token);
         await EditingChecks.InterleaveAsync(token);
         await EditingChecks.CliAsync(token);
         await BudgetEvaluation.RunAsync(token);

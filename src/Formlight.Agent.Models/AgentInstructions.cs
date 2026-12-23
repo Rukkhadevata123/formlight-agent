@@ -21,6 +21,7 @@ internal static class AgentInstructions
     private const string Edit = """
         Check current files first. Edit only the requested paths. Use apply_patch for a preview.
         Inspect data.diff, then pass its callId as preview_id to commit_patch in a separate request.
+        For partial diffs, inspect missing ranges with read_output before committing. Report any gaps.
         Never repeat patch text to commit it. After a confirmed commit run relevant checks via bash
         with verify=true unless asked to skip them. Distinguish previews from committed changes.
         """;
@@ -36,7 +37,7 @@ internal static class AgentInstructions
         does not establish success.
         """;
 
-    internal static string Fixed(bool editing, bool jobs, bool summary)
+    internal static string Fixed(bool editing, bool jobs, bool summary, bool pages)
     {
         var mode = (summary, editing) switch
         {
@@ -46,7 +47,10 @@ internal static class AgentInstructions
             (true, false) => "Answer using only the evidence. Cite concrete paths, line numbers and relevant test assertions."
         };
         var background = jobs && !summary ? Jobs + "\n" : "";
-        return Base + "\n" + mode + "\n" + background + Delivery;
+        var paging = pages && !summary
+            ? "For contextTruncated use read_output(output_id=outputId, field, offset=start) on omitted [start,end) ranges. " +
+              "Check diagnosticLines first. Execution truncation may leave unsaved data.\n" : "";
+        return Base + "\n" + mode + "\n" + background + paging + Delivery;
     }
 
     internal static string Guidance(ModelRequest request, bool editing)

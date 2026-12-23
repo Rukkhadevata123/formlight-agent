@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Tools;
+using Formlight.Agent.Tools.Local;
 using static Formlight.Agent.Checks.ReplayFixture;
 
 namespace Formlight.Agent.Checks;
@@ -17,7 +18,7 @@ internal static class WorkspaceChecks
         await Task.WhenAll(MixedBatch(first, "甲", token), MixedBatch(second, "乙", token));
         Console.WriteLine("PASS MixedBatch in two workspaces on one host");
         await InvalidBatch(first, files.First, token);
-        await ReadAndRun(first, token);
+        await ReadAndRun(first, client is LocalWorkspaceHost, token);
         Console.WriteLine("PASS validation, private paths, exit code, timeout and truncation");
         await CancelAsync(client, files.First, second, token);
         Console.WriteLine("PASS queued and running cancellation, independent sessions and cleanup");
@@ -98,7 +99,7 @@ internal static class WorkspaceChecks
         var turn = await new AgentLoop(model, WorkspaceTools.Create(session)).RunAsync("Check the files.", token);
         Expect(turn.Status == TurnStatus.Completed && model.Requests.Count == 2, $"Read replay: {turn.Status} {turn.Error}");
         var followUp = model.Requests[1];
-        Expect(followUp.Tools is [{ Name: "read_file" }, { Name: "bash" }], "Host tools exposed to the model.");
+        Expect(followUp.Tools is [{ Name: "read_file" }, { Name: "bash" }, { Name: "read_output" }], "Host tools exposed to the model.");
         var results = followUp.History.Single().Exchanges;
         Expect(results is [
         { Call.Id: "guide", Result.Status: ToolStatus.Completed },
@@ -143,7 +144,7 @@ internal static class WorkspaceChecks
         }
     }
 
-    internal static async Task ReadAndRun(IWorkspaceSession session, CancellationToken token)
+    private static async Task ReadAndRun(IWorkspaceSession session, bool local, CancellationToken token)
     {
         var rejected = await session.ReadFileAsync(".env", cancellationToken: token);
         Expect(rejected is { Status: ToolStatus.Failed, Outcome: "Rejected", Data: null, CallId: not null }
@@ -170,7 +171,9 @@ internal static class WorkspaceChecks
             timeout.GetProperty("timedOut").GetBoolean() && timeout.GetProperty("exitCode").ValueKind == JsonValueKind.Null &&
             timeout.GetProperty("stdout").GetString() == "before", "Timeout lost partial output.");
         var output = data[2].GetProperty("data");
-        Expect(output.GetProperty("outputTruncated").GetBoolean() && output.GetProperty("stdout").GetString()!.Length == 16000,
+        var captured = output.TryGetProperty("captureIncomplete", out var incomplete);
+        Expect(output.GetProperty("outputTruncated").GetBoolean() && captured == local && (!local || !incomplete.GetBoolean()) &&
+            output.GetProperty("stdout").GetString()!.Length == (local ? 20000 : 16000),
             "Command truncation missing.");
     }
 }

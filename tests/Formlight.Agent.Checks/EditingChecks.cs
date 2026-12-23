@@ -21,6 +21,100 @@ internal static class EditingChecks
             """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>""");
     }
 
+    internal static async Task LargePatchBuildAsync(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(token);
+        CreateProject(files.First);
+        var source = "namespace Original;\n" + string.Concat(Enumerable.Repeat("// context\n", 16)) + "public class Old {}\n";
+        File.WriteAllText(Path.Combine(files.First, "Sample.cs"), source);
+        var patch = $$"""
+            *** Begin Patch
+            *** Add File: A.txt
+            +{{new string('x', 3800)}}
+            *** Update File: Sample.cs
+            @@
+            -namespace Original;
+            +namespace Current;
+            @@
+            -public class Old {}
+            +public class ImportantMiddleChange {}
+            *** Add File: Z.txt
+            +{{new string('z', 4400)}}
+            *** End Patch
+            """.ReplaceLineEndings("\n");
+        var index = 0;
+        var preview = Guid.Empty;
+        var first = 0;
+        var last = 0;
+        var service = new ResponseFixture
+        {
+            Respond = request =>
+            {
+                var input = request.GetProperty("input");
+                switch (++index)
+                {
+                    case 1:
+                        return ToolStream("preview", "apply_patch", JsonSerializer.Serialize(new { patch }));
+                    case 2:
+                        var reply = JsonElement.Parse(LastOutput(input));
+                        preview = reply.GetProperty("outputId").GetGuid();
+                        var gap = reply.GetProperty("omitted")[0];
+                        first = gap.GetProperty("start").GetInt32();
+                        last = gap.GetProperty("end").GetInt32();
+                        Expect(!input.GetRawText().Contains("ImportantMiddleChange", StringComparison.Ordinal)
+                            && input.GetRawText().Contains("patchOmitted", StringComparison.Ordinal)
+                            && reply.GetProperty("callId").GetGuid() == preview, "Preview or call identity was lost.");
+                        return ToolStream("hunk", "read_output",
+                            JsonSerializer.Serialize(new { output_id = preview, field = "diff", file = "Sample.cs", hunk = 2 }));
+                    case 3:
+                        var body = JsonElement.Parse(LastOutput(input)).GetProperty("data").GetProperty("content").GetString()!;
+                        Expect(body.Contains("ImportantMiddleChange", StringComparison.Ordinal)
+                            && !body.Contains("namespace", StringComparison.Ordinal) && !body.Contains("Z.txt", StringComparison.Ordinal),
+                            "Hunk crossed a structural boundary.");
+                        return ToolStream("gap", "read_output",
+                            JsonSerializer.Serialize(new { output_id = preview, field = "diff", offset = first, length = last - first }));
+                    case 4:
+                        Expect(JsonElement.Parse(LastOutput(input)).GetProperty("data").GetProperty("end").GetInt32() == last,
+                            "The omitted range was not completely delivered.");
+                        return ToolStream("commit", "commit_patch", JsonSerializer.Serialize(new { preview_id = preview }));
+                    case 5:
+                        var receipt = JsonElement.Parse(LastOutput(input)).GetProperty("data");
+                        Expect(receipt.GetProperty("diffMatchesPreview").GetBoolean() && !receipt.TryGetProperty("diff", out _),
+                            "Duplicate diff after commit.");
+                        var read = Function("read", "read_file", """{"path":"Sample.cs","start_line":18}""");
+                        var build = Function("build", "bash", JsonSerializer.Serialize(new { command = Build, timeout_seconds = 60, verify = true }));
+                        return Start(0, "read") + Finish(0, read) + Start(1, "build", "bash") + Finish(1, build) + Completed(read, build);
+                    case 6:
+                        var summary = input.GetRawText();
+                        Expect(!request.TryGetProperty("tools", out _) && summary.Contains("ImportantMiddleChange", StringComparison.Ordinal) &&
+                            summary.Contains("Committed", StringComparison.Ordinal) && Guidance(request).Contains("1 passed", StringComparison.Ordinal),
+                            "Lost evidence in the standalone summary.");
+                        return Answer("Verified.");
+                    default:
+                        throw new InvalidOperationException();
+                }
+            }
+        };
+        using var http = new HttpClient(service);
+        var client = new Models.ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "test", maxInputTokens: 12_000);
+        await using var host = new LocalWorkspaceHost(await files.CatalogAsync(token));
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
+        using var turn = store.Begin(session.Target, "Build a large patch.", editing: true);
+        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 6).RunAsync(turn, token);
+        Expect(result.Status == TurnStatus.Completed && result.Evidence is { Commits: 1, Passed: 1 } &&
+            File.Exists(Path.Combine(files.First, "build", "Sample.dll")), $"Large patch request {index}: {result.Error}");
+        var saved = store.Latest().Single().Result;
+        var complete = saved.VisibleDiff(preview, 4);
+        Expect(saved.VisibleDiff(preview, 2).Length == 2 && saved.VisibleDiff(preview, 3).Length == 3 &&
+            complete is [{ Start: 0 }] && complete[0].End == complete[0].Total &&
+            saved.Steps[4].Exchanges[0].Result.Content.Contains("ImportantMiddleChange", StringComparison.Ordinal) &&
+            JsonElement.Parse(saved.Steps[0].Exchanges[0].Call.Arguments).GetProperty("patch").GetString() == patch,
+            "Lost a range, original patch or readback in persisted history.");
+        Console.WriteLine("PASS large preview, middle hunk, overlapping reads, revision, readback, build and standalone summary");
+    }
+
     internal static async Task RepairAsync(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
@@ -280,7 +374,7 @@ internal static class EditingChecks
             summary.Contains("preview_id", StringComparison.Ordinal) &&
             fixture.Requests[2].GetProperty("input").GetRawText().Split("*** Begin Patch").Length == 2,
             "The final summary should include the submitted patch only once.");
-        Expect(fixture.Requests[0].GetProperty("tools").GetArrayLength() == 4 &&
+        Expect(fixture.Requests[0].GetProperty("tools").GetArrayLength() == 5 &&
             trace.Contains("change=", StringComparison.Ordinal) && trace.Contains("exit=7", StringComparison.Ordinal) &&
             summary.Contains("contextTruncated", StringComparison.Ordinal) && summary.Contains("[redacted]", StringComparison.Ordinal) &&
             summary.Contains("exitCode", StringComparison.Ordinal) && summary.Length < 10000,
@@ -313,7 +407,7 @@ internal static class EditingChecks
             "Wrong checkout was accepted.");
         Expect(await Run(["ask", .. select, "--resume", id, "What happened?"]) == 0, $"Resume failed: {error}");
         var request = fixture.Requests[4];
-        Expect(request.GetProperty("tools").GetArrayLength() == 2 &&
+        Expect(request.GetProperty("tools").GetArrayLength() == 3 &&
             request.GetProperty("input")[0].GetRawText().Contains("Updated Sample.cs", StringComparison.Ordinal) &&
             request.GetProperty("input").GetArrayLength() == 3, "Cross-turn context lost or edit mode persisted.");
         await Execution.GitWorktree.QueryAsync(files.First, token, "symbolic-ref", "HEAD", "refs/heads/other");

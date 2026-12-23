@@ -326,6 +326,8 @@ summary::-webkit-details-marker { display: none; }
 .output .file-row, .raw-patch summary { padding: 7px 12px; }
 .patch-actions { display: flex; flex-wrap: wrap; padding: 3px; color: var(--accent); }
 .patch-actions button { font-size: 12px; }
+.diff-coverage { display: flex; flex-wrap: wrap; gap: 4px 15px; padding: 9px 12px; color: var(--quiet); font-size: 12px; border-bottom: 1px solid var(--line); }
+.diff-coverage summary { cursor: pointer; color: var(--accent); }
 .output .diff { padding-inline: 0; white-space: pre; background: var(--panel); border-block: 1px solid var(--line); }
 .diff > span { display: block; width: max-content; min-width: 100%; padding-inline: 12px; }
 .added { background: light-dark(#e9f5ed, #203c32); color: var(--green); }

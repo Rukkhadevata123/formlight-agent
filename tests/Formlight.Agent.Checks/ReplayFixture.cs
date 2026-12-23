@@ -76,9 +76,9 @@ internal sealed class RecordingReader : IAgentTool
     internal bool ObservedCancellation { get; private set; }
     public ToolDefinition Definition => _reader.Definition;
 
-    public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+    public ToolOperation Prepare(ToolContext context, JsonElement arguments)
     {
-        var read = _reader.Prepare(turnId, arguments);
+        var read = _reader.Prepare(context, arguments);
         var path = arguments.GetProperty("path").GetString()!;
         return async (call, token) =>
         {

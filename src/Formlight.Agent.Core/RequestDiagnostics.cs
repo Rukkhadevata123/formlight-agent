@@ -36,6 +36,9 @@ public sealed record InputPart(InputSource Source, int Tokens, string? Note = nu
 /// <summary>Opt-in text fragment addressed by its index in the measured input.</summary>
 public sealed record InputExcerpt(int Index, string Text);
 
+/// <summary>A half-open UTF-16 interval of a filtered diff present in the outbound request.</summary>
+public sealed record DiffRange(Guid OutputId, int Start, int End, int Total);
+
 /// <summary>Counts from the serialized input, including envelopes. No raw request or provider state.</summary>
 public sealed record RequestPrepared(int Instructions, int Tools, int ToolOutputs, int Messages,
     int InputLimit, int OutputLimit, string? Effort) : ModelEvent
@@ -45,6 +48,9 @@ public sealed record RequestPrepared(int Instructions, int Tools, int ToolOutput
 
     /// <summary>In wire order. Older requests contain only the aggregate counts.</summary>
     public ImmutableArray<InputPart> Parts { get; init; } = [];
+
+    /// <summary>Newly supplied diff slices, excluding repeats from the provider continuation.</summary>
+    public ImmutableArray<DiffRange> Diffs { get; init; } = [];
 
     /// <summary>Transient handoff to the turn recorder. Never store as ordinary diagnostics.</summary>
     [JsonIgnore]

@@ -547,6 +547,7 @@ typeDraft('本机项目草稿');
     Wait-PageState $a "document.querySelector('.inspector').offsetWidth>240 && document.querySelector('.rail').offsetWidth>200"
     $null = Invoke-Page $a "document.querySelector('.writes .file-row').click()"
     Wait-PageState $a "!!document.querySelector('[data-call=commit][open] .show-diff') && !document.querySelector('[data-call=commit] .diff') && document.querySelector('[data-call=commit]').innerText.includes('与预演一致')"
+    Wait-PageState $a "document.querySelector('[data-call=commit] .diff-coverage')?.innerText.includes('执行端版本核对通过') && document.querySelector('[data-call=commit] .diff-coverage')?.innerText.includes('提交前已发给模型 · 完整差异')"
     $null = Invoke-Page $a "document.querySelector('.show-diff').click()"
     Wait-PageState $a "!!document.querySelector('[data-call=commit][open] .diff .added') && !!document.querySelector('[data-call=commit] .diff .removed') && !document.querySelector('[data-call=preview]').open"
     Save-View $a 'diff'

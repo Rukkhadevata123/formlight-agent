@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -33,6 +34,10 @@ public enum ToolStatus
 /// <summary>Tool output or a diagnostic that can be sent to the model.</summary>
 public sealed record ToolResult(ToolStatus Status, string Content)
 {
+    /// <summary>Lookup key for this immutable, filtered output within the current turn.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? OutputId { get; init; }
+
     /// <summary>Typed observations used only during this turn. The serialized receipt remains authoritative.</summary>
     [JsonIgnore]
     public ToolObservation? Observation { get; init; }
@@ -46,6 +51,9 @@ public sealed record ToolResult(ToolStatus Status, string Content)
     public string? HistorySummary { get; init; }
 }
 
+/// <summary>The current turn and its already checkpointed batches. Never includes other turns or peers.</summary>
+public sealed record ToolContext(Guid TurnId, ImmutableArray<AgentStep> History);
+
 /// <summary>An operation with validated arguments, ready for dispatch.</summary>
 public delegate Task<ToolResult> ToolOperation(ToolCall call, CancellationToken cancellationToken);
 
@@ -57,5 +65,5 @@ public interface IAgentTool
 
     /// <summary>Bind the live turn scope and arguments without side effects. Only the returned operation may perform work.</summary>
     /// <exception cref="JsonException">The argument object is invalid for this tool.</exception>
-    ToolOperation Prepare(Guid turnId, JsonElement arguments);
+    ToolOperation Prepare(ToolContext context, JsonElement arguments);
 }

@@ -10,6 +10,21 @@ internal static class InputTokenEstimate
 {
     private static readonly Lazy<Tokenizer> Encoding = new(() => TiktokenTokenizer.CreateForEncoding("o200k_base"));
 
+    internal static int CountText(ReadOnlySpan<char> text, int limit, CancellationToken token)
+    {
+        var count = 0;
+        while (!text.IsEmpty && count <= limit)
+        {
+            token.ThrowIfCancellationRequested();
+            var length = Math.Min(text.Length, 4096);
+            if (length < text.Length && char.IsHighSurrogate(text[length - 1]))
+                length--;
+            count += Encoding.Value.CountTokens(text[..length]);
+            text = text[length..];
+        }
+        return count;
+    }
+
     // The last developer message is the only changed string. Count its delta, including the final hint.
     internal static (string Tail, RequestPrepared Input) WithHeadroom(string guidance, RequestPrepared input)
     {
@@ -107,7 +122,7 @@ internal static class InputTokenEstimate
                 case JsonValueKind.Object:
                     foreach (var property in value.EnumerateObject())
                     {
-                        CountText(property.Name);
+                        remaining -= CountText(property.Name, remaining, token);
                         Count(property.Value);
                     }
                     break;
@@ -116,22 +131,8 @@ internal static class InputTokenEstimate
                         Count(item);
                     break;
                 case JsonValueKind.String:
-                    CountText(value.GetString()!);
+                    remaining -= CountText(value.GetString()!, remaining, token);
                     break;
-            }
-        }
-
-        void CountText(ReadOnlySpan<char> text)
-        {
-            // Bound work on a single very long identifier and allow cancellation between chunks.
-            while (!text.IsEmpty && remaining >= 0)
-            {
-                token.ThrowIfCancellationRequested();
-                var length = Math.Min(text.Length, 4096);
-                if (length < text.Length && char.IsHighSurrogate(text[length - 1]))
-                    length--;
-                remaining -= Encoding.Value.CountTokens(text[..length]);
-                text = text[length..];
             }
         }
     }

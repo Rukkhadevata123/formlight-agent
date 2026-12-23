@@ -96,10 +96,9 @@ public sealed class ResponsesModelClient : IModelClient
     {
         token.ThrowIfCancellationRequested();
         var input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token);
-        if (input.Measurement is null && request.RemainingRequests == 0 &&
-            request.History.Any(step => step.Exchanges.Any(e => e.Call.Name == "apply_patch")))
+        if (input.Measurement is null && !request.History.IsEmpty)
         {
-            input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token, compactPatches: true);
+            input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token, reduced: true);
         }
         yield return input.Measurement ?? throw new InvalidDataException(
             $"Estimated input exceeds {_maxInputTokens} tokens. Shorten the request or tool output.");

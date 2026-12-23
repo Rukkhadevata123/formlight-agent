@@ -24,18 +24,22 @@ internal sealed class ResponsesInput
     internal RequestPrepared? Measurement { get; }
 
     internal ResponsesInput(ResponsesModelClient owner, ModelRequest request, string model, int inputLimit, int outputLimit,
-        string key, CancellationToken token, bool compactPatches = false)
+        string key, CancellationToken token, bool reduced = false)
     {
         _owner = owner;
         var editing = request.Tools.Any(t => t.Name == "apply_patch");
         var summary = request.RemainingRequests == 0;
+        ToolExchange[] exchanges = summary ? [.. request.History.SelectMany(s => s.Exchanges)]
+            : request.History.IsEmpty ? [] : [.. request.History[^1].Exchanges];
+        var outputs = new ToolOutputs(exchanges, Math.Min(12_288, inputLimit / 3) / (reduced ? 4 : 1), token);
         Options = new()
         {
             Model = model,
             StreamingEnabled = true,
             StoredOutputEnabled = false,
             MaxOutputTokenCount = outputLimit,
-            Instructions = AgentInstructions.Fixed(editing, request.Tools.Any(t => t.Name == "start_job"), summary)
+            Instructions = AgentInstructions.Fixed(editing, request.Tools.Any(t => t.Name == "start_job"), summary,
+                request.Tools.Any(t => t.Name == "read_output"))
         };
         if (owner.ReasoningEffort is { } effort)
             Options.ReasoningOptions = new() { ReasoningEffortLevel = new ResponseReasoningEffortLevel(effort) };
@@ -62,16 +66,16 @@ internal sealed class ResponsesInput
             if (request.Continuation is not Continuation previous || previous.Owner != owner)
                 throw new InvalidDataException("Missing continuation for this model.");
             _items.AddRange(previous.Items);
-            foreach (var exchange in request.History[^1].Exchanges)
+            foreach (var exchange in exchanges)
             {
-                var text = ModelOutput(exchange.Result, out var note);
+                var (text, note) = outputs.Render(exchange);
                 _items.Add(new(ResponseItem.CreateFunctionCallOutputItem(exchange.Call.Id, text), InputSource.Evidence, note));
             }
         }
         foreach (var instruction in request.Instructions.Where(i => summary || i.RequestNumber == request.Number))
             _items.Add(new(ResponseItem.CreateUserMessageItem(instruction.Text), InputSource.Correction));
         if (summary)
-            AddEvidence(request, compactPatches);
+            AddEvidence(exchanges, outputs, reduced);
 
         // Retain the provider's original pairs, never a previous request's clock or budget hint.
         foreach (var item in _items)
@@ -85,7 +89,7 @@ internal sealed class ResponsesInput
             return;
         var (tail, prepared) = InputTokenEstimate.WithHeadroom(guidance, measurement);
         Options.InputItems[^1] = ResponseItem.CreateDeveloperMessageItem(tail);
-        Measurement = prepared;
+        Measurement = prepared with { Diffs = [.. outputs.Diffs] };
     }
 
     internal ModelContinuation Continue(ResponseResult result)
@@ -93,63 +97,42 @@ internal sealed class ResponsesInput
         foreach (var item in result.OutputItems)
         {
             var source = item is ReasoningResponseItem ? InputSource.Private : InputSource.Continuation;
-            _items.Add(new(item, source));
+            // The SDK has already verified the original call and the loop has its exact arguments.
+            // Keep item identity, opaque state and pairing intact when eliding a large patch on continuation.
+            string? note = null;
+            if (item is FunctionCallResponseItem { FunctionName: "apply_patch" } call &&
+                call.FunctionArguments.ToMemory().Length > 8192)
+            {
+                call.FunctionArguments = BinaryData.FromString(PatchSize(call.FunctionArguments.ToString()));
+                note = "续接已省略补丁正文";
+            }
+            _items.Add(new(item, source, note));
         }
         return new Continuation(_owner, [.. _items]);
     }
 
     // Build a standalone synthesis without live tool pairs or opaque continuation data.
-    private void AddEvidence(ModelRequest request, bool compactPatches)
+    private void AddEvidence(ToolExchange[] exchanges, ToolOutputs outputs, bool reduced)
     {
-        foreach (var (call, result) in request.History.SelectMany(step => step.Exchanges))
+        foreach (var exchange in exchanges)
         {
-            var output = ModelOutput(result, out var note);
+            var (call, result) = exchange;
+            var (output, note) = outputs.Render(exchange);
             var arguments = call.Arguments;
-            if (compactPatches && call.Name == "apply_patch" &&
-                JsonElement.Parse(arguments).TryGetProperty("patch", out var patch))
+            if (call.Name == "apply_patch" && (reduced || Encoding.UTF8.GetByteCount(arguments) > 8192))
             {
-                arguments = JsonSerializer.Serialize(new { patchOmitted = true, patchBytes = Encoding.UTF8.GetByteCount(patch.GetString()!) });
-                note = AppendNote(note, "总结已省略补丁正文");
+                arguments = PatchSize(arguments);
+                note = note is null ? "总结已省略补丁正文" : note + "，总结已省略补丁正文";
             }
             var text = $"Repository evidence:\n{call.Name} {arguments}\n{result.Status} {output}";
             _items.Add(new(ResponseItem.CreateUserMessageItem(text), InputSource.Evidence, note));
         }
     }
 
-    private static string AppendNote(string? current, string note)
+    private static string PatchSize(string arguments)
     {
-        return current is null ? note : current + ", " + note;
-    }
-
-    // Bound long logs without losing the execution envelope, receipt or process exit status.
-    private static string ModelOutput(ToolResult result, out string? note)
-    {
-        var text = result.CompactContent ?? result.Content;
-        note = result.CompactContent is null ? null : "已省略与预演重复的差异";
-        if (!text.StartsWith('{') || text.Length <= 8192 && !text.Contains("truncated", StringComparison.OrdinalIgnoreCase))
-            return text;
-        System.Text.Json.Nodes.JsonObject root;
-        try { root = System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject(); }
-        catch (JsonException) { return text; }
-        if (root["data"] is System.Text.Json.Nodes.JsonObject data)
-        {
-            if (data["outputTruncated"]?.GetValue<bool>() == true || data["truncated"]?.GetValue<bool>() == true)
-                note = "执行端已截断输出";
-            if (text.Length <= 8192)
-                return text;
-            foreach (var name in new[] { "stdout", "stderr", "content", "diff" })
-            {
-                if (data[name]?.GetValue<string>() is { Length: > 4096 } value)
-                {
-                    var start = char.IsHighSurrogate(value[3071]) ? 3071 : 3072;
-                    var end = char.IsLowSurrogate(value[^1024]) ? 1023 : 1024;
-                    data[name] = value[..start] + "\n[truncated in model context]\n" + value[^end..];
-                    note = AppendNote(note, $"模型输入省略 {name}[{start}..{value.Length - end})");
-                    root["contextTruncated"] = true;
-                }
-            }
-        }
-        return root.ToJsonString();
+        var patch = JsonElement.Parse(arguments).GetProperty("patch").GetString()!;
+        return JsonSerializer.Serialize(new { patchOmitted = true, patchBytes = Encoding.UTF8.GetByteCount(patch) });
     }
 }
 #pragma warning restore OPENAI001

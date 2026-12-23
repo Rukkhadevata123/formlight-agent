@@ -74,7 +74,15 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 └─ HistorySummary  后续轮次，保留修改状态、ChangeId、文件总数及前六项路径与行数
 ```
 
-[ResponsesInput](../src/Formlight.Agent.Models/ResponsesInput.cs) 只缩短发给模型的长输出，裁剪时保留首尾并标记 `contextTruncated`。预演差异也可能被截取。核对原文请打开本机工具结果。[跨轮历史](../src/Formlight.Agent.Core/ConversationContext.cs) 对每轮最多取末尾六次调用，每份提交摘要最多 720 个 UTF-16 代码单元。即使预演已离开窗口，仍在窗口中的提交也能单独说明改了哪些文件。更早的修改需回查历史或文件。
+### 模型如何补读长输出
+
+[ToolOutputs](../src/Formlight.Agent.Models/ToolOutputs.cs) 根据[请求预算](configuration.md)决定每项工具结果保留多少正文。普通结果保留首尾，`contextTruncated` 标明输入有省略。`omitted` 按字段给出半开区间 `[start, end)`，按过滤后文本从零计 UTF-16 偏移。日志中含 error、failed 或 exception 的行最多提示六个行号。过长的文件变更列表以文件数和 `changes` 引用替代。调用 ID、退出码、清理状态和写入回执随结果保留。
+
+[read_output](../src/Formlight.Agent.Tools/ReadOutputTool.cs) 从 `ToolContext.History` 查找本轮早先批次的回执。工具只接受已保存的 `outputId` 和白名单字段，不按路径打开文件。前台使用执行端调用 ID，后台每次查询另分配快照 ID。读文件和日志可用从 1 开始、两端都包含的行号，行号相对于本次保存的内容。读差异可按精确路径和文件内从 1 开始的区块号选择。单页默认 4,096，最多 8,192 个 UTF-16 单元。若预算又缩短了这一页，下一页从实际发送的 `nextOffset` 开始。
+
+[VisibleDiff](../src/Formlight.Agent.Core/Model.cs) 合并已接收完整响应的请求里出现的差异区间。提交前的统计截止于模型提出提交的那次请求。同一批里的补读结果只能进入后续请求，不能补记为提交前已经发送。模型可以在仍有缺口时提出提交。执行端始终独立核对版本。
+
+[跨轮历史](../src/Formlight.Agent.Core/ConversationContext.cs) 对每轮最多取末尾六次调用，每份提交摘要最多 720 个 UTF-16 代码单元。即使预演已离开窗口，仍在窗口中的提交也能单独说明改了哪些文件。更早的修改需回查历史或文件。
 
 [请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)在循环内使用单调时钟测量耗时。每个输入项的来源和省略范围与 SDK 对象一起构造。[计数器](../src/Formlight.Agent.Models/InputTokenEstimate.cs)按序列化的内容分项估算，加入余量提示时只重新计量末条预算消息的文字。私有续接项参与计数，正文只由适配器在本轮持有。公开回报见 [PublishedReasoning](../src/Formlight.Agent.Models/PublishedReasoning.cs)。
 

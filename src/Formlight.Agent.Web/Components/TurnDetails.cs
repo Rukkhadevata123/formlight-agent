@@ -55,9 +55,25 @@ public sealed class TurnDetails
             new ToolDisplay(exchange, $"tool-{record.TurnId:N}-{index}-{n}",
                 running && index + 1 == record.Result.RequestNumber)).ToArray())];
         Calls = [.. Steps.SelectMany(s => s)];
-        foreach (var commit in Calls.Where(c => c.Name == "commit_patch" && c.Exchange.Result.CompactContent is not null))
+        foreach (var (index, batch) in Steps.Index())
         {
-            commit.PreviewAnchor = Calls.FirstOrDefault(c => c.Patch?.DryRun == true && c.CallId == commit.PreviewId)?.Anchor;
+            foreach (var call in batch.Where(c => c.Patch is not null))
+            {
+                var preview = call.Patch!.DryRun;
+                if ((preview ? call.CallId : call.PreviewId) is not { } id)
+                    continue;
+                if (!preview && call.Exchange.Result.CompactContent is not null)
+                    call.PreviewAnchor = Calls.FirstOrDefault(c => c.Patch?.DryRun == true && c.CallId == id)?.Anchor;
+                var spans = record.Result.VisibleDiff(id, preview ? Steps.Length : index + 1);
+                if (spans.IsEmpty)
+                    continue;
+                var sent = spans.Sum(s => s.End - s.Start);
+                var total = spans[0].Total;
+                var scope = preview ? "本轮" : "提交前";
+                call.Coverage = $"{scope}已发给模型 · " + (sent == total ? "完整差异" : $"{sent:N0} / {total:N0} 个 UTF-16 单元");
+                if (sent < total)
+                    call.Ranges = string.Join("、", spans.Select(s => $"[{s.Start}, {s.End})"));
+            }
         }
         Usage = record.Result.TotalUsage();
         for (var n = record.Result.RequestNumber; n > 0; n--)
@@ -101,9 +117,11 @@ public sealed class ToolDisplay
     internal Guid? CallId { get; }
     internal Guid? PreviewId { get; }
     internal string? PreviewAnchor { get; set; }
+    internal string? Coverage { get; set; }
+    internal string? Ranges { get; set; }
     internal string Icon => Name switch
     {
-        "read_file" => "search",
+        "read_file" or "read_output" => "search",
         "apply_patch" or "commit_patch" => "stack",
         _ => "terminal"
     };
@@ -167,6 +185,8 @@ public sealed class ToolDisplay
         else if (data.TryGetProperty("content", out var content))
         {
             Output = content.GetString();
+            if (Name == "read_output")
+                Summary = $"{data.GetProperty("field")} [{data.GetProperty("start")}, {data.GetProperty("end")})";
         }
         else if (Name is "apply_patch" or "commit_patch" && data.TryGetProperty("diff", out _))
         {
@@ -182,8 +202,9 @@ public sealed class ToolDisplay
         if (data.TryGetProperty("outputTruncated", out var cut) && cut.GetBoolean()
             || data.TryGetProperty("truncated", out cut) && cut.GetBoolean())
         {
-            Status += " · 截断";
-            Attention = true;
+            var complete = data.TryGetProperty("captureIncomplete", out var missing) && !missing.GetBoolean();
+            Status += complete ? " · 本机已补全" : " · 截断";
+            Attention |= !complete;
         }
     }
 }

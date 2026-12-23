@@ -8,7 +8,7 @@ using Formlight.Execution.Patching;
 namespace Formlight.Agent.Tools;
 
 /// <summary>Expose only workspace-relative operations to the model.</summary>
-public static class WorkspaceTools
+public static partial class WorkspaceTools
 {
     private static readonly JsonSerializerOptions Arguments = new()
     {
@@ -41,7 +41,7 @@ public static class WorkspaceTools
         return JsonSerializer.SerializeToElement(Arguments.GetJsonSchemaAsNode(typeof(T), options));
     }
 
-    /// <summary>Patch dispatch is opt-in. Ordinary repository questions expose only read_file and bash.</summary>
+    /// <summary>Patch dispatch is opt-in. Output lookups use only the current turn.</summary>
     public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false, Func<string, string>? redact = null,
         JobTools? jobs = null)
     {
@@ -52,7 +52,8 @@ public static class WorkspaceTools
                 var result = await session.ReadFileAsync(path, start, end, token);
                 return ForModel(result) with { Observation = new ToolObservation.Read(path, start, end, ResultHash(result)) };
             }),
-            new BashTool(session)
+            new BashTool(session),
+            new ReadOutputTool()
         ];
         if (includePatch)
         {
@@ -72,9 +73,9 @@ public static class WorkspaceTools
     {
         public ToolDefinition Definition => tool.Definition;
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
-            var run = tool.Prepare(turnId, arguments);
+            var run = tool.Prepare(context, arguments);
             return async (call, token) =>
             {
                 var result = await run(call, token);
@@ -96,7 +97,7 @@ public static class WorkspaceTools
 
     private static ToolResult ForModel<T>(WorkspaceResult<T> result) where T : class
     {
-        return new(result.Status, SerializeResult(result, result.Data));
+        return new(result.Status, SerializeResult(result, result.Data)) { OutputId = result.CallId };
     }
 
     private static int ResultHash<T>(WorkspaceResult<T> result) where T : class
@@ -142,7 +143,7 @@ public static class WorkspaceTools
         public ToolDefinition Definition { get; } = new(
             "read_file", "Read a relative path. Optional start_line and end_line are 1-based and inclusive.", ReadSchema);
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
             var input = arguments.Deserialize<ReadArguments>(Arguments)!;
             ValidatePath(input.Path);
@@ -170,12 +171,12 @@ public static class WorkspaceTools
             For new files use *** Add File: path.txt with +lines. For removal use *** Delete File: path.txt.
             """, Schema<PatchArguments>());
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
             var input = arguments.Deserialize<PatchArguments>(Arguments)!;
             return string.IsNullOrWhiteSpace(input.Patch) || Encoding.UTF8.GetByteCount(input.Patch) > 1024 * 1024
                 ? throw new JsonException("Expected a non-empty patch up to 1 MiB.")
-                : (_, token) => PreviewAsync(turnId, input.Patch, token);
+                : (_, token) => PreviewAsync(context.TurnId, input.Patch, token);
         }
 
         private async Task<ToolResult> PreviewAsync(Guid turn, string patch, CancellationToken token)
@@ -258,10 +259,10 @@ public static class WorkspaceTools
             "Write the most recent preview once. Use its callId as preview_id. Inspect the commit receipt; never retry an uncertain write.",
             Schema<CommitArguments>(), MayWrite: true);
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
             var input = arguments.Deserialize<CommitArguments>(Arguments)!;
-            return patches.Commit(turnId, input.PreviewId);
+            return patches.Commit(context.TurnId, input.PreviewId);
         }
     }
 
@@ -270,9 +271,10 @@ public static class WorkspaceTools
         public ToolDefinition Definition { get; } = new("bash",
             "Run command in Bash. Optional relative workdir (default .) and timeout_seconds (1..600, default 30). " +
             "Set verify=true for a build, test or explicit acceptance check, never for exploration. " +
-            "Check exitCode, timedOut and outputTruncated in data.", BashSchema, MayWrite: true);
+            "Check exitCode, timedOut and outputTruncated in data. captureIncomplete=false means local capture recovered the full log.",
+            BashSchema, MayWrite: true);
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
             var input = arguments.Deserialize<BashArguments>(Arguments)!;
             ValidateCommand(input.Command, input.Workdir, input.TimeoutSeconds);
@@ -281,7 +283,19 @@ public static class WorkspaceTools
                 var result = await session.BashAsync(input.Command, input.Workdir, input.TimeoutSeconds, token);
                 var exit = result is { Status: ToolStatus.Completed, Cleanup: "Complete", Data.TimedOut: false }
                     ? result.Data.ExitCode : null;
-                return ForModel(result) with
+                var receipt = result is { CaptureIncomplete: { } incomplete, Data: { } data }
+                    ? new ToolResult(result.Status, SerializeResult(result, new
+                    {
+                        data.ExitCode,
+                        data.Stdout,
+                        data.Stderr,
+                        data.TimedOut,
+                        data.OutputTruncated,
+                        captureIncomplete = incomplete
+                    }))
+                    { OutputId = result.CallId }
+                    : ForModel(result);
+                return receipt with
                 {
                     Observation = new ToolObservation.Command(input.Command, input.Workdir, input.Verify, exit, ResultHash(result))
                 };
@@ -305,7 +319,7 @@ public static class WorkspaceTools
             "Optional workdir and one expected artifact path are workspace-relative. Report the jobId, then end the turn. " +
             "Submission is not success. Do not resubmit, poll or queue dependent writes.", Schema<JobRequest>(), MayWrite: true);
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
             var input = arguments.Deserialize<JobRequest>(Arguments)!;
             ValidateCommand(input.Command, input.Workdir, input.TimeoutSeconds);
@@ -330,7 +344,7 @@ public static class WorkspaceTools
             "Pass previous stdout_cursor and stderr_cursor for increments. Check gap, outcome, cleanup and exitCode.",
             Schema<JobQuery>());
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
             var query = arguments.Deserialize<JobQuery>(Arguments)!;
             return query.StdoutCursor < 0 || query.StderrCursor < 0 || query.JobId == Guid.Empty

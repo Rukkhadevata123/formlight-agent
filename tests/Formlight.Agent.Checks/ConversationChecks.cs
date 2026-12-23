@@ -185,11 +185,11 @@ internal static class ConversationChecks
     {
         public ToolDefinition Definition { get; } = new("write", "Lose receipt", JsonElement.Parse("{}"), MayWrite: true);
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
             return (_, token) =>
             {
-                Expect(turn.Queue(turnId, "waiting") && turn.Cancel(turnId), "Missing queue or cancel.");
+                Expect(turn.Queue(context.TurnId, "waiting") && turn.Cancel(context.TurnId), "Missing queue or cancel.");
                 throw new OperationCanceledException(token);
             };
         }
@@ -247,7 +247,7 @@ internal static class ConversationChecks
     {
         public ToolDefinition Definition { get; } = new("append", "Crash probe", JsonElement.Parse("{}"), MayWrite: true);
 
-        public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
             return (_, _) =>
             {

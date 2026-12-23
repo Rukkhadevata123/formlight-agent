@@ -174,7 +174,7 @@ public sealed class AgentLoop
                 // No operation is invoked until the entire batch has been bound.
                 if (evidence.Stalled && response.Calls().Any())
                     throw new InvalidDataException("Tool requested after repeated batches without progress.");
-                batch = PrepareBatch(response, turnId);
+                batch = PrepareBatch(response, new(turnId, history));
             }
             catch (Exception error) when (error is OperationCanceledException or TimeoutException or IOException)
             {
@@ -241,7 +241,7 @@ public sealed class AgentLoop
         return new(TurnStatus.RequestLimit, _maxRequests, history, "Model request limit reached.");
     }
 
-    private List<(ToolCall Call, ToolOperation Run)> PrepareBatch(ModelResponse response, Guid turnId)
+    private List<(ToolCall Call, ToolOperation Run)> PrepareBatch(ModelResponse response, ToolContext context)
     {
         List<(ToolCall, ToolOperation)> batch = [];
         foreach (var call in response.Calls())
@@ -255,7 +255,7 @@ public sealed class AgentLoop
                 if (args.ValueKind != JsonValueKind.Object)
                     throw new JsonException("Expected a JSON object.");
                 var operation = tool.Definition.MayWrite ? call with { OperationId = Guid.CreateVersion7() } : call;
-                batch.Add((operation, tool.Prepare(turnId, args)));
+                batch.Add((operation, tool.Prepare(context, args)));
             }
             catch (JsonException error)
             {

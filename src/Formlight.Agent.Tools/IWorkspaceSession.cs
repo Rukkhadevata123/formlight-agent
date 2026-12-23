@@ -38,6 +38,9 @@ public interface IWorkspaceSession : IAsyncDisposable
 public sealed record WorkspaceResult<T>(ToolStatus Status, Guid? CallId, string? Outcome, string? Cleanup,
     T? Data, string? Error, PatchReceipt? Patch = null) where T : class
 {
+    /// <summary>When the original Bash receipt was truncated, whether extended local capture also lost data.</summary>
+    public bool? CaptureIncomplete { get; init; }
+
     /// <summary>Map confirmed execution outcomes identically for both hosts, independently of process exit codes.</summary>
     public static WorkspaceResult<T> FromExecution(Guid? callId, CallOutcome outcome, string? cleanup,
         T? data, string? error, PatchReceipt? patch = null)

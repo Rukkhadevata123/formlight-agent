@@ -24,8 +24,8 @@ public sealed class MemoryFileReader(IReadOnlyDictionary<string, string[]> files
     public ToolDefinition Definition => _reader.Definition;
 
     /// <inheritdoc/>
-    public ToolOperation Prepare(Guid turnId, JsonElement arguments)
+    public ToolOperation Prepare(ToolContext context, JsonElement arguments)
     {
-        return _reader.Prepare(turnId, arguments);
+        return _reader.Prepare(context, arguments);
     }
 }

@@ -208,11 +208,23 @@ public sealed class AskCommand(HttpClient modelHttp)
 
     private static void Report(TurnResult turn, TimeSpan elapsed, TextWriter error)
     {
-        foreach (var step in turn.Steps)
+        foreach (var (index, step) in turn.Steps.Index())
         {
             foreach (var (call, result) in step.Exchanges)
             {
                 error.WriteLine($"  {call.Name} {result.Status} | {result.Content.Length} chars{Details(result)}");
+                if (call.Name == "commit_patch")
+                {
+                    if (result.CompactContent is not null)
+                        error.WriteLine("    Execution revision verified, committed diff matches preview.");
+                    var preview = JsonElement.Parse(call.Arguments).GetProperty("preview_id").GetGuid();
+                    var ranges = turn.VisibleDiff(preview, index + 1);
+                    if (!ranges.IsEmpty)
+                    {
+                        var spans = string.Join(", ", ranges.Select(s => $"[{s.Start},{s.End})"));
+                        error.WriteLine($"    Preview sent before commit (UTF-16): {spans} of {ranges[0].Total}.");
+                    }
+                }
             }
         }
         var usage = turn.TotalUsage() is { } total ? $"{total.Input} in, {total.Output} out" : "unknown";
@@ -257,6 +269,10 @@ public sealed class AskCommand(HttpClient modelHttp)
                 info += $" exit={exit}";
             if (body.TryGetProperty("truncated", out var truncated) || body.TryGetProperty("outputTruncated", out truncated))
                 info += $" truncated={truncated.GetBoolean()}";
+            if (body.TryGetProperty("captureIncomplete", out var incomplete))
+                info += $" captureIncomplete={incomplete.GetBoolean()}";
+            if (body.TryGetProperty("outputId", out var source))
+                info += $" source={source} {body.GetProperty("field")} [{body.GetProperty("start")},{body.GetProperty("end")})";
         }
         return $" | {info}";
     }

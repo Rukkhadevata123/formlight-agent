@@ -103,6 +103,24 @@ public sealed record TurnResult(
     /// <summary>The local deadline reached, in seconds.</summary>
     public int? TimeoutSeconds { get; init; }
 
+    /// <summary>Diff ranges in requests with accepted replies, up to and including a commit decision.</summary>
+    public ImmutableArray<DiffRange> VisibleDiff(Guid outputId, int throughRequest)
+    {
+        if (Diagnostics is null)
+            return [];
+        var spans = Diagnostics.Requests.Take(Math.Min(Steps.Length, throughRequest))
+            .SelectMany(r => r.Input?.Diffs ?? []).Where(s => s.OutputId == outputId).OrderBy(s => s.Start);
+        List<DiffRange> merged = [];
+        foreach (var part in spans)
+        {
+            if (merged.Count == 0 || merged[^1].End < part.Start)
+                merged.Add(part);
+            else if (part.End > merged[^1].End)
+                merged[^1] = merged[^1] with { End = part.End };
+        }
+        return [.. merged];
+    }
+
     /// <summary>Count known usage without presenting an incomplete sum as the total.</summary>
     public (long Input, long Output)? TotalUsage()
     {

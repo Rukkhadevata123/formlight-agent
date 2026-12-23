@@ -44,6 +44,6 @@ internal sealed record JobRecord(Guid ConversationId, Guid TurnId, string ToolCa
             Cleanup,
             Error
         }, JsonSerializerOptions.Web);
-        return new(Outcome == "Uncertain" ? ToolStatus.Uncertain : ToolStatus.Completed, text);
+        return new(Outcome == "Uncertain" ? ToolStatus.Uncertain : ToolStatus.Completed, text) { OutputId = Guid.NewGuid() };
     }
 }

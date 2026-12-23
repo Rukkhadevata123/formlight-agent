@@ -1,3 +1,4 @@
+using System.Text;
 using Formlight.Agent.Core;
 using Formlight.Execution;
 using Formlight.Execution.Patching;
@@ -9,6 +10,8 @@ internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession se
     : IWorkspaceSession
 {
     private readonly Lazy<Task> _close = new(session.CloseAsync);
+    private readonly Lock _captureBudget = new();
+    private int _extraCharacters = 512 * 1024;
 
     public WorkspaceBinding Target => target;
 
@@ -19,11 +22,44 @@ internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession se
             static read => read.File, cancellationToken);
     }
 
-    public Task<WorkspaceResult<BashResult>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
+    public async Task<WorkspaceResult<BashResult>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
         CancellationToken cancellationToken = default)
     {
-        return ExecuteAsync(() => session.Bash(command, workdir, timeoutSeconds, cancellationToken),
+        // The two pipes drain concurrently. Only retain the larger snapshot if the normal receipt was cut.
+        var stdout = new OutputBuffer();
+        var stderr = new OutputBuffer();
+        var capture = new BashCapture((text, error) => (error ? stderr : stdout).Append(text));
+        var result = await ExecuteAsync(() => session.Bash(command, workdir, timeoutSeconds, cancellationToken, capture),
             static output => output, cancellationToken);
+        if (result.Data is not { OutputTruncated: true } data)
+            return result;
+        var extra = stdout.Length + stderr.Length - data.Stdout.Length - data.Stderr.Length;
+        lock (_captureBudget)
+        {
+            if (capture.OutputIncomplete || extra < 0 || extra > _extraCharacters)
+                return result with { CaptureIncomplete = true };
+            _extraCharacters -= extra;
+        }
+        return result with
+        {
+            Data = data with { Stdout = stdout.Text, Stderr = stderr.Text },
+            CaptureIncomplete = stdout.Truncated || stderr.Truncated
+        };
+    }
+
+    private sealed class OutputBuffer
+    {
+        private readonly StringBuilder _text = new();
+        internal bool Truncated { get; private set; }
+        internal int Length => _text.Length;
+        internal string Text => _text.ToString(0, Length > 0 && char.IsHighSurrogate(_text[^1]) ? Length - 1 : Length);
+
+        internal void Append(ReadOnlySpan<char> text)
+        {
+            var keep = Math.Min(text.Length, 128 * 1024 - Length);
+            _text.Append(text[..keep]);
+            Truncated |= keep != text.Length;
+        }
     }
 
     public Task<WorkspaceResult<PatchApplyResult>> ApplyPatchAsync(string patch, bool dryRun,

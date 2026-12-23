@@ -44,6 +44,9 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `RequestMeasurements` | 核对各次输入估算、服务端用量、请求设置与回报的差异 |
 | `ChangedDiffIsEvidence` | 预演删除后外部又改了文件。断言文件仍在，冲突送达模型，未生成差异相同的标记 |
 | `LargePatchSummary` | 输入上限 4,096 token，最终总结省略大型补丁参数正文。本机仍保留原补丁和预演差异 |
+| [`RecoverLog`](../tests/Formlight.Agent.Checks/OutputChecks.cs) | 编译错误在第 20,000 个字符之后。按行补读脱敏日志，拒绝跨轮和跨工作区引用 |
+| `PageLimits` | 同批查询和验证按权重分配预算。文件被替换后仍按游标读取原快照，拒绝落在代理对中间的偏移。检查本机采集上限 |
+| `PartialPreview` | 44 个文件的变更列表和差异分别分页。提交版本核对通过，同批补读没有计入提交前的可见范围 |
 | `PatchHistory` | 预演后读取六次再提交。下一轮即使看不到预演，仍能读到写入状态、路径和统计 |
 | `FinalRequestIsAnswerOnly` | 最后一次请求只做总结，拒绝额外调用和已知的纯文本调用标记 |
 | `ResponsesBounds` | 大文本、超预算请求和续接项的本地估算、取消信号与 HTTPS 端点 |
@@ -118,6 +121,7 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --min
 - 取消执行中的请求会关闭该工作会话，等待排队或运行中的操作收尾。下一次任务由宿主新开会话。关闭回包丢失时，原命令的结果仍可单独核实。
 - 测试让命令向文件追加一次内容，再模拟回包丢失。Agent 将结果标为 `Uncertain`，跳过后续调用并中断本轮。测试检查文件只写入一次。认证失败或读取目标不符也会停止本轮。
 - [补丁对照](../tests/Formlight.Agent.Checks/PatchChecks.cs)在测试目录中比较预演、写入、冲突、文件字节与测试输出。[编辑检查](../tests/Formlight.Agent.Checks/EditingChecks.cs)让两个临时 .NET 项目分别编译，核对产物、修改记录、取消和重新绑定。
+- `LargePatchBuildAsync` 在输入上限 12,000 token 下预演三文件补丁，先取中间文件的第二区块，再补齐缺口。核对重叠区间只统计一次，完成提交、源文件读回、实际编译和独立总结。相同的 20,000 字符 Bash 输出分别验证本机补全和 MiniMcp 截断。
 
 ## 后台构建
 

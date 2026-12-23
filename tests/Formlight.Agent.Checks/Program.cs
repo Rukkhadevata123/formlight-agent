@@ -91,6 +91,7 @@ if (args.Length != 0)
     (nameof(ReplayChecks.RequestLimit), ReplayChecks.RequestLimit),
     (nameof(ReplayChecks.CliExamples), ReplayChecks.CliExamples),
     (nameof(ResponsesChecks.ResponsesRoundTrip), ResponsesChecks.ResponsesRoundTrip),
+    (nameof(RecordingChecks.RecordAndReplay), RecordingChecks.RecordAndReplay),
     (nameof(ResponsesChecks.RequestMeasurements), ResponsesChecks.RequestMeasurements),
     (nameof(ResponsesChecks.ChangedDiffIsEvidence), ResponsesChecks.ChangedDiffIsEvidence),
     (nameof(ResponsesChecks.LargePatchSummary), ResponsesChecks.LargePatchSummary),

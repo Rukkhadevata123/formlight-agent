@@ -23,6 +23,9 @@ public sealed record ModelRequest(
     /// <summary>Time left on the turn clock at the start of this request, including any tool execution.</summary>
     public int RemainingSeconds { get; init; }
 
+    /// <summary>Opt into a bounded, sanitized request inspection for this turn only.</summary>
+    public bool Record { get; init; }
+
     /// <summary>Observed changes and checks before this request.</summary>
     public TurnEvidence? Evidence { get; init; }
 }
@@ -87,6 +90,9 @@ public sealed record TurnResult(
 {
     /// <summary>Unavailable for historical turns without measurements.</summary>
     public TurnDiagnostics? Diagnostics { get; init; }
+
+    /// <summary>Present only when requested explicitly. Replay has no execution or network capabilities.</summary>
+    public TurnRecording? Recording { get; init; }
 
     /// <summary>Tool evidence at termination. Completed describes the response, not task success.</summary>
     public TurnEvidence? Evidence { get; init; }

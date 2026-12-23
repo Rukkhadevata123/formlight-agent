@@ -6,7 +6,8 @@ namespace Formlight.Agent.Hosting;
 
 /// <summary>A model selection and the exact conversation revision admitted by the caller.</summary>
 public sealed record TurnRequest(string Prompt, bool Editing, string ModelLabel, Guid? ConversationId,
-    Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false, string? ReasoningEffort = null, bool FromQueue = false);
+    Guid? ExpectedTurn, Guid? ReviewedTurn, bool ConfirmWorkspace = false, string? ReasoningEffort = null, bool FromQueue = false,
+    bool Record = false);
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
 public sealed class AgentRun : IDisposable
@@ -24,7 +25,7 @@ public sealed class AgentRun : IDisposable
         {
             var jobs = bindJobs?.Invoke(Turn.Snapshot, provider.Redact);
             var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs);
-            _loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, timeouts);
+            _loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, timeouts, record: request.Record);
         }
         catch
         {

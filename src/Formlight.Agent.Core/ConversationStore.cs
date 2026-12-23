@@ -169,6 +169,20 @@ public sealed class ConversationStore(string directory)
         }
     }
 
+    /// <summary>Discard only the optional recording, under the same exclusive lease as turn admission.</summary>
+    public void DeleteRecording(Guid conversationId, Guid turnId)
+    {
+        var path = PathFor(conversationId);
+        RejectLink(_root);
+        RejectLink(path);
+        using var lease = Reserve(path);
+        var record = Recent(conversationId).FirstOrDefault(r => r.TurnId == turnId);
+        if (record?.Result.Recording is null)
+            throw new InvalidDataException("该轮没有录制记录。");
+        var cleared = record with { Result = record.Result with { Recording = null } };
+        Save(FileFor(path, record.Sequence), cleared, replace: true);
+    }
+
     /// <summary>Remove the confirmed conversation without touching a workspace or its recovery store.</summary>
     public void Delete(Guid id, Guid expectedLastTurn)
     {

@@ -37,13 +37,13 @@ internal static class EditingChecks
             Respond = request =>
             {
                 var input = request.GetProperty("input");
-                var prompt = request.GetProperty("instructions").GetString()!;
+                var prompt = Guidance(request);
                 switch (++index)
                 {
                     case 1:
                         return ToolStream("build", "bash", check);
                     case 2:
-                        var diagnostic = input.EnumerateArray().Last().GetProperty("output").GetString()!;
+                        var diagnostic = LastOutput(input);
                         Expect(diagnostic.Contains("CS0103", StringComparison.Ordinal) &&
                             prompt.Contains("1 failed", StringComparison.Ordinal) &&
                             prompt.Contains("repair", StringComparison.OrdinalIgnoreCase),
@@ -290,7 +290,7 @@ internal static class EditingChecks
         var recorded = store.Latest().Single();
         var changes = recorded.Result.Steps.Take(2).Select(step =>
             JsonElement.Parse(step.Exchanges.Single().Result.Content).GetProperty("data")).ToArray();
-        var sent = JsonElement.Parse(fixture.Requests[2].GetProperty("input").EnumerateArray().Last().GetProperty("output").GetString()!);
+        var sent = JsonElement.Parse(LastOutput(fixture.Requests[2].GetProperty("input")));
         Expect(changes[0].GetProperty("diff").GetString() == changes[1].GetProperty("diff").GetString() &&
             !sent.GetProperty("data").TryGetProperty("diff", out _) &&
             sent.GetProperty("data").GetProperty("commit").GetProperty("state").GetString() == "Committed" &&
@@ -315,7 +315,7 @@ internal static class EditingChecks
         var request = fixture.Requests[4];
         Expect(request.GetProperty("tools").GetArrayLength() == 2 &&
             request.GetProperty("input")[0].GetRawText().Contains("Updated Sample.cs", StringComparison.Ordinal) &&
-            request.GetProperty("input").GetArrayLength() == 2, "Cross-turn context lost or edit mode persisted.");
+            request.GetProperty("input").GetArrayLength() == 3, "Cross-turn context lost or edit mode persisted.");
         await Execution.GitWorktree.QueryAsync(files.First, token, "symbolic-ref", "HEAD", "refs/heads/other");
         Expect(await Run(["edit", .. select, "--resume", id, "Changed branch"]) == 1 && fixture.Requests.Count == 5 &&
             error.ToString().Contains("Git branch", StringComparison.Ordinal), "Changed branch reached the model.");

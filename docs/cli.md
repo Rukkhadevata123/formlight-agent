@@ -42,6 +42,20 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 
 如果上一轮存在待核实的操作，先检查历史和磁盘。确认结果后才能使用 `--resume CONVERSATION_ID --reviewed TURN_ID`，在新问题里说明核实结果。程序保留旧记录，只执行新指令。
 
+## 录制一轮并离线回放
+
+仅在适合本机留存片段的任务中给 `ask` 或 `edit` 加上 `--record`。第一条会请求真实模型。将标准错误中的对话和轮次 ID 填入后两条命令。使用自定义配置时，三条都要指定同一路径。
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --record --root /path/to/project "读取 guide.txt 的第二行"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording CONVERSATION_ID TURN_ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording CONVERSATION_ID TURN_ID --delete
+```
+
+`recording` 每次请求输出一行 JSON。查看 `input.parts` 和 `excerpts` 对照输入来源与脱敏片段，`index` 从零开始。调用事件中的 `slot` 从 1 开始，在每次请求内配对调用和回执。普通文本和响应结束事件使用 0。`Matched` 表示事件顺序与已接收的调用一致，`Interrupted` 表示流未正常结束，`Mismatch` 表示结果配对异常。工具参数使用占位内容回放，实际命令是否成功仍看原回执。
+
+回放与删除无需密钥或运行中的模型服务。`--delete` 仅移除本轮录制，保留对话与工具记录。已导出的副本需要单独处理。录制范围与限制见[网页说明](usage.md#录制与回放)。
+
 ## 已经在运行 MiniMcp
 
 默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.2.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.2.0) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。

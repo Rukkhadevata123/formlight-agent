@@ -13,13 +13,14 @@ public sealed class AgentLoop
     private readonly int _maxRequests;
     private readonly TimeLimits _limits;
     private readonly TimeProvider _clock;
+    private readonly bool _record;
 
     /// <summary>Observe the active request. A null fragment signals a new checkpoint, replacing temporary text.</summary>
     public event Action<int, string?>? Progress;
 
     /// <summary>Registers a fixed set of uniquely named tools for this loop.</summary>
     public AgentLoop(IModelClient model, IEnumerable<IAgentTool> tools, int maxRequests = 8,
-        TimeLimits? limits = null, TimeProvider? clock = null)
+        TimeLimits? limits = null, TimeProvider? clock = null, bool record = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxRequests);
         _model = model;
@@ -29,6 +30,7 @@ public sealed class AgentLoop
         _limits = limits ?? new();
         _limits.Validate();
         _clock = clock ?? TimeProvider.System;
+        _record = record;
     }
 
     /// <summary>Starts with an empty history and returns the turn's accepted steps and terminal status.</summary>
@@ -84,7 +86,7 @@ public sealed class AgentLoop
 
     private async Task<TurnResult> RunLoopAsync(string prompt, ConversationTurn? turn, CancellationToken cancellationToken)
     {
-        var measurements = new TurnMeasurements(_maxRequests, turn);
+        var measurements = new TurnMeasurements(_maxRequests, turn, _record);
         var progress = new TurnProgress();
         var result = await RunRequestsAsync(prompt, turn, measurements, progress, cancellationToken);
         return measurements.Finish(result with { Evidence = progress.Evidence });
@@ -112,6 +114,7 @@ public sealed class AgentLoop
             {
                 PriorContext = turn?.Context ?? "",
                 Instructions = instructions,
+                Record = _record,
                 RemainingSeconds = Math.Max(0, _limits.TurnSeconds - (int)_clock.GetElapsedTime(turnStarted).TotalSeconds),
                 Evidence = evidence
             };
@@ -225,6 +228,7 @@ public sealed class AgentLoop
 
             continuation = response.Completion.Continuation;
             history = history.Add(step);
+            measurements.ObserveResults(step);
             progress.Observe(step.Exchanges);
             if (stop is ToolStatus.Uncertain or ToolStatus.Unavailable)
                 return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");

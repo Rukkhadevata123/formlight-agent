@@ -39,7 +39,8 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build
 | `MixedBatch` | 缺失文件或 I/O 异常不会遮住同批其他结果 |
 | `RequestLimit` | 限制请求次数，允许不同响应复用同一调用 ID |
 | `CliExamples` | 核对示例输出、错误参数和取消退出码 |
-| `ResponsesRoundTrip` | 通过 SDK 模拟连续请求，核对交错参数、模型选择、调用 ID、用量与续接状态隔离 |
+| `ResponsesRoundTrip` | 对照 SDK 实际请求、脱敏片段、动态预算和各项输入之和。回放交错参数并交换回执，确认能检测错配。对同一组字段比较预算在前、在后时的共同前缀长度 |
+| `RecordAndReplay` | 检查按轮开启、带历史的请求、断流、敏感字段隐藏、离线回放及只删除录制，确认请求数不变 |
 | `RequestMeasurements` | 核对各次输入估算、服务端用量、请求设置与回报的差异 |
 | `ChangedDiffIsEvidence` | 预演删除后外部又改了文件。断言文件仍在，冲突送达模型，未生成差异相同的标记 |
 | `LargePatchSummary` | 输入上限 4,096 token，最终总结省略大型补丁参数正文。本机仍保留原补丁和预演差异 |

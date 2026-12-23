@@ -4,7 +4,7 @@ using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += OnCancel;
 try
 {
-    if (args is ["ask" or "edit" or "history" or "providers" or "models", ..])
+    if (args is ["ask" or "edit" or "history" or "providers" or "models" or "recording", ..])
     {
         using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromDays(1) };
         return await new AskCommand(http).RunAsync(args, Console.Out, Console.Error, stop.Token);

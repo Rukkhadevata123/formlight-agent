@@ -361,7 +361,9 @@ textarea:focus { outline: none; }
 .toolbar .picker { overflow: hidden; max-width: 60%; }
 .toolbar .picker.effort { flex: none; max-width: 32%; color: var(--accent); }
 .toolbar .picker.model-picker { min-width: 64px; }
-.toolbar .edit-provider { margin-left: auto; }
+.toolbar .record-turn { margin-left: auto; }
+.toolbar .record-turn[aria-pressed=true] { background: var(--blush); color: var(--accent); }
+.capture-notice, .omission { display: block; margin-top: 6px; color: var(--accent); overflow-wrap: anywhere; }
 .edit-provider + .send { margin-left: 0; }
 .toolbar .icon, .suggestions .icon { width: 16px; }
 .send { margin-left: auto; border-radius: 12px; width: 38px; height: 36px; flex: none; }
@@ -432,10 +434,14 @@ textarea:focus { outline: none; }
 .budget-grid > div { display: flex; align-items: center; gap: 7px; }
 .budget-grid span { margin-left: auto; }
 .budget-grid i { width: 8px; height: 8px; border-radius: 2px; }
-.breakdown i:first-child, .budget-grid div:first-child i { background: var(--hot); }
-.breakdown i:nth-child(2), .budget-grid div:nth-child(2) i { background: #5688ad; }
-.breakdown i:nth-child(3), .budget-grid div:nth-child(3) i { background: #9474bf; }
-.breakdown i:nth-child(4), .budget-grid div:nth-child(4) i { background: #c38a38; }
+.recording details { border-bottom: 1px solid var(--line); }
+.recording summary { display: flex; gap: 6px; align-items: center; padding: 9px 0; font-size: .88rem; }
+.recording summary small { margin-left: auto; }
+.recording summary .icon { width: 15px; transition: rotate .16s; }
+.recording details[open] summary .icon { rotate: 180deg; }
+.recording pre { background: var(--sub); white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; max-height: 14rem; overflow: auto; font-size: .82rem; }
+.recording .events { max-height: 14rem; overflow: auto; padding-left: 22px; font-size: .86rem; }
+.recording .actions { display: flex; flex-wrap: wrap; justify-content: space-between; margin-top: 9px; }
 
 /* Collapse the inspector before the rail. Keep both accessible as drawers. */
 @media (min-width: 1081px) and (max-width: 1270px) {
@@ -495,7 +501,7 @@ textarea:focus { outline: none; }
     .toolbar .picker, .modes button { font-size: 12px; padding-inline: 6px; gap: 3px; }
     .send { width: 33px; height: 33px; }
     .toolbar .edit-provider { display: none; }
-    .edit-provider + .send { margin-left: auto; }
+    .toolbar .record-turn { width: 26px; padding: 4px; }
     .toolbar .picker.effort { max-width: 29%; }
     .compact-effort { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .picker.effort .choice-title { display: none; }

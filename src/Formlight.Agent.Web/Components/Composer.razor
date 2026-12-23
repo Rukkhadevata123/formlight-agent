@@ -29,6 +29,10 @@
             <span>@(Remaining < 0 ? $"超出 {-Remaining:N0} 个字符，草稿已保留" : $"还可输入 {Remaining:N0} 个字符")</span>
         </small>
     }
+    @if (_record && Active is null)
+    {
+        <small class="capture-notice">仅录制本轮。脱敏片段可能含项目内容，保存在本机，可在请求诊断中删除。</small>
+    }
     <div class="toolbar">
         @if (Active is null)
         {
@@ -54,6 +58,8 @@
                                 Selected="@_effort" Caption="@caption" Compact="@compact"
                                 Items="EffortOptions(model)" Changed="v => _effort = v" />
                 }
+                <button class="icon-button record-turn" aria-label="录制本轮" aria-pressed="@(_record ? "true" : "false")"
+                        title="录制本轮请求片段与事件供本机回放" @onclick="() => _record = !_record"><Icon Name="activity"/></button>
                 <button class="icon-button edit-provider" aria-label="管理模型" title="管理模型和思考选项" @onclick="Manage"><Icon Name="tune"/></button>
             }
         }
@@ -96,7 +102,8 @@
     [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
     [Parameter] public EventCallback<Message> Submitted { get; set; }
 
-    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue);
+    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue, bool Record);
+    private bool _record;
     private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
     private ProviderChoice? _previous;
     private string _effort = "";
@@ -162,7 +169,8 @@
         try
         {
             await Submitted.InvokeAsync(new Message(Prompt.Trim(), _editing, Confirmed, Active?.Turn.TurnId,
-                _effort.Length == 0 ? null : _effort, queue));
+                _effort.Length == 0 ? null : _effort, queue, _record && Active is null));
+            _record = false;
             if (Prompt.Length == 0)
                 _queue = false;
         }

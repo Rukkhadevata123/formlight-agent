@@ -31,20 +31,33 @@
         <section>
             <h3>第 @Number 次输入</h3>
             <InputBudget Input="budget"/>
+            @{ var breakdown = Breakdown(budget); }
             <div class="breakdown" aria-hidden="true">
-                @foreach (var slice in Breakdown(budget))
+                @foreach (var slice in breakdown.Where(s => s.Count != 0))
                 {
-                    <i style="@($"flex-grow:{slice.Count}")"></i>
+                    <i style="@($"flex-grow:{slice.Count};background:{slice.Color}")"></i>
                 }
             </div>
             <div class="budget-grid">
-                @foreach (var slice in Breakdown(budget))
+                @foreach (var slice in breakdown)
                 {
-                    <div><i></i>@slice.Name <span>@slice.Count.ToString("N0")</span></div>
+                    <div><i style="@($"background:{slice.Color}")"></i>@slice.Name <span>@slice.Count.ToString("N0")</span></div>
                 }
             </div>
-            <small>总结时引用的工具结果计入消息。已为输出预留 @budget.OutputLimit.ToString("N0") token。</small>
+            <small>剩余输入 @((budget.InputLimit - budget.EstimatedTokens).ToString("N0")) · 预留输出 @budget.OutputLimit.ToString("N0") token</small>
+            @foreach (var (index, part) in budget.Parts.Index().Where(p => p.Item.Note is not null))
+            {
+                <small class="omission">第 @(index + 1) 项 · @Label(part.Source) · @part.Note</small>
+            }
         </section>
+    }
+    @if (Result.Recording?.Requests.ElementAtOrDefault(Number - 1) is { } captured)
+    {
+        <RecordingView @key="Number" Turn="Details.Record" Number="Number" Capture="captured" />
+    }
+    else if (Result.Recording is null)
+    {
+        <small>未保存录制。发送前可在输入框开启「录制本轮」。</small>
     }
     <section>
         <h3>服务端用量 <small>token</small></h3>
@@ -95,6 +108,29 @@
 
     private static string Pair(long? a, long? b) => $"{a?.ToString("N0") ?? "—"} / {b?.ToString("N0") ?? "—"}";
 
-    private static (string Name, int Count)[] Breakdown(RequestPrepared b) =>
-        [("工具结果", b.ToolOutputs), ("消息与续接", b.Messages), ("指令", b.Instructions), ("工具定义", b.Tools)];
+    internal static string Label(InputSource source) => source switch
+    {
+        InputSource.Instructions => "系统指令",
+        InputSource.Tools => "工具定义",
+        InputSource.Project => "项目规则",
+        InputSource.Prompt => "当前问题",
+        InputSource.Correction => "本轮更正",
+        InputSource.History => "历史摘要",
+        InputSource.Evidence => "工具证据",
+        InputSource.Budget => "动态预算",
+        InputSource.Private => "私有续接",
+        _ => "模型消息与调用"
+    };
+
+    private static (string Name, int Count, string Color)[] Breakdown(RequestPrepared b)
+    {
+        string[] colors = ["var(--hot)", "#9474bf", "#838891", "#c38a38", "#5688ad", "#3c9c85", "#c87792", "#6b9fab", "#988879", "#6880cf"];
+        if (b.Parts.IsEmpty)
+        {
+            return [("工具结果", b.ToolOutputs, colors[0]), ("消息与续接", b.Messages, colors[1]),
+                ("指令", b.Instructions, colors[2]), ("工具定义", b.Tools, colors[3])];
+        }
+        return [.. Enum.GetValues<InputSource>().Select(source =>
+            (Label(source), b.Parts.Where(p => p.Source == source).Sum(p => p.Tokens), colors[(int)source]))];
+    }
 }

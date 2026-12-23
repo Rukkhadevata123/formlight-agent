@@ -37,7 +37,8 @@ internal static class ConversationChecks
             [{ Result.Status: ToolStatus.Completed }, { Result.Status: ToolStatus.Skipped }],
             "Lost the active call or dispatched past the correction.");
         var input = fixture.Requests[1].GetProperty("input");
-        Expect(input.GetArrayLength() == 6 && input[4].GetProperty("call_id").GetString() == "b" &&
+        Expect(result.Recording is null && result.Diagnostics!.Requests[1].Input!.Parts.Any(p => p.Source == InputSource.Correction) &&
+            input.GetArrayLength() == 7 && input[4].GetProperty("call_id").GetString() == "b" &&
             input[5].GetProperty("role").GetString() == "user" &&
             input[5].GetRawText().Contains("Stop after first.", StringComparison.Ordinal),
             "The correction must follow both paired results.");

@@ -126,7 +126,7 @@ internal static class ModelChecks
         {
             Expect(body.GetProperty("model").GetString() == "test" && body.GetProperty("max_output_tokens").GetInt32() == 128000 &&
                 body.GetProperty("reasoning").GetProperty("effort").GetString() == "high" &&
-                body.GetProperty("instructions").GetString()!.Contains("of 920576 tokens", StringComparison.Ordinal),
+                Guidance(body).Contains("of 920576 tokens", StringComparison.Ordinal),
                 "Web and CLI must send the effective preset, without its display name.");
         }
         var second = await ContinueAsync(first);

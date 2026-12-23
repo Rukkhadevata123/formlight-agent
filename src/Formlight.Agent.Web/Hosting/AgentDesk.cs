@@ -9,13 +9,13 @@ namespace Formlight.Agent.Web.Hosting;
 
 /// <summary>Sidebar item without tool payloads.</summary>
 public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, string Project, DateTimeOffset Updated,
-    string? Model, bool Active, string? Error = null);
+    string? Model, bool Active, string? Error = null, int Revision = 0);
 
 /// <summary>Current turn with transient model text.</summary>
 public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer);
 
 internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
-    Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null);
+    Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false);
 
 // One host owns the workspaces and running turns. Blazor circuits own only their subscriptions.
 internal sealed class AgentDesk : IAsyncDisposable
@@ -148,6 +148,21 @@ internal sealed class AgentDesk : IAsyncDisposable
         }
     }
 
+    internal void DeleteRecording(Guid conversation, Guid turn)
+    {
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.TryGetValue(conversation, out var current) || current.Active)
+                    throw new InvalidDataException("请等本轮结束后再删除录制。");
+                _store.DeleteRecording(conversation, turn);
+                _threads[conversation] = current with { Revision = current.Revision + 1 };
+            }
+        }
+        Updates.Signal();
+    }
+
     internal void Delete(ConversationSummary expected)
     {
         lock (_history)
@@ -252,7 +267,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                     throw new InvalidDataException("目录或 Git 状态已改变，请重新选择工作区。");
                 var request = new TurnRequest(input.Prompt, input.Editing, input.Provider.Label, input.ConversationId,
                     input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
-                    ReasoningEffort: provider.Model.ReasoningEffort, FromQueue: predecessor is not null);
+                    ReasoningEffort: provider.Model.ReasoningEffort, FromQueue: predecessor is not null, Record: input.Record);
                 agent = new AgentRun(_store, session, request, provider, (turn, filter) => Jobs.Bind(turn, filter, lease),
                     input.Provider.Timeouts);
                 var entry = Describe(agent.Turn.Snapshot, true);

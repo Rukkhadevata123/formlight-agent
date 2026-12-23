@@ -17,7 +17,8 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
-        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--resume ID [--reviewed TURN]]" +
+        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--resume ID [--reviewed TURN]]" +
+        "\n       Formlight.Agent.Cli recording CONVERSATION TURN [--delete] [--settings PATH]" +
         "\n       Formlight.Agent.Cli models PROVIDER_ID [--refresh] [--settings PATH]" +
         "\n       Formlight.Agent.Cli history [--settings PATH] [ID]\n       Formlight.Agent.Cli providers [--settings PATH]";
 
@@ -30,6 +31,11 @@ public sealed class AskCommand(HttpClient modelHttp)
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         var providerId = args is ["models", var directoryId, ..] ? directoryId : null;
+        var recording = args is ["recording", _, _, ..];
+        var delete = recording && args is [_, _, _, "--delete", ..];
+        var turnId = Guid.Empty;
+        if (recording && Guid.TryParse(args[2], out turnId))
+            args = ["history", .. args[(delete ? 4 : 3)..], args[1]];
         var refresh = args is ["models", _, "--refresh", ..];
         if (providerId is not null)
             args = ["providers", .. args[(refresh ? 3 : 2)..]];
@@ -44,6 +50,15 @@ public sealed class AskCommand(HttpClient modelHttp)
         try
         {
             var home = new AgentHome(input.Settings);
+            if (recording)
+            {
+                var conversation = input.Conversation ?? throw new InvalidDataException("Expected conversation ID.");
+                if (delete)
+                    home.Store.DeleteRecording(conversation, turnId);
+                else
+                    Replay(home.Store, conversation, turnId, output);
+                return 0;
+            }
             if (list)
             {
                 var registry = home.OpenProviders();
@@ -73,7 +88,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
             var provider = await providers.ConnectAsync(settings, modelHttp, input.Editing, token, input.Effort);
             var request = new TurnRequest(input.Question, input.Editing, settings.Label, input.Conversation,
-                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, provider.Model.ReasoningEffort);
+                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, provider.Model.ReasoningEffort, Record: input.Record);
             using var run = new AgentRun(home.Store, session, request, provider, timeouts: settings.Timeouts);
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
@@ -121,6 +136,28 @@ public sealed class AskCommand(HttpClient modelHttp)
             // Do not echo paths, protocol payloads, configuration text or server error bodies.
             error.WriteLine($"Cannot complete question ({problem.GetType().Name}). Check settings and workspace access.");
             return 1;
+        }
+    }
+
+    private static void Replay(ConversationStore store, Guid id, Guid turnId, TextWriter output)
+    {
+        var result = store.Recent(id).FirstOrDefault(r => r.TurnId == turnId)?.Result;
+        if (result?.Recording is not { } recording)
+            throw new InvalidDataException("No recording for this turn.");
+        foreach (var (index, request) in recording.Requests.Index())
+        {
+            var step = result.Steps.ElementAtOrDefault(index);
+            output.WriteLine(JsonSerializer.Serialize(new
+            {
+                request = index + 1,
+                replay = request.Replay(step),
+                result.Status,
+                result.StopReason,
+                input = result.Diagnostics?.Requests.ElementAtOrDefault(index)?.Input,
+                request.Excerpts,
+                request.Events,
+                results = step?.Exchanges.Select(e => e.Result.Status)
+            }, Export));
         }
     }
 

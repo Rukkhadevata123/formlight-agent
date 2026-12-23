@@ -632,6 +632,9 @@ changeField('efforts','none,low,high','input');
     $null = Invoke-Page $a "document.querySelector('.effort button[data-value=high]').click()"
     Wait-PageState $a "document.querySelector('button.effort').dataset.choice==='high'"
     Wait-PageState $a "Array.from(document.querySelectorAll('.toolbar .picker')).every(p=>p.querySelector('.icon:last-child').getBoundingClientRect().left - p.querySelector('.choice-title').getBoundingClientRect().right <= 8)"
+    Wait-PageState $a "document.querySelector('.record-turn').getAttribute('aria-pressed')==='false'"
+    $null = Invoke-Page $a "document.querySelector('.record-turn').click()"
+    Wait-PageState $a "!!document.querySelector('.capture-notice')"
     Send-Prompt $a 'model-check 核实当前项目的入口'
     Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('Received alternate / high') && document.querySelector('.turn-effort')?.innerText==='high'"
     Wait-PageState $a "document.querySelector('.costs')?.innerText.includes('USD') && document.querySelector('.costs').innerText.includes('费用未知')"
@@ -649,8 +652,20 @@ changeField('efforts','none,low,high','input');
     Wait-PageState $a "document.querySelectorAll('.effort-report strong').length===3 && [...document.querySelectorAll('.effort-report strong')].every(el=>el.textContent==='high')"
     Wait-PageState $a "document.querySelector('.request-panel').innerText.includes('1,250') && document.querySelector('.request-panel').innerText.includes('87') && document.querySelector('.request-panel progress').max===920576 && document.querySelector('.request-panel').innerText.includes('0.00537')"
     Save-View $a 'diagnostics'
+    Wait-PageState $a "document.querySelector('.record-turn').getAttribute('aria-pressed')==='false' && document.querySelectorAll('.budget-grid > div').length===10 && document.querySelector('.recording')?.textContent.includes('A different entry point.')"
+    $null = Invoke-Page $a "document.querySelector('.play-recording').click()"
+    Wait-PageState $a "document.querySelector('.replay-outcome')?.textContent.includes('吻合') && !document.querySelector('.recording').textContent.includes('browser-fixture')"
+    $null = Invoke-Page $a "document.querySelector('.recording').scrollIntoView({block:'center',behavior:'instant'})"
+    Save-View $a 'recording'
     $null = Invoke-Page $a "document.querySelector('.request-tabs button').click()"
     Wait-PageState $a "document.querySelector('.effort-report strong:last-child') && document.querySelector('.effort-report').innerText.includes('未回报') && !!document.querySelector('.tool-time')"
+    $null = Invoke-Page $a "document.querySelector('.play-recording').click()"
+    Wait-PageState $a "document.querySelector('.events')?.innerText.includes('read_file') && document.querySelector('.recording .kv')?.innerText.includes('Completed')"
+    $null = Invoke-Page $a "document.querySelector('.delete-recording').click()"
+    Wait-PageState $a "document.querySelector('.delete-recording').innerText.includes('确认')"
+    $null = Invoke-Page $a "document.querySelector('.delete-recording').click()"
+    Wait-PageState $a "!document.querySelector('.recording') && document.querySelector('.request-panel').innerText.includes('未保存录制') && document.querySelectorAll('.turn-effort').length===2"
+    'PASS single-turn recording, wire input breakdown, offline event replay and removal without losing the conversation'
     $null = Invoke-Page $a "document.querySelector('.request-panel header button').click()"
     Wait-PageState $a "!document.querySelector('.panel')"
     'PASS historical request diagnostics, missing echo, public summary, cache and timing'

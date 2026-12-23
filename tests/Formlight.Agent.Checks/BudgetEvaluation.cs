@@ -78,7 +78,7 @@ internal static class BudgetEvaluation
             calls.Length == fixture.Requests.Count - 1 && calls.All(c => c.Result.Status == ToolStatus.Completed) &&
             content == (limit >= 3 ? "ready\n" : "pending\n") && verified == (limit >= 4),
             $"Budget {limit} did not preserve preview, commit and verification boundaries.");
-        var guidance = fixture.Requests[^1].GetProperty("instructions").GetString()!;
+        var guidance = Guidance(fixture.Requests[^1]);
         var expected = limit switch
         {
             2 => "preview only",

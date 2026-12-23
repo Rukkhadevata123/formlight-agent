@@ -245,7 +245,7 @@ public partial class Home
             var choice = _providers.SingleOrDefault(p => p.Label == _selected)
                 ?? throw new InvalidDataException("模型已失效，请重新选择。");
             var id = await Desk.StartAsync(new(message.Prompt, _project, choice, message.Editing,
-                ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection));
+                ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record));
             if (Drafts[key].Trim() == message.Prompt)
                 Drafts[key] = "";
             if (_leaving.IsCancellationRequested || key != (_project, ConversationId))

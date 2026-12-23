@@ -22,7 +22,15 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 ## 2. 模型先提出操作，程序再执行
 
-[ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 组装指令、先前记录、可用工具和本轮输入。模型可能先请求读取 README 和检查测试入口。流式参数可以交错到达，[ModelResponse](../src/Formlight.Agent.Core/ModelResponse.cs) 按调用 ID 归并，限制为 32 个调用，文本、工具名、ID 和参数共享 4 Mi 个 UTF-16 代码单元的上限。
+[ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 通过 [ResponsesInput](../src/Formlight.Agent.Models/ResponsesInput.cs) 组装请求。[AgentInstructions](../src/Formlight.Agent.Models/AgentInstructions.cs) 组合基础约束、问答或编辑模式、可用工具和交付要求。同一模式的普通请求保持固定指令和工具定义不变。工作进展、验证状态、剩余次数、整轮时限与输入余量放在最后一条 `developer` 消息里。
+
+| 请求 | 输入顺序 |
+| --- | --- |
+| 首次 | 可选历史、用户问题、已收到的更正、本次预算 |
+| 同轮续接 | 去掉上次预算的已有输入、原顺序模型输出、按调用 ID 配对的结果、本次更正、本次预算 |
+| 独立总结 | 可选历史、问题、全部更正、逐项工具证据、本次预算。没有可调用工具或提供方私有续接项 |
+
+模型可能先请求读取 README 和检查测试入口。流式参数可以交错到达，[ModelResponse](../src/Formlight.Agent.Core/ModelResponse.cs) 按调用 ID 归并，限制为 32 个调用，文本、工具名、ID 和参数共享 4 Mi 个 UTF-16 代码单元的上限。
 
 [AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 等到响应完整结束，才调用 `PrepareBatch` 为整批操作绑定工具。未知工具、重复 ID 或参数格式错误会阻止整批分派。参数已经拼成合法 JSON 时如果断流，同样不会执行。模型文本中的调用标记不会被解释成命令。
 
@@ -66,9 +74,11 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 └─ HistorySummary  后续轮次，保留修改状态、ChangeId、文件总数及前六项路径与行数
 ```
 
-[ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 只缩短发给模型的长输出，裁剪时保留首尾并标记 `contextTruncated`。预演差异也可能被截取。核对原文请打开本机工具结果。[跨轮历史](../src/Formlight.Agent.Core/ConversationContext.cs) 对每轮最多取末尾六次调用，每份提交摘要最多 720 个 UTF-16 代码单元。即使预演已离开窗口，仍在窗口中的提交也能单独说明改了哪些文件。更早的修改需回查历史或文件。
+[ResponsesInput](../src/Formlight.Agent.Models/ResponsesInput.cs) 只缩短发给模型的长输出，裁剪时保留首尾并标记 `contextTruncated`。预演差异也可能被截取。核对原文请打开本机工具结果。[跨轮历史](../src/Formlight.Agent.Core/ConversationContext.cs) 对每轮最多取末尾六次调用，每份提交摘要最多 720 个 UTF-16 代码单元。即使预演已离开窗口，仍在窗口中的提交也能单独说明改了哪些文件。更早的修改需回查历史或文件。
 
-[请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)在循环内使用单调时钟测量耗时，并随已有检查点保存。模型层只提取序列化请求的计数与思考参数、服务端回报和[明确公开的内容](../src/Formlight.Agent.Models/PublishedReasoning.cs)。续接状态由适配器保管，跨轮历史提取不包含这些诊断字段。
+[请求诊断](../src/Formlight.Agent.Core/RequestDiagnostics.cs)在循环内使用单调时钟测量耗时。每个输入项的来源和省略范围与 SDK 对象一起构造。[计数器](../src/Formlight.Agent.Models/InputTokenEstimate.cs)按序列化的内容分项估算，加入余量提示时只重新计量末条预算消息的文字。私有续接项参与计数，正文只由适配器在本轮持有。公开回报见 [PublishedReasoning](../src/Formlight.Agent.Models/PublishedReasoning.cs)。
+
+显式开启录制时，[片段提取](../src/Formlight.Agent.Models/RequestExcerpts.cs)只读取允许展示的字段。[事件记录器](../src/Formlight.Agent.Core/TurnRecording.cs)把调用 ID 换成请求内的序号，保留分片顺序、长度、工具名和回执状态。每次请求最多保留 2,048 个合并后的模型事件，另记实际回执。结束时随轮次保存，跨轮提示词不会带上录制。离线回放用占位内容驱动同一个响应解析器，核对调用和回执。它不构造工作会话，不执行工具，也不重发原请求。删除录制时取得对话写入权，原子替换该轮快照，只清掉录制字段。
 
 ### 网页如何展示回答
 

@@ -46,9 +46,21 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
         };
     }
 
+    internal static string Guidance(JsonElement request)
+    {
+        var last = request.GetProperty("input").EnumerateArray().Last();
+        Expect(last.GetProperty("role").ValueEquals("developer"), "Expected a single transient budget message at the tail.");
+        return last.GetProperty("content")[0].GetProperty("text").GetString()!;
+    }
+
+    internal static string LastOutput(JsonElement input)
+    {
+        return input.EnumerateArray().Last(i => i.TryGetProperty("output", out _)).GetProperty("output").GetString()!;
+    }
+
     internal static string CommitPreview(JsonElement input)
     {
-        var output = input.EnumerateArray().Last().GetProperty("output").GetString()!;
+        var output = LastOutput(input);
         var id = JsonElement.Parse(output).GetProperty("callId").GetGuid();
         return ToolStream("commit", "commit_patch", JsonSerializer.Serialize(new { preview_id = id }));
     }

@@ -1,0 +1,82 @@
+@inject AgentDesk Desk
+
+<section class="recording">
+    <h3>请求片段与回放</h3>
+    <small>只显示本机保留的脱敏片段。私有续接、模型原文和工具参数不参与事件回放。</small>
+    @if (Turn.Result.Diagnostics?.Requests[Number - 1].Input is { } input)
+    {
+        @foreach (var excerpt in Capture.Excerpts)
+        {
+            var part = input.Parts[excerpt.Index];
+            <details class="excerpt">
+                <summary>@(excerpt.Index + 1) · @RequestPanel.Label(part.Source)<small>@part.Tokens.ToString("N0") token</small><Icon Name="down"/></summary>
+                <pre>@excerpt.Text</pre>
+            </details>
+        }
+        @if (Capture.Excerpts.Length < input.Parts.Length)
+        {
+            <small>其余 @(input.Parts.Length - Capture.Excerpts.Length) 项只保留分类与用量。</small>
+        }
+    }
+    <div class="actions">
+        <button class="play-recording" @onclick="Replay"><Icon Name="play"/>离线回放</button>
+        <button class="danger delete-recording" @onclick="Delete">@(_confirm ? "确认删除本轮录制" : "删除本轮录制")</button>
+    </div>
+    @if (_outcome is not null)
+    {
+        <p class="replay-outcome" role="status">@_outcome · 未连接模型或执行工具</p>
+        <ol class="events">
+            @foreach (var item in Capture.Events)
+            {
+                <li>@item.Action @(item.Slot > 0 ? $"#{item.Slot}" : "") @item.Tool @item.Status @(item.Characters > 0 ? $"· {item.Characters} 字符" : "")</li>
+            }
+        </ol>
+        @if (Step is { } step)
+        {
+            @foreach (var (index, exchange) in step.Exchanges.Index())
+            {
+                <div class="kv"><span>#@(index + 1) @exchange.Call.Name</span><span>@exchange.Result.Status</span></div>
+            }
+        }
+    }
+    @if (_error is not null) { <p role="alert">@_error</p> }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public TurnRecord Turn { get; set; } = default!;
+    [Parameter, EditorRequired] public int Number { get; set; }
+    [Parameter, EditorRequired] public RecordedRequest Capture { get; set; } = default!;
+    private AgentStep? Step => Turn.Result.Steps.ElementAtOrDefault(Number - 1);
+    private string? _outcome, _error;
+    private bool _confirm;
+
+    private void Replay()
+    {
+        _outcome = Capture.Replay(Step) switch
+        {
+            "Matched" => "响应与工具顺序吻合",
+            "Truncated" => "事件过多，录制已截断",
+            "Incomplete" => "提供方提前停止生成",
+            "Interrupted" => "响应流中断",
+            "NoResponse" => "没有收到可回放的响应",
+            "NotAccepted" => "响应未被接受",
+            "InvalidStream" => "事件顺序无效",
+            _ => "工具顺序不一致"
+        };
+    }
+
+    private void Delete()
+    {
+        if (!_confirm)
+        {
+            _confirm = true;
+            return;
+        }
+        try { Desk.DeleteRecording(Turn.ConversationId, Turn.TurnId); }
+        catch (InvalidDataException e) { _error = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _error = "删除录制失败，请检查本机历史目录。";
+        }
+    }
+}

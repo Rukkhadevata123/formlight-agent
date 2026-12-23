@@ -4,7 +4,7 @@ namespace Formlight.Agent.Cli;
 
 internal sealed record AskOptions(string Project, string Workspace, string? Root, string? Service, string Settings,
     string? Question, bool Editing, Guid? Conversation, Guid? Reviewed, bool ConfirmWorkspace, string? Provider = null,
-    string? Model = null, string? Effort = null, string? Preset = null)
+    string? Model = null, string? Effort = null, string? Preset = null, bool Record = false)
 {
     internal static AskOptions? Parse(string[] args)
     {
@@ -15,9 +15,15 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
         Dictionary<string, string> options = [];
         var i = 1;
         var confirm = false;
+        var record = false;
         while (i < args.Length && args[i].StartsWith("--", StringComparison.Ordinal))
         {
             var name = args[i++];
+            if (name == "--record" && !record && !history)
+            {
+                record = true;
+                continue;
+            }
             if (name == "--confirm-workspace" && !confirm && !history)
             {
                 confirm = true;
@@ -79,6 +85,6 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
         }
         return new(project ?? "local", workspace ?? "main", service is null ? root ?? Environment.CurrentDirectory : null,
             service, settings, args[i], args[0] == "edit", resume, reviewed, confirm, options.GetValueOrDefault("--provider"),
-            options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"));
+            options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"), record);
     }
 }

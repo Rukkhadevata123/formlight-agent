@@ -1,7 +1,40 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 
 namespace Formlight.Agent.Core;
+
+/// <summary>Origin of a serialized request section. Provider-only items are counted but never displayed.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<InputSource>))]
+public enum InputSource
+{
+    /// <summary>Fixed mode instructions.</summary>
+    Instructions,
+    /// <summary>Function definitions.</summary>
+    Tools,
+    /// <summary>Project guidance, when installed.</summary>
+    Project,
+    /// <summary>Bounded prior conversation.</summary>
+    History,
+    /// <summary>Current user task.</summary>
+    Prompt,
+    /// <summary>In-turn correction.</summary>
+    Correction,
+    /// <summary>Function results or standalone summary evidence.</summary>
+    Evidence,
+    /// <summary>Previous response messages or calls.</summary>
+    Continuation,
+    /// <summary>Opaque provider state.</summary>
+    Private,
+    /// <summary>Transient per-request progress and budget.</summary>
+    Budget
+}
+
+/// <summary>One measured input item, including its envelope and any known omissions.</summary>
+public sealed record InputPart(InputSource Source, int Tokens, string? Note = null);
+
+/// <summary>Opt-in text fragment addressed by its index in the measured input.</summary>
+public sealed record InputExcerpt(int Index, string Text);
 
 /// <summary>Counts from the serialized input, including envelopes. No raw request or provider state.</summary>
 public sealed record RequestPrepared(int Instructions, int Tools, int ToolOutputs, int Messages,
@@ -9,6 +42,13 @@ public sealed record RequestPrepared(int Instructions, int Tools, int ToolOutput
 {
     /// <summary>Single request estimate, independent of previously billed tokens.</summary>
     public int EstimatedTokens => Instructions + Tools + ToolOutputs + Messages;
+
+    /// <summary>In wire order. Older requests contain only the aggregate counts.</summary>
+    public ImmutableArray<InputPart> Parts { get; init; } = [];
+
+    /// <summary>Transient handoff to the turn recorder. Never store as ordinary diagnostics.</summary>
+    [JsonIgnore]
+    public ImmutableArray<InputExcerpt> Excerpts { get; init; } = [];
 }
 
 /// <summary>Only explicitly published, displayable provider fields. Not used for continuation.</summary>
@@ -21,14 +61,16 @@ public sealed record RequestDiagnostics(RequestPrepared? Input = null, ProviderR
 /// <summary>One request entry per attempted model step, including failed or incomplete requests.</summary>
 public sealed record TurnDiagnostics(int Limit, ImmutableArray<RequestDiagnostics> Requests, long? DurationMs = null);
 
-internal sealed class TurnMeasurements(int limit, ConversationTurn? turn)
+internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool record)
 {
+    private readonly TurnRecorder? _recorder = record ? new() : null;
     private readonly long _started = Stopwatch.GetTimestamp();
     private long _requestStarted;
     private TurnDiagnostics _metrics = new(limit, []);
 
     internal void StartRequest()
     {
+        _recorder?.Start(_metrics.Requests.Length + 1);
         _requestStarted = Stopwatch.GetTimestamp();
         _metrics = _metrics with { Requests = _metrics.Requests.Add(new()) };
         turn?.Observe(_metrics);
@@ -36,10 +78,11 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn)
 
     internal void Observe(ModelEvent update)
     {
+        _recorder?.Observe(update);
         var current = _metrics.Requests[^1];
         var next = update switch
         {
-            RequestPrepared input => current with { Input = input },
+            RequestPrepared input => current with { Input = input with { Excerpts = [] } },
             TextDelta { Text.Length: > 0 } when current.FirstTextMs is null => current with { FirstTextMs = RequestMs() },
             ResponseCompleted result => current with { Report = result.Report, DurationMs = RequestMs() },
             ResponseIncomplete result => current with { Report = result.Report, DurationMs = RequestMs() },
@@ -47,6 +90,11 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn)
         };
         if (!ReferenceEquals(next, current))
             Update(next);
+    }
+
+    internal void ObserveResults(AgentStep step)
+    {
+        _recorder?.ObserveResults(step);
     }
 
     private long RequestMs()
@@ -65,6 +113,10 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn)
     {
         if (_metrics.Requests.LastOrDefault() is { DurationMs: null } last)
             Update(last with { DurationMs = RequestMs() });
-        return result with { Diagnostics = _metrics with { DurationMs = (long)Stopwatch.GetElapsedTime(_started).TotalMilliseconds } };
+        return result with
+        {
+            Diagnostics = _metrics with { DurationMs = (long)Stopwatch.GetElapsedTime(_started).TotalMilliseconds },
+            Recording = _recorder?.Finish()
+        };
     }
 }

@@ -26,7 +26,7 @@ internal static class ProgressChecks
             {
                 Respond = request =>
                 {
-                    var prompt = request.GetProperty("instructions").GetString()!;
+                    var prompt = Guidance(request);
                     switch (++index)
                     {
                         case 1:
@@ -76,7 +76,7 @@ internal static class ProgressChecks
             {
                 var input = result.Diagnostics!.Requests[n].Input!;
                 var remaining = input.InputLimit - input.EstimatedTokens;
-                var prompt = body.GetProperty("instructions").GetString()!;
+                var prompt = Guidance(body);
                 var spare = int.Parse(prompt.Split("Estimated spare input: ~")[1].Split(' ')[0]);
                 Expect(spare <= remaining && remaining - spare < 64 &&
                     prompt.Contains($"{(n == 3 && !correct ? 0 : 7 - n)} tool batches", StringComparison.Ordinal),
@@ -98,7 +98,7 @@ internal static class ProgressChecks
             {
                 if (!body.TryGetProperty("tools", out _))
                 {
-                    Expect(body.GetProperty("instructions").GetString()!.Contains("1 failed", StringComparison.Ordinal),
+                    Expect(Guidance(body).Contains("1 failed", StringComparison.Ordinal),
                         "Successful inspection hid a failed check.");
                     return Answer("Cannot complete.");
                 }

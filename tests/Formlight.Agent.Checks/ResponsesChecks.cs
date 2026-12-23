@@ -53,11 +53,12 @@ internal static class ResponsesChecks
 
     private const string ReadFirst = """{"path":"first"}""";
 
-    private static AgentLoop Loop(HttpClient http, RecordingReader reader, string model = "fixture", int maxRequests = 8)
+    private static AgentLoop Loop(HttpClient http, RecordingReader reader, string model = "fixture", int maxRequests = 8,
+        bool record = false)
     {
         var client = new ResponsesModelClient(http, new Uri("https://provider.invalid/api"), "dummy-fixture",
             model, 512, "none");
-        return new AgentLoop(client, [reader], maxRequests);
+        return new AgentLoop(client, [reader], maxRequests, record: record);
     }
 
     internal static async Task FinalRequestIsAnswerOnly()
@@ -78,7 +79,7 @@ internal static class ResponsesChecks
             Expect(!summary.TryGetProperty("tools", out var advertised) || advertised.GetArrayLength() == 0,
                 "Tools exposed during final summary.");
             var input = summary.GetProperty("input");
-            Expect(input.GetArrayLength() == 1 && input[0].GetProperty("role").GetString() == "user" &&
+            Expect(input.GetArrayLength() == 3 && input[1].GetProperty("role").ValueEquals("user") && input[0].GetProperty("role").GetString() == "user" &&
                 input.GetRawText().Contains("question", StringComparison.Ordinal) && input.GetRawText().Contains("alpha", StringComparison.Ordinal),
                 "Summary must contain the original question and evidence without a live tool history.");
         }
@@ -103,7 +104,7 @@ internal static class ResponsesChecks
         var fixture = new ResponseFixture(first, second, Answer("查阅完成。"), Answer("Independent."));
         using var http = new HttpClient(fixture);
         var reader = new RecordingReader();
-        var loop = Loop(http, reader, "chosen-model");
+        var loop = Loop(http, reader, "chosen-model", record: true);
         var turn = await loop.RunAsync("question");
         Expect(turn.Status == TurnStatus.Completed && turn.RequestNumber == 3, $"Responses: {turn.Status} {turn.Error}");
         Expect(turn.Steps[^1].Text == "查阅完成。" && turn.Steps.All(s => s.Usage == new TokenUsage(23, 7)), "Lost text or usage.");
@@ -111,6 +112,46 @@ internal static class ResponsesChecks
         Expect(!JsonSerializer.Serialize(turn).Contains("fixture-only-state", StringComparison.Ordinal), "Leaked private state.");
 
         var initial = fixture.Requests[0];
+        var capture = turn.Recording ?? throw new InvalidOperationException("Missing opt-in recording.");
+        Expect(capture.Requests[0].Events.Select(e => e.Slot).SequenceEqual([1, 1, 2, 2, 2, 1, 1, 0, 1, 2]) &&
+            capture.Requests[0].Replay(turn.Steps[0]) == "Matched", "Lost interleaved argument fragments.");
+        var swapped = turn.Steps[0] with { Exchanges = [.. turn.Steps[0].Exchanges.Reverse()] };
+        Expect(capture.Requests[0].Replay(swapped) == "Mismatch", "Swapped read results were accepted.");
+        // Compare the same serialized fields in two layouts. Only the service can measure a cache hit.
+        static string Layout(JsonElement body, bool tail)
+        {
+            var stable = body.GetProperty("instructions").GetString()!;
+            var budget = Guidance(body);
+            var context = body.GetProperty("tools").GetRawText() +
+                string.Concat(body.GetProperty("input").EnumerateArray().SkipLast(1).Select(i => i.GetRawText()));
+            return tail ? stable + context + budget : stable + budget + context;
+        }
+        int Shared(bool tail)
+        {
+            return Layout(initial, tail).AsSpan().CommonPrefixLength(Layout(fixture.Requests[1], tail));
+        }
+        Expect(Shared(true) > Shared(false), "Moving the budget behind stable context should preserve a longer common prefix.");
+        Console.WriteLine($"Comparable prefix (UTF-16): budget first {Shared(false)}, budget last {Shared(true)}.");
+        foreach (var (i, body) in fixture.Requests.Index())
+        {
+            var prepared = turn.Diagnostics!.Requests[i].Input!;
+            var items = body.GetProperty("input").EnumerateArray().ToArray();
+            var excerpts = capture.Requests[i].Excerpts;
+            Expect(body.GetProperty("instructions").GetString() == initial.GetProperty("instructions").GetString() &&
+                body.GetProperty("tools").GetRawText() == initial.GetProperty("tools").GetRawText() &&
+                items[0].GetRawText() == initial.GetProperty("input")[0].GetRawText() &&
+                items.Count(v => v.TryGetProperty("role", out var role) && role.ValueEquals("developer")) == 1 &&
+                Guidance(body).StartsWith($"Request {i + 1}.", StringComparison.Ordinal),
+                "The static prefix changed or a previous budget was replayed.");
+            Expect(prepared.EstimatedTokens == prepared.Parts.Sum(p => p.Tokens) &&
+                prepared.Parts.Length == items.Length + 2 && prepared.Excerpts.IsEmpty &&
+                excerpts.Single(e => prepared.Parts[e.Index].Source == InputSource.Budget).Text == Guidance(body) &&
+                excerpts.Single(e => prepared.Parts[e.Index].Source == InputSource.Instructions).Text == body.GetProperty("instructions").GetString() &&
+                excerpts.All(e => prepared.Parts[e.Index].Source is not (InputSource.Private or InputSource.Continuation)),
+                "Recording or accounting differs from the SDK request.");
+            if (i > 0)
+                Expect(prepared.Parts.Any(p => p.Source == InputSource.Private && p.Tokens > 0), "Private items must still count.");
+        }
         Expect(initial.GetProperty("model").GetString() == "chosen-model" && initial.GetProperty("stream").GetBoolean()
             && initial.GetProperty("max_output_tokens").GetInt32() == 512 &&
             initial.GetProperty("reasoning").GetProperty("effort").GetString() == "none", "Configuration lost.");
@@ -119,7 +160,7 @@ internal static class ResponsesChecks
             schema.GetProperty("properties").TryGetProperty("start_line", out _) &&
             !schema.GetProperty("additionalProperties").GetBoolean(), "Schema does not match binding.");
         var input = fixture.Requests[2].GetProperty("input");
-        Expect(input.GetArrayLength() == 8 && input[1].GetProperty("content")[0].GetProperty("text").GetString() == "fixture-only-state",
+        Expect(input.GetArrayLength() == 9 && input[1].GetProperty("content")[0].GetProperty("text").GetString() == "fixture-only-state",
             "Provider continuation lost or duplicated.");
         foreach (var (index, id, result) in new[] { (4, "a", "alpha\n第二行\nomega"), (5, "b", "File not found: missing"), (7, "c", "third result") })
         {
@@ -129,7 +170,7 @@ internal static class ResponsesChecks
                 "Incorrect call_id or tool output.");
         }
         var next = await loop.RunAsync("new question");
-        Expect(next.Status == TurnStatus.Completed && fixture.Requests[3].GetProperty("input").GetArrayLength() == 1,
+        Expect(next.Status == TurnStatus.Completed && fixture.Requests[3].GetProperty("input").GetArrayLength() == 2,
             "A new turn inherited provider state.");
     }
 
@@ -245,10 +286,13 @@ internal static class ResponsesChecks
         var client = new ResponsesModelClient(http, new("https://provider.invalid/api"), "dummy-fixture", "fixture", maxInputTokens: 4096);
         var store = new ConversationStore(Path.Combine(files.Home, "conversations"));
         using var turn = store.Begin(session.Target, "Preview.", editing: true);
-        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 2).RunAsync(turn);
+        var result = await new AgentLoop(client, WorkspaceTools.Create(session, true), 2, record: true).RunAsync(turn);
         Expect(result.Status == TurnStatus.Completed && fixture.Requests.Count == 2, $"Summary over budget: {result.Error}");
         var summary = fixture.Requests[1].GetProperty("input").GetRawText();
         var saved = store.Latest().Single().Result.Steps[0].Exchanges.Single();
+        Expect(result.Diagnostics!.Requests[1].Input!.Parts.Any(p => p.Source == InputSource.Evidence &&
+            p.Note?.Contains("省略补丁正文", StringComparison.Ordinal) == true &&
+            p.Note.Contains("diff[3072..", StringComparison.Ordinal)), "Missing summary omission boundaries.");
         Expect(summary.Contains("patchOmitted", StringComparison.Ordinal) && summary.Contains(file, StringComparison.Ordinal)
             && !summary.Contains("*** Begin Patch", StringComparison.Ordinal) && !File.Exists(Path.Combine(files.First, file))
             && JsonElement.Parse(saved.Call.Arguments).GetProperty("patch").GetString() == patch
@@ -347,7 +391,7 @@ internal static class ResponsesChecks
             maxInputTokens: 4096);
         var close = await new AgentLoop(constrained, []).RunAsync(string.Concat(Enumerable.Repeat(" a", 3700)));
         Expect(close is { Status: TurnStatus.Completed, Diagnostics.Requests: [{ Input.EstimatedTokens: <= 4096 }] } &&
-            near.Requests.Single().GetProperty("instructions").GetString()!.Contains("Limit tool output", StringComparison.Ordinal),
+            Guidance(near.Requests.Single()).Contains("Limit tool output", StringComparison.Ordinal),
             "A nearly full request must include a warning within the configured limit.");
 
         var call = Function("a", "read_file", ReadFirst);

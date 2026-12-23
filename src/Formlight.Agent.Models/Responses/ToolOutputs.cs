@@ -22,18 +22,17 @@ internal sealed class ToolOutputs
     {
         internal ToolExchange Exchange => exchange;
         internal string Text => exchange.Result.CompactContent ?? exchange.Result.Content;
-        internal int Weight { get; } = exchange.Call.Name is "apply_patch" or "commit_patch" or "read_output" or "read_skill" ||
-            exchange.Result.Status != ToolStatus.Completed || exchange.Result.HistorySummary is not null ||
-            exchange.Result.Observation is ToolObservation.Command { Verify: true } or ToolObservation.Command { ExitCode: not 0 }
+        internal int Weight { get; } = exchange.Call.Name is "apply_patch" or "read_output" or "read_skill" || Important(exchange)
             ? 2 : 1;
         internal JsonObject? Root { get; set; }
         internal Field[] Fields { get; set; } = [];
         internal bool ReusedPage { get; set; }
+        internal bool CompleteRead { get; set; }
         internal int Limit { get; set; }
     }
 
     internal ToolOutputs(ToolExchange[] exchanges, HarnessPolicy policy, int budget, OutputCoverage? previous,
-        CancellationToken token)
+        CancellationToken token, bool synthesis = false)
     {
         _token = token;
         Coverage = previous?.Fork() ?? new();
@@ -63,18 +62,48 @@ internal sealed class ToolOutputs
             if (data["changes"] is JsonArray changes)
                 demand += InputTokenEstimate.CountText(changes.ToJsonString(), max, token);
             body.Limit = Math.Min(max, demand);
+            body.CompleteRead = exchange.Call.Name == "read_file" && demand <= max && data["truncated"]?.GetValue<bool>() == false;
+        }
+
+        Allocate(budget, synthesis);
+    }
+
+    internal static bool Important(ToolExchange exchange)
+    {
+        return exchange.Call.Name == "commit_patch" || exchange.Result.Status != ToolStatus.Completed ||
+            exchange.Result.HistorySummary is not null ||
+            exchange.Result.Observation is ToolObservation.Command { Verify: true } or ToolObservation.Command { ExitCode: not 0 };
+    }
+
+    private void Allocate(int budget, bool synthesis)
+    {
+        // Many historical pages may point back to a single file. Fully cover short sources
+        // before paying for their pages, leaving at least half for diagnostics and other results.
+        var pending = _bodies;
+        if (synthesis && _bodies.Sum(b => b.Limit) > budget)
+        {
+            var pool = budget / 2;
+            foreach (var read in _bodies.Where(b => b.CompleteRead).Reverse().OrderBy(b => b.Limit))
+            {
+                if (read.Limit <= pool)
+                    pool -= read.Limit;
+                else
+                    read.CompleteRead = false;
+            }
+            pending = [.. _bodies.Where(b => !b.CompleteRead)];
+            budget -= budget / 2 - pool;
         }
 
         // Satisfy small results first, then divide the remaining tokens by weight.
         // Allocate before rendering so a short result at the end can benefit the first.
-        var weight = _bodies.Sum(body => body.Weight);
-        foreach (var body in _bodies.OrderBy(body => 2 * body.Limit / body.Weight))
+        var weight = pending.Sum(body => body.Weight);
+        foreach (var body in pending.OrderBy(body => 2 * body.Limit / body.Weight))
         {
             var share = budget * body.Weight / weight;
             if (body.Limit > share)
             {
-                foreach (var pending in _bodies)
-                    pending.Limit = Math.Min(pending.Limit, budget * pending.Weight / weight);
+                foreach (var item in pending)
+                    item.Limit = Math.Min(item.Limit, budget * item.Weight / weight);
                 break;
             }
             weight -= body.Weight;
@@ -260,6 +289,8 @@ internal sealed class ToolOutputs
         var value = field.Value;
         if (field.Tokens <= budget)
             return (value.Length, value.Length, field.Tokens);
+        if (budget == 0)
+            return (0, value.Length, 0);
 
         // Leave room for a middle diagnostic in a long command log. Pages must be contiguous.
         if (field.Name is "stdout" or "stderr")

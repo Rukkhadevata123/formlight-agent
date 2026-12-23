@@ -12,7 +12,9 @@ internal sealed record CompactionPlan(ContextCheckpoint Boundary, string? Focus)
         Update the previous summary using the new evidence. Retain the current goal, user's corrections
         and constraints, decisions and reasons, changed files, verification commands and outcomes, blockers
         and next actions. Prefer recent corrections. Distinguish preview, committed, failed, pending and
-        uncertain effects. Never infer success from a tool finishing. Flag gaps. Never include credentials,
+        uncertain effects. Prefer dated tool receipts over earlier summaries. Keep file and line references
+        with key findings. Preserve failure locations and exit codes. Flag missing evidence and skipped checks.
+        Never infer success from a tool finishing. Never include credentials,
         session handles, preview IDs or raw logs. Keep paths precise. Use compact headings, under 500 words.
         """;
 

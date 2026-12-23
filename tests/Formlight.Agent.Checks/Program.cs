@@ -152,6 +152,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(GuidanceChecks.SkillPages),
         new(CompactionChecks.Manual),
         new(CompactionChecks.Automatic),
+        new(CompactionChecks.RebuildEvidence),
         new(CompactionChecks.Interruptions),
         new(CompactionChecks.Overflow),
         new(CompactionChecks.RetainedBatch)

@@ -292,11 +292,12 @@ internal static class ReliabilityChecks
                     {
                         data = new { outputId = id, field = "diff", start = i, end = i + 1, total = pages, content = "a" }
                     }))))])).ToImmutableArray();
-            foreach (var compact in new[] { false, true })
+            foreach (var mode in new[] { "answer", "compact", "tight" })
             {
+                var compact = mode == "compact";
                 var fixture = new ResponseFixture(compact ? ToolStream("last", "read_file", "{}") : Answer("Summary."), Answer("Summary."));
                 using var http = new HttpClient(fixture);
-                var client = Client(http);
+                var client = Client(http, mode == "tight" ? 4096 : 32768);
                 ModelContinuation? previous = null;
                 if (compact)
                 {
@@ -308,6 +309,11 @@ internal static class ReliabilityChecks
                 }
                 var latest = new ToolExchange(new("last", "read_file", "{}"), new(ToolStatus.Completed, "ok"));
                 var steps = compact ? history.Add(new AgentStep("", [latest])) : history;
+                if (mode == "tight")
+                {
+                    var failed = new ToolExchange(new("first", "bash", "{}"), new(ToolStatus.Failed, "CHECK_FAILED"));
+                    steps = steps.Insert(0, new AgentStep("", [failed]));
+                }
                 var request = new ModelRequest(steps.Length + 1, "Read.", [], steps, compact ? 2 : 0, previous)
                 {
                     Policy = new(ToolBatchTokens: 128),
@@ -320,11 +326,27 @@ internal static class ReliabilityChecks
                     if (item is RequestPrepared prepared)
                         input = prepared;
                 }
+                var body = fixture.Requests[^1].GetProperty("input");
+                var sent = body.EnumerateArray().Select(i => i.GetProperty("content")[0].GetProperty("text").GetString()!)
+                    .Where(t => t.StartsWith("Repository evidence:\nread_output", StringComparison.Ordinal)).ToArray();
+                var visible = sent.Where(t => !t.Contains("contentOmitted", StringComparison.Ordinal))
+                    .Select(t => JsonElement.Parse(t.Split("Completed ", 2)[1]).GetProperty("data").GetProperty("start").GetInt32())
+                    .ToArray();
                 Expect(input is not null && (input.Compaction is not null) == compact &&
-                    input.Diffs.Length == (compact || pages > 128 ? 0 : pages), "Wrong historical diff coverage.");
-                var body = fixture.Requests[^1].GetRawText();
-                Expect(body.Contains(id.ToString(), StringComparison.Ordinal) &&
-                    body.Contains("contentOmitted", StringComparison.Ordinal) == (pages > 128), "Missing historical page metadata.");
+                    input.Diffs.Select(d => d.Start).SequenceEqual(compact ? [] : visible), "Wrong historical diff coverage.");
+                var text = body.GetRawText();
+                Expect(text.Contains(id.ToString(), StringComparison.Ordinal), "Lost the page source.");
+                if (mode == "tight")
+                {
+                    Expect(visible.Length > 0 && sent.Length < pages && input!.EstimatedTokens <= 4096 &&
+                        text.Contains("pairs omitted", StringComparison.Ordinal) && text.Contains("CHECK_FAILED", StringComparison.Ordinal),
+                        "Lost an earlier failure or omitted pages without notice.");
+                }
+                else
+                {
+                    Expect(sent.Length == pages && visible.Length == (compact && pages > 128 ? 0 : pages),
+                        "Missing historical page metadata.");
+                }
             }
         }
     }

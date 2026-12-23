@@ -11,10 +11,25 @@ internal sealed class OutputCoverage
 {
     private ImmutableDictionary<string, ToolResult> _files = [];
     private ImmutableDictionary<(Guid Id, string Field), ImmutableArray<(int Start, int End)>> _ranges = [];
+    private ImmutableHashSet<Guid> _referenced = [];
 
     internal OutputCoverage Fork()
     {
-        return new() { _files = _files, _ranges = _ranges };
+        return new() { _files = _files, _ranges = _ranges, _referenced = _referenced };
+    }
+
+    internal bool Referenced(Guid id)
+    {
+        return _referenced.Contains(id);
+    }
+
+    // A later read must not reference text removed from an earlier receipt.
+    internal OutputCoverage Without(HashSet<Guid> removed)
+    {
+        var copy = Fork();
+        copy._files = _files.RemoveRange(_files.Where(p => p.Value.OutputId is { } id && removed.Contains(id)).Select(p => p.Key));
+        copy._ranges = _ranges.RemoveRange(_ranges.Keys.Where(k => removed.Contains(k.Id)));
+        return copy;
     }
 
     internal void Remember(Guid id, string field, int start, int end)
@@ -44,6 +59,7 @@ internal sealed class OutputCoverage
         var end = data["end"]!.GetValue<int>();
         if (!_ranges.TryGetValue((source, field), out var ranges) || !ranges.Any(r => r.Start <= start && r.End >= end))
             return false;
+        _referenced = _referenced.Add(source);
         data.Remove("content");
         data["reused"] = new JsonObject { ["callId"] = source, ["field"] = field, ["start"] = start, ["end"] = end };
         return true;
@@ -60,7 +76,7 @@ internal sealed class OutputCoverage
     internal bool ReuseLines(JsonObject data, string value, int limit, CancellationToken token)
     {
         if (data["truncated"]?.GetValue<bool>() != false || data["path"] is not JsonValue file ||
-            !_files.TryGetValue(file.GetValue<string>(), out var prior))
+            !_files.TryGetValue(file.GetValue<string>(), out var prior) || prior.OutputId is not { } source)
         {
             return false;
         }
@@ -89,6 +105,7 @@ internal sealed class OutputCoverage
         var rest = value.Remove(from, to - from);
         if (ToolOutputs.Cost(rest, limit, token) > limit)
             return false;
+        _referenced = _referenced.Add(source);
         data["reused"] = new JsonObject { ["callId"] = prior.OutputId, ["startLine"] = first, ["endLine"] = last };
         data["content"] = rest;
         if (rest.Length > 0)

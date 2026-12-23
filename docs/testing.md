@@ -71,7 +71,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `InterruptedCall` | 参数中间、参数完整后、工具项结束后断流，均执行零次 |
 | [RejectedBatchSummary](../tests/Formlight.Agent.Checks/ReliabilityChecks.cs) | 核对续接、独立总结、压缩和下一轮请求正文。拒绝批次仍有错误提示，跳过的 Bash 与补丁参数只保留在本机回执中 |
 | [CorrectOutputId、RepeatedRejection、RejectedUsage](../tests/Formlight.Agent.Checks/ReliabilityChecks.cs) | 原批次写入零次，纠正 ID 后补读原快照，重复错误提前总结，拒绝响应仍按请求计量 |
-| `HistoryPages` | 128、129、160 个历史页进入独立总结和压缩，省略正文不增加已交付的差异范围 |
+| `HistoryPages` | 128、129、160 个历史页进入独立总结和压缩。对照实际发送的页和已交付差异范围，4,096 token 窗口优先保留早期失败并标注缺口 |
 | `FinishAtBoundary`、`LateSteering`、`StreamDrain` | 等待首事件、仅收到模型进展、完成后无 EOF、工具执行中收尾、中途更正和收尾时停止分派旧调用，核对取消原因及用量 |
 | `InvalidBatch` | 拒绝重复 ID、未知工具、无效参数和异常事件顺序，合法前缀也不执行 |
 | `CancelledCall` | 用信号触发取消，逐项保留已完成、已取消、已跳过三种结果 |
@@ -90,6 +90,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `PatchHistory` | 对照预演后读六次再提交、提交并验证失败后再读六次。压缩后核对八文件补丁的末项长路径和退出码 17 |
 | [`Manual`](../tests/Formlight.Agent.Checks/CompactionChecks.cs) | 连续两次带重点的 `/compact`，核对模型请求无工具、摘要覆盖、用量、离线回放、重启和原件字节 |
 | `Automatic` | 用相同历史对照 4,096 和 16,000 输入上限，在压缩期间追加更正，核对下一次实际请求 |
+| `RebuildEvidence` | 同一组文件和退出码 17 的检查，对照自然回答、末次总结、本机缩短、自动压缩和带重点的手动压缩。核对两份文件的中段原文、最新更正、调用配对和待办事项 |
 | `Interruptions`、`Overflow` | 取消、断流和摘要中的工具调用都不会覆盖上次摘要。重新估算仍超限时不向服务发送超限请求 |
 | `RetainedBatch` | 本轮预演后连续读取六个结果，再压缩和提交。六次调用与回执完整配对，预演仍由原工具实例核对 |
 | `FinalRequestIsAnswerOnly` | 最后一次请求只做总结，拒绝额外调用和已知的纯文本调用标记 |

@@ -76,6 +76,8 @@ internal static class AgentInstructions
             (true, false) => "Answer using only the evidence. Cite concrete paths, line numbers and relevant test assertions."
         };
         var background = jobs && !summary ? Jobs + "\n" : "";
+        if (summary)
+            mode += " Prefer original receipts over checkpoint prose. Omitted evidence leaves a gap.";
         var paging = pages && !summary
             ? "Use diagnostics and reused ranges from earlier callIds first. Only read missing evidence. " +
               "For contextTruncated use read_output(output_id=outputId, field, offset=start, length=min(8192,end-start)) within omitted [start,end). " +

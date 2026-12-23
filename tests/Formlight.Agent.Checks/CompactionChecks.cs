@@ -101,6 +101,77 @@ internal static class CompactionChecks
         }
     }
 
+    internal static async Task RebuildEvidence(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        var padding = string.Concat(Enumerable.Repeat(" word", 370));
+        foreach (var path in new[] { "early", "recent" })
+            File.WriteAllText(Path.Combine(files.First, path), $"{padding}\n{path}-MARKER\n{padding}");
+        var store = new ConversationStore(files.History);
+        var read = Function("a", "read_file", """{"path":"early"}""");
+        var check = Function("b", "bash", """{"command":"exit 17","verify":true}""");
+        var first = Start(0, "a") + Finish(0, read) + Start(1, "b", "bash") + Finish(1, check) + Completed(read, check);
+        var second = ToolStream("c", "read_file", """{"path":"recent"}""");
+        const int window = 8192;
+        foreach (var mode in new[] { "natural", "final", "trim", "auto", "manual" })
+        {
+            var policy = new HarnessPolicy(CompactAtPercent: mode switch { "trim" => 28, "auto" => 15, _ => 80 },
+                ToolBatchTokens: 900, ToolItemTokens: 850);
+            using var turn = store.Begin(session.Target, "Check both files.", policy: policy);
+            var service = new ResponseFixture(first, second, Answer("Pending work."), Answer("Done."));
+            using var http = new HttpClient(service);
+            var loop = new AgentLoop(Client(http, window), WorkspaceTools.Create(session), mode == "final" ? 3 : 4);
+            loop.Progress += (number, _) =>
+            {
+                var state = turn.Snapshot;
+                if (number != 2 || !state.Instructions.IsEmpty ||
+                    state.Result.Steps is not [_, { Exchanges: [{ Result.Status: ToolStatus.Completed }] }])
+                {
+                    return;
+                }
+                Expect(turn.Steer(state.TurnId, "Only report failures."), "Correction refused.");
+                if (mode == "manual")
+                    Expect(turn.Steer(state.TurnId, "/compact Keep locations"), "Missing focus.");
+            };
+            var result = await loop.RunAsync(turn, token);
+            var summary = mode is "auto" or "manual";
+            Expect(result.Status == TurnStatus.Completed && service.Requests.Count == (summary ? 4 : 3) &&
+                IsCheckpoint(service.Requests[2]) == summary, $"{mode}: wrong request count or checkpoint. {result.Error}");
+
+            var last = service.Requests[^1];
+            var input = last.GetProperty("input");
+            var text = input.GetRawText();
+            var older = text.Contains("early-MARKER", StringComparison.Ordinal);
+            var recent = text.Contains("recent-MARKER", StringComparison.Ordinal);
+            var sizes = result.Diagnostics!.Requests.Select(r => r.Input!.EstimatedTokens);
+            Console.WriteLine($"{mode}: input {string.Join('/', sizes)}, early={older}, recent={recent}, requests={service.Requests.Count}");
+            Expect(recent && older == (mode != "trim") && text.Contains("Only report failures.", StringComparison.Ordinal),
+                $"{mode}: missing source or correction.");
+            if (mode is "natural" or "trim")
+            {
+                var outputs = input.EnumerateArray().Where(i => i.TryGetProperty("output", out _)).ToArray();
+                Expect(last.TryGetProperty("tools", out _) && outputs.Select(i => i.GetProperty("call_id").GetString())
+                    .SequenceEqual(["a", "b", "c"]) &&
+                    JsonElement.Parse(outputs[1].GetProperty("output").GetString()!).GetProperty("data").GetProperty("exitCode").GetInt32() == 17 &&
+                    text.Contains("contextTruncated", StringComparison.Ordinal) == (mode == "trim"),
+                    $"{mode}: broken call pairing or missing exit code.");
+                continue;
+            }
+            var evidence = string.Join('\n', input.EnumerateArray().Select(i => i.GetProperty("content")[0].GetProperty("text").GetString()));
+            Expect(!last.TryGetProperty("tools", out _) && evidence.Contains("\"exitCode\":17", StringComparison.Ordinal),
+                $"{mode}: missing failure in detached synthesis.");
+            if (summary)
+            {
+                Expect(text.Contains("Pending work.", StringComparison.Ordinal) &&
+                    result.Steps[2].Compaction!.Facts.Contains("\"exitCode\":17", StringComparison.Ordinal) &&
+                    (mode != "manual" || service.Requests[2].GetRawText().Contains("Keep locations", StringComparison.Ordinal)),
+                    $"{mode}: missing task, focus or checkpoint facts.");
+            }
+        }
+    }
+
     internal static async Task Interruptions()
     {
         using var files = new WorkspaceFixture();

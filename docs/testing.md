@@ -84,13 +84,13 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `ChangedDiffIsEvidence` | 预演删除后外部又改了文件。断言文件仍在，冲突送达模型，未生成差异相同的标记 |
 | `LargePatchSummary` | 输入上限 4,096 token，最终总结省略大型补丁参数正文。本机仍保留原补丁和预演差异 |
 | [`RecoverLog`](../tests/Formlight.Agent.Checks/OutputChecks.cs) | 编译错误在第 20,000 个字符之后。核对首批脱敏诊断片段，再按行补读原文，拒绝跨轮和跨工作区引用 |
-| `SearchPages` | 搜索命中超过条数和输入预算时，两种截断标记同时保留。替换源文件后仍能补读原有命中 |
-| [WebLookup、WebBoundaries](../tests/Formlight.Agent.Checks/WebChecks.cs) | 模拟独立对话与联网凭据。核对搜索请求字段、长页补读、网页内指令、来源、复用、计费、关闭与离线回放。覆盖无匹配、限流、超时、取消、不允许的网址和额度耗尽 |
+| `SearchPages` | 搜索命中超过条数和输入预算时，两种截断标记同时保留，折叠组提示结果不完整。替换源文件后仍能补读原有命中 |
+| [WebLookup、WebBoundaries](../tests/Formlight.Agent.Checks/WebChecks.cs) | 模拟独立对话与联网凭据。核对完整链接和嵌套网址、搜索摘要裁剪、长页补读、网页内指令、来源、复用时的编号与截断、计费、关闭与离线回放。覆盖无匹配、限流、超时、取消和额度耗尽 |
 | `ReadCoverage` | 短结果把余量让给长文件。跨请求复用重叠的完整行，同路径内容变化后发送新结果，原始记录保持完整 |
 | `PageLimits` | 同批查询和验证按权重分配预算。文件被替换后仍按游标读取原快照，已发送的整页只引用原范围，换页长读取已有范围仍算重复，拒绝落在代理对中间的偏移。检查本机采集上限 |
 | `PartialPreview` | 44 个文件的变更列表和差异分别分页。提交版本核对通过，同批补读没有计入提交前的可见范围 |
 | `PatchHistory` | 对照预演后读六次再提交、提交并验证失败后再读六次。压缩后核对八文件补丁的末项长路径和退出码 17 |
-| [`Manual`](../tests/Formlight.Agent.Checks/CompactionChecks.cs) | 连续两次带重点的 `/compact`，核对模型请求无工具、摘要覆盖、用量、离线回放、重启和原件字节 |
+| [`Manual`](../tests/Formlight.Agent.Checks/CompactionChecks.cs) | 连续两次带重点的 `/compact`，核对模型请求无工具、摘要覆盖、用量、离线回放、重启和原件字节。在 4,096 token 窗口对照摘要输入与历史缺口提示 |
 | `Automatic` | 用相同历史对照 4,096 和 16,000 输入上限，在压缩期间追加更正，核对下一次实际请求 |
 | `RebuildEvidence` | 对同一组文件和退出码 17，比较自然回答、末次总结、缩短旧文件或搜索回执、自动压缩和带重点的手动压缩。核对两份文件的中段原文、最新更正、调用配对和待办事项 |
 | `Interruptions`、`Overflow` | 取消、断流和摘要中的工具调用都不会覆盖上次摘要。重新估算仍超限时不向服务发送超限请求 |
@@ -169,13 +169,13 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --loc
 [CI](../.github/workflows/ci.yml) 按提交固定 MiniMcp 和 Execution。[联调脚本](../eng/check-minimcp.sh) 从同级的 MiniMcp 源码构建 CLI，产物放在 Agent 的 `artifacts/` 下。已有检出时核对版本，跳过克隆。
 
 ```sh
-git clone --branch v2.4.0 --depth 1 https://github.com/Rukkhadevata123/formlight-minimcp.git ../formlight-minimcp
+git clone --branch v2.4.1 --depth 1 https://github.com/Rukkhadevata123/formlight-minimcp.git ../formlight-minimcp
 bash eng/check-minimcp.sh
 ```
 
 [本机与 MiniMcp 共用的样例](../tests/Formlight.Agent.Checks/Integration/WorkspaceChecks.cs)核对中文和空格路径、相对目录、glob、正则上下文、字面无命中、跳过与返回上限、取消和按行预览。
 
-也可以直接指定 [MiniMcp 2.4.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.0) 发布包中的 DLL，跳过源码构建。自包含版用 `app/minimcp.dll`，框架依赖版用 `cli/minimcp.dll`。
+也可以直接指定 [MiniMcp 2.4.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.1) 发布包中的 DLL，跳过源码构建。自包含版用 `app/minimcp.dll`，框架依赖版用 `cli/minimcp.dll`。
 
 ```sh
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --minimcp /path/to/cli/minimcp.dll
@@ -241,6 +241,12 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 [联网场景](../eng/browser/web.ps1)用模拟服务检查单轮授权、来源链接、正文读取标记、独立费用和窄屏布局。CI 不使用真实凭据。手工验收只使用公开关键词和文档，分别核对搜索摘要、正文出处和服务商账单。
 
 撤回用例把四个字和两个换行接到 8,190 个字符的草稿后，核对超限提示、禁用发送和删减后恢复。代码框用例在桌面和手机上比较代码框与输入框的左右边缘，检查截断后的 C++、C# 高亮、未知语言、框内横向滚动、明暗配色以及复制原文。截图时会将正文中的临时测试目录替换为示例路径。
+
+## 发布包验收
+
+在 Windows x64 或 Linux x64 上使用 PowerShell 7.3 及以上版本。首次打包从仓库根目录运行 `pwsh -NoProfile -File eng/package.ps1`。再次打包时用 `-OutputDirectory` 指定新目录。使用 `-CheckDirectory` 指向已解压的发布包根目录，可以跳过构建，仅验收安装结果。
+
+[打包脚本](../eng/package.ps1)核对 Web 与 CLI 的同名文件，合并运行时，解压后检查版本、离线回放、空配置登录和静态资源。主分支 CI 上传通过验收的包。发布时先确认该提交在两个平台都通过，再推送匹配 `Directory.Build.props` 版本号的标签（例如 `v0.1.0`）。标签工作流重新验证并发布两份自包含包和 `SHA256SUMS`。
 
 ## 何时需要真实模型
 

@@ -127,7 +127,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording 
 
 ## 已经在运行 MiniMcp
 
-默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.4.0](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.0) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
+默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.4.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.1) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
 
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --project sample --workspace main --minimcp-config /path/to/minimcp/settings.json "测试在哪里注册？"

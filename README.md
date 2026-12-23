@@ -10,14 +10,39 @@ Formlight Agent 是用 C# 编写的编程助手。通过本机 Blazor 页面选�
 
 ![本机 Web 的工作区、模型选择和新对话](docs/images/welcome.png)
 
-## 先离线跑一次
+## 下载运行
+
+从 [GitHub Releases](https://github.com/Rukkhadevata123/formlight-agent/releases/latest) 下载 Windows x64 ZIP 或 Linux x64 tar.gz，以及同一版的 `SHA256SUMS`。两个包都包含 Web、CLI 和 .NET 运行时。解压到新目录，保留整个 `app` 文件夹。Windows 请安装 Git for Windows，Linux 请准备 Bash、Git 和 `/usr/bin/setsid`。
+
+**Windows PowerShell**　从下载目录运行。
+
+```powershell
+$file = "formlight-agent-win-x64-self-contained.zip"
+$hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+if ((Get-Content -LiteralPath SHA256SUMS) -notcontains "$hash  $file") { throw "SHA-256 mismatch" }
+Expand-Archive -LiteralPath $file -DestinationPath .\formlight-agent
+.\formlight-agent\app\Formlight.Agent.Web.exe
+```
+
+**Linux**　从下载目录运行。
+
+```sh
+file=formlight-agent-linux-x64-self-contained.tar.gz
+grep -F "  $file" SHA256SUMS | sha256sum -c - &&
+  mkdir formlight-agent && tar -xzf "$file" -C formlight-agent &&
+  ./formlight-agent/app/Formlight.Agent.Web
+```
+
+看到访问码后，按[登录步骤](#在本机打开-web)打开页面。离线试用可在解压目录运行 `./app/Formlight.Agent.Cli --replay MixedBatch`。Windows 可执行文件带 `.exe` 后缀。
+
+## 从源码构建并离线试用
 
 准备 .NET 11 SDK 和 Git。在空的父目录检出两个同级仓库。Agent 直接引用 [Formlight Execution](https://github.com/Rukkhadevata123/formlight-execution)，无需启动 MiniMcp。已有检出时先核对 [CI 指定的提交](.github/workflows/ci.yml)，保留自己的工作区。
 
 ```sh
 git clone https://github.com/Rukkhadevata123/formlight-agent.git
 git clone https://github.com/Rukkhadevata123/formlight-execution.git
-git -C formlight-execution checkout --detach b5fc290b486c232906e1ba61c8eef5d59de6c0ec
+git -C formlight-execution checkout --detach c31c8587333b63b77571f3c3f0f6e7e53b05fefe
 cd formlight-agent
 dotnet build Formlight.Agent.slnx -c Release
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay MixedBatch
@@ -27,7 +52,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay M
 
 ## 在本机打开 Web
 
-Windows x64 使用 Git for Windows，Linux x64 需要 Bash、Git 和 `/usr/bin/setsid`。首次体验建议先用临时副本。
+已启动发布包的用户可以直接登录。从源码构建的用户先运行以下命令。首次体验建议先用临时副本。
 
 ```sh
 dotnet run --project src/Formlight.Agent.Web -c Release --no-build

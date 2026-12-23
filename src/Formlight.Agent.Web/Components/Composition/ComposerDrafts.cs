@@ -23,50 +23,59 @@ internal sealed record DraftText(string Text)
     internal bool Aside => QuestionLength.HasValue;
 }
 
-// Each browser circuit owns its unsent text. New conversations have one draft per project.
+internal enum DraftMode { Ask, Edit, Review }
+
+// A draft may outlive the composer component. Approval, recording and effort stay with the current turn.
+internal sealed record ComposerDraft(DraftText Message, DraftAttachments Attachments,
+    DraftMode Mode = DraftMode.Ask, string Scope = "working", string Reference = "")
+{
+    internal static ComposerDraft Empty { get; } = new(DraftText.Empty, DraftAttachments.Empty);
+
+    internal ReviewTarget? Target => Mode != DraftMode.Review ? null : Scope switch
+    {
+        "commit" => new(Commit: Reference.Trim()),
+        "base" => new(Branch: Reference.Trim()),
+        _ => new()
+    };
+}
+
+// Each circuit owns its drafts. New conversations have one draft per project.
 internal sealed class ComposerDrafts
 {
-    private readonly Dictionary<(string Project, Guid? Conversation), DraftText> _text = [];
+    private readonly Dictionary<(string Project, Guid? Conversation), ComposerDraft> _drafts = [];
 
-    private readonly Dictionary<(string Project, Guid? Conversation), DraftAttachments> _attachments = [];
-
-    internal DraftAttachments Attachments((string Project, Guid? Conversation) key)
+    internal ComposerDraft this[(string Project, Guid? Conversation) key]
     {
-        return _attachments.GetValueOrDefault(key, DraftAttachments.Empty);
-    }
-
-    internal void Save((string Project, Guid? Conversation) key, DraftAttachments value)
-    {
-        if (value.IsEmpty)
+        get => _drafts.GetValueOrDefault(key, ComposerDraft.Empty);
+        set
         {
-            _attachments.Remove(key);
-            return;
+            if (value == ComposerDraft.Empty)
+            {
+                Clear(key);
+                return;
+            }
+            var images = value.Attachments.Images;
+            if (!images.IsEmpty && images != this[key].Attachments.Images &&
+                images.Length + _drafts.Where(p => p.Key != key).Sum(p => p.Value.Attachments.Images.Length) > 6)
+            {
+                throw new InvalidDataException("此标签页已有多张待发送图片，请先清理其他草稿。");
+            }
+            _drafts[key] = value;
         }
-        var others = _attachments.Where(p => p.Key != key).Sum(p => p.Value.Images.Length);
-        _attachments[key] = value.Images.Length + others <= 6 ? value
-            : throw new InvalidDataException("此标签页已有多张待发送图片，请先清理其他草稿。");
     }
 
     internal void Clear((string Project, Guid? Conversation) key)
     {
-        _attachments.Remove(key);
-        _text.Remove(key);
+        _drafts.Remove(key);
     }
 
-    internal DraftText Message((string Project, Guid? Conversation) key)
+    internal void Sent((string Project, Guid? Conversation) key, ComposerDraft submitted)
     {
-        return _text.GetValueOrDefault(key, DraftText.Empty);
-    }
-
-    internal string this[(string Project, Guid? Conversation) key]
-    {
-        get => Message(key).Text;
-        set
-        {
-            if (value.Length == 0)
-                _text.Remove(key);
-            else
-                _text[key] = new(value);
-        }
+        // A new draft may have been typed while the host was preparing a comparison.
+        var current = this[key];
+        if (ReferenceEquals(current, submitted))
+            Clear(key);
+        else if (!submitted.Attachments.IsEmpty && current.Attachments == submitted.Attachments)
+            this[key] = current with { Attachments = DraftAttachments.Empty };
     }
 }

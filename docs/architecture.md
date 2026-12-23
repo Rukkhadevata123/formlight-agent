@@ -32,9 +32,11 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 ### 只读审查如何固定范围
 
+Web 的 [ComposerDrafts](../src/Formlight.Agent.Web/Components/Composition/ComposerDrafts.cs) 按工作区和对话保存未发送的文字、附件、模式、审查范围和输入的基准。宿主接受请求后清除已发送的草稿，保留等待期间的新输入。上轮未知操作的确认、录制和思考等级只在当前输入组件中生效。
+
 两个入口把 `ReviewTarget` 放进 [TurnInputs](../src/Formlight.Agent.Hosting/TurnInputs.cs)。[GitReview](../src/Formlight.Agent.Hosting/Git/GitReview.cs) 先解析提交或共同祖先，把差异固定在实际提交 ID 上。未提交范围按暂存、未暂存和未跟踪分开采集，前后快照不一致就中止。没有可用证据时，尚未创建轮次，也不会请求模型。
 
-[LocalGit](../src/Formlight.Agent.Hosting/Git/LocalGit.cs) 使用 Execution 的限长 Git 报告，文件名用 NUL 分隔，路径按字面传入。排除私有路径和链接，未跟踪文本由执行会话读取。差异经过当前凭据过滤后作为本轮源码附件送入模型。历史只保留范围、回答和实际工具回执。模型补读工作区时可能看到较新的版本。
+[LocalGit](../src/Formlight.Agent.Hosting/Git/LocalGit.cs) 按字面传入路径，并从同一次 Git 调用读取 `--raw -z --patch`。先核对 NUL 分隔的实际路径和文件类型，重命名要核对两端。若一侧是目录，Git 可能额外返回子路径。此时丢弃整份输出，面板可剔除相关路径后重新读取一次。路径信息截断时不使用正文。正文截断按 Execution 的原始报告长度判断。私有路径和链接不参与采集，未跟踪文本由执行会话读取。差异经过当前凭据过滤后作为本轮源码附件送入模型。历史只保留范围、回答和实际工具回执。模型补读工作区时可能看到较新的版本。
 
 [WorkspaceTools](../src/Formlight.Agent.Tools/WorkspaceTools.cs) 在审查时只注册读取工具。模型续接和最后一次无工具总结都使用[审查指令](../src/Formlight.Agent.Models/Responses/AgentInstructions.cs)。[ReviewScope](../src/Formlight.Agent.Core/GitReview.cs) 在终态落盘前检查报告结构、严重程度、路径是否在输入清单内、行号是否为正，以及证据、验证建议与限制是否齐全。通过后按严重程度生成 Markdown。行号准确性与问题是否成立仍要结合代码复核。
 
@@ -112,6 +114,8 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 ### Git 变化和补丁回执如何对照
 
 [GitChangeTracker](../src/Formlight.Agent.Hosting/Git/GitChangeTracker.cs) 在问答或编辑开始前读取 Git 状态，工具收尾后再采样。索引对象、工作区文件指纹、重命名前后的路径和 HEAD 一起参与比较。轮末通过 [LocalWorkspaceSession](../src/Formlight.Agent.Tools/Local/LocalWorkspaceSession.cs) 读取已验证的本轮恢复记录，检查运行编号、提交状态和当前文件冲突。该检查不会执行恢复。有冲突的事务不提供文件一致标记。外部编辑、并发命令或头指针移动时，保守展示观察结果。
+
+同一路径的暂存删除和未跟踪替换合并显示为 `D?`，保留原索引信息和新文件指纹。超过 256 KiB 或无法读取的工作区文件没有指纹。两次采样都缺少指纹时，比较结果仍为未知。审查和面板都会跳过这部分工作区内容，其他文件与可核验的暂存层仍可使用。
 
 轮初采样限 4 秒，轮末核对限 5 秒。采样异常会显示提示，保留原有工具结果。暂存与工作区各保存一份有长度上限的已跟踪差异，仅在最终快照写入。未跟踪文件不自动存正文。对话历史组装不会把这份面板数据追加到下一次模型请求。
 

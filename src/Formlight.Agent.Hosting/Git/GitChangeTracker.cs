@@ -48,7 +48,9 @@ internal sealed class GitChangeTracker(IWorkspaceSession session, OutputRedactor
                 foreach (var path in await session.VerifiedPathsAsync(id, token))
                     verified[path] = id;
             }
-            var unstable = (end.Files.Count > 0 || verified.Count > 0) && !end.Matches(await _git.SnapshotAsync(token));
+            var stability = end.Files.Count > 0 || verified.Count > 0
+                ? end.Compare(await _git.SnapshotAsync(token)) : GitStability.Stable;
+            var unstable = stability == GitStability.Changed;
             var files = new List<GitFileChange>();
             foreach (var path in _start.Files.Keys.Union(end.Files.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
             {
@@ -62,10 +64,19 @@ internal sealed class GitChangeTracker(IWorkspaceSession session, OutputRedactor
                 files.Add(new(redact.Text(path), previous is null ? null : redact.Text(previous),
                     before?.Status, after?.Status, unknown ? null : before != after, proof));
             }
-            var warning = unstable ? "采样时工作区再次变化，请重新核对。" :
-                moved ? "HEAD 已变化，前后基准不同。" :
-                partial ? "部分路径未列出，可能涉及冲突、子模块、私有路径或数量上限。" : null;
-            return new(_start.Head, end.Head, [.. files], unstable ? "" : staged, unstable ? "" : working, warning);
+            List<string> warnings = [];
+            if (unstable)
+                warnings.Add("采样时工作区再次变化，请重新核对。");
+            if (moved)
+                warnings.Add("HEAD 已变化，前后基准不同。");
+            if (partial)
+                warnings.Add("部分路径未列出，可能涉及冲突、子模块、私有路径或数量上限。");
+            if (staged.Restricted || working.Restricted)
+                warnings.Add("已省略无法核实路径的 Git 差异。");
+            if (stability == GitStability.Unverified)
+                warnings.Add("部分文件过大或无法读取，已省略对应的工作区内容。");
+            return new(_start.Head, end.Head, [.. files], unstable ? "" : redact.Text(staged.Text),
+                unstable ? "" : redact.Text(working.Text), warnings.Count == 0 ? null : string.Concat(warnings));
         }
         catch (Exception error) when (LocalGit.Unavailable(error) || error is OperationCanceledException)
         {
@@ -79,10 +90,9 @@ internal sealed class GitChangeTracker(IWorkspaceSession session, OutputRedactor
     }
 
     // Only tracked differences are retained automatically. Do not archive arbitrary untracked file contents.
-    private async Task<string> PreviewAsync(GitSnapshot snapshot, bool staged, CancellationToken token)
+    private async Task<GitDiff> PreviewAsync(GitSnapshot snapshot, bool staged, CancellationToken token)
     {
-        var paths = snapshot.Files.Values.Where(e => e.Status[staged ? 0 : 1] is not ('.' or '?'))
-            .SelectMany(e => e.Paths).ToArray();
-        return paths.Length == 0 ? "" : redact.Text(await _git!.DiffAsync(staged ? ["--cached"] : [], paths, token));
+        var entries = snapshot.Files.Values.Where(e => staged ? e.HasStagedDiff : e.HasWorkingDiff).ToArray();
+        return entries.Length == 0 ? new() : await _git!.DiffAsync(staged ? ["--cached"] : [], entries, token);
     }
 }

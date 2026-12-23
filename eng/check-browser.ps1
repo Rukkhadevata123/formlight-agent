@@ -1012,10 +1012,27 @@ true
     Save-View $a 'review-scope'
     $null = Invoke-Page $a "document.querySelector('.review-picker [data-value=base]').click()"
     Wait-PageState $a "!!document.querySelector('.review-options input') && !!document.querySelector('.send:disabled')"
+    $reviewThread = Invoke-Page $a 'location.pathname'
+    $null = Invoke-Page $a "var branch=document.querySelector('.review-options input');branch.value='main';branch.dispatchEvent(new Event('input',{bubbles:true}));true"
+    Wait-PageState $a "!!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome textarea') && !!document.querySelector('.modes button:first-child[aria-pressed=true]')"
+    $null = Invoke-Page $a "document.querySelector('.thread[href=`"$reviewThread`"]').click()"
+    Wait-PageState $a "location.pathname==='$reviewThread' && document.querySelector('textarea').value.includes('请审查')"
+    Wait-PageState $a "document.querySelector('.review-options input')?.value==='main' && document.querySelector('button.review-picker').innerText.includes('相对分支')"
+    Save-View $a 'review-draft'
+    $null = Invoke-Page $a "document.querySelector('.send').click()"
+    Wait-PageState $a "document.querySelector('[role=alert]')?.innerText.includes('没有差异') && document.querySelector('.review-options input')?.value==='main'"
+    'PASS branch review draft survives switching conversations and empty comparison'
     $null = Invoke-Page $a "document.querySelector('button.review-picker').click();document.querySelector('.review-picker [data-value=working]').click()"
     Wait-PageState $a "!document.querySelector('.review-options input') && !!document.querySelector('.send:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome textarea')"
+    $null = Invoke-Page $a "document.querySelector('.thread[href=`"$reviewThread`"]').click()"
+    Wait-PageState $a "document.querySelector('button.review-picker')?.innerText.includes('未提交改动') && !!document.querySelector('.send:enabled')"
     $null = Invoke-Page $a "document.querySelector('.send').click()"
     Wait-PageState $a "document.querySelector('.turn:last-child .prose')?.innerText.includes('[P1]') && !!document.querySelector('.review-coverage')"
+    Wait-PageState $a "!!document.querySelector('.modes button:first-child[aria-pressed=true]') && document.querySelector('textarea').value===''"
     $null = Invoke-BrowserCommand $a Page.reload
     Wait-PageState $a "document.querySelector('.turn:last-child .prose')?.innerText.includes('Bounds.cs:1') && !!document.querySelector('.review-coverage')"
     $null = Invoke-Page $a "document.querySelector('.review-coverage summary').click()"

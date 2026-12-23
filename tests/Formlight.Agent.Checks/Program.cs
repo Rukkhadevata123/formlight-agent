@@ -69,6 +69,9 @@ if (args.Length != 0)
 [
     (nameof(GitChecks.ReviewComparisons), GitChecks.ReviewComparisons),
     (nameof(GitChecks.ReviewBoundaries), GitChecks.ReviewBoundaries),
+    (nameof(GitChecks.ReviewPathScope), GitChecks.ReviewPathScope),
+    (nameof(GitChecks.ReviewReplacement), GitChecks.ReviewReplacement),
+    (nameof(GitChecks.ReviewUnverifiedWorktree), GitChecks.ReviewUnverifiedWorktree),
     (nameof(GitChecks.GitAttribution), GitChecks.GitAttribution),
     (nameof(RecoveryChecks.ReadCheckpoints), RecoveryChecks.ReadCheckpoints),
     (nameof(RecoveryChecks.FailedAdmission), RecoveryChecks.FailedAdmission),

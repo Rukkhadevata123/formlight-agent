@@ -32,6 +32,10 @@
                 }
             </div>
             <p>M 修改 · A 新增 · D 删除 · R 重命名 · ?? 未跟踪 · . 无改动</p>
+            @if (Changes.Files.Any(f => f.Before == "D?" || f.After == "D?"))
+            {
+                <p>D? 表示已暂存删除，同名文件未跟踪。</p>
+            }
             @if (Changes.Files.Any(f => f.VerifiedPatch.HasValue))
             {
                 <p>仅核实文件与补丁回执一致，原有修改和暂存操作仍需单独核对。</p>
@@ -78,6 +82,6 @@
 
     private static string Code(char code) => code switch
     {
-        '.' => "无改动", 'M' => "修改", 'A' => "新增", 'D' => "删除", 'R' => "重命名", _ => "变更"
+        '.' => "无改动", 'M' => "修改", 'A' => "新增", 'D' => "删除", 'R' => "重命名", '?' => "未跟踪", _ => "变更"
     };
 }

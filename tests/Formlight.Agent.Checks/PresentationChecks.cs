@@ -33,21 +33,40 @@ internal static class PresentationChecks
         var turn = Record(new(TurnStatus.Interrupted, 1, []));
         var key = ("local", (Guid?)turn.ConversationId);
         var sealedTurn = new ActiveView(turn, "", false, false, true, null);
-        drafts[key] = "  /btw  问题 🌅 ";
-        var question = drafts.Message(key);
-        Expect(question.QuestionLength == 5 && ReferenceEquals(question, drafts.Message(key)) &&
+        drafts[key] = drafts[key] with { Message = new("  /btw  问题 🌅 ") };
+        var question = drafts[key].Message;
+        Expect(question.QuestionLength == 5 && ReferenceEquals(question, drafts[key].Message) &&
             Decide(question, sealedTurn, review: true) is { CanSend: true, Remaining: 4091 }, "Aside inherited main turn restrictions.");
-        drafts[key] = "continue";
-        Expect(Decide(drafts.Message(key), sealedTurn).Reason == DeliveryBlock.Finishing &&
-            Decide(drafts.Message(key), sealedTurn, queue: true).CanSend, "Finish and queue shared a disabled state.");
+        drafts[key] = drafts[key] with { Message = new("continue") };
+        Expect(Decide(drafts[key].Message, sealedTurn).Reason == DeliveryBlock.Finishing &&
+            Decide(drafts[key].Message, sealedTurn, queue: true).CanSend, "Finish and queue shared a disabled state.");
         Expect(Decide(new("/btw "), null).Reason == DeliveryBlock.Empty &&
             Decide(new("/compact focus"), null).Reason == DeliveryBlock.MissingConversation &&
             Decide(new("write"), null, review: true).Reason == DeliveryBlock.ReviewRequired,
             "An unavailable delivery mode was enabled.");
         var excessive = Decide(new(new string('a', 8193)), sealedTurn, queue: true);
         Expect(excessive is { CanSend: false, Blocked: false, Remaining: -1 }, "Over-limit shortcut must retain the draft.");
+        var quote = new ConversationQuote(new(turn.ConversationId, turn.TurnId, 1), false, 0, "sample");
+        var submitted = drafts[key] with
+        {
+            Mode = DraftMode.Review,
+            Scope = "commit",
+            Reference = " HEAD ",
+            Attachments = new([], [], [quote])
+        };
+        drafts[key] = submitted;
+        Expect(submitted.Target == new ReviewTarget(Commit: "HEAD") && drafts[("other", key.Item2)] == ComposerDraft.Empty,
+            "Review reference changed or crossed workspaces.");
+        drafts[key] = submitted with { Reference = "abcd" };
+        drafts.Sent(key, submitted);
+        Expect(drafts[key].Target == new ReviewTarget(Commit: "abcd") && drafts[key].Attachments.IsEmpty,
+            "An older submission cleared a newer draft or left a sent attachment.");
+        drafts.Sent(key, drafts[key]);
+        Expect(drafts[key] == ComposerDraft.Empty, "Successful review leaked its settings into the next turn.");
+        drafts[key] = submitted with { Mode = DraftMode.Edit };
+        Expect(drafts[key].Target is null, "An edit retained review tools.");
         drafts.Clear(key);
-        Expect(drafts.Message(key) == DraftText.Empty && Utf16Text.Shorten("a🌅b", 2) == "a…" &&
+        Expect(drafts[key].Message == DraftText.Empty && Utf16Text.Shorten("a🌅b", 2) == "a…" &&
             Utf16Text.SuffixStart("a🌅b", 2) == 3, "Stale draft or split UTF-16 pair.");
         return Task.CompletedTask;
 

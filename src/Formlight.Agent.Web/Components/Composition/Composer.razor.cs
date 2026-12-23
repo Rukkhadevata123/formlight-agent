@@ -11,10 +11,11 @@ public partial class Composer
     private bool _picking, _quoting, _uploading;
     private string? _attachmentError;
     private bool Busy => _sending || _uploading;
+    private ComposerDraft Current { get => Drafts[DraftKey]; set => Drafts[DraftKey] = value; }
     private DraftAttachments Attachments
     {
-        get => Drafts.Attachments(DraftKey);
-        set { Drafts.Save(DraftKey, value); _attachmentError = null; }
+        get => Current.Attachments;
+        set { Current = Current with { Attachments = value }; _attachmentError = null; }
     }
 
     private string ImageCapability => Choice?.Capabilities switch
@@ -24,10 +25,11 @@ public partial class Composer
         _ => "不支持图片"
     };
 
-    private DraftText Draft => Drafts.Message(DraftKey);
+    private DraftText Draft => Current.Message;
     private bool CanAttach => Active is null && !Draft.Compact && !Draft.Aside;
 
-    private string? Blocked => Attachments.IsEmpty ? null :
+    private string? Blocked => Active is not null && Reviewing && !Draft.Aside
+        ? "此草稿用于审查，请等当前轮次结束后再发送。" : Attachments.IsEmpty ? null :
         !CanAttach ? "附件只能随普通消息发送。请等待本轮结束，或移除附件。" :
         !Attachments.Images.IsEmpty && Choice?.Capabilities.AcceptsImages != true
             ? "请切换到支持图片的模型，或在模型设置中核对输入类型。" : null;

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Formlight.Agent.Cli;
+using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Execution;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
@@ -58,6 +59,13 @@ internal static class GitChecks
         return (result, output.ToString(), error.ToString());
     }
 
+    internal static void ExpectReviewTools(JsonElement body)
+    {
+        var tools = body.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray();
+        Expect(tools.Contains("read_file") && tools.Contains("read_output") &&
+            tools.All(name => name is "read_file" or "read_output" or "read_skill"), "Unexpected read-only review tools.");
+    }
+
     internal static async Task ReviewComparisons()
     {
         using var files = new WorkspaceFixture();
@@ -89,12 +97,13 @@ internal static class GitChecks
             var input = wire.GetProperty("input").GetRawText();
             Expect(input.Contains("a[a.Length]", StringComparison.Ordinal) && !input.Contains("working-only", StringComparison.Ordinal)
                 && !input.Contains("new-untracked", StringComparison.Ordinal), "Historical review used current files.");
-            Expect(wire.GetProperty("tools").EnumerateArray().All(t => t.GetProperty("name").GetString() is
-                "read_file" or "read_output" or "read_skill"), "Review exposed write tools.");
-            Expect(report.Answer.IndexOf("[P1]", StringComparison.Ordinal) >= 0 &&
-                report.Answer.IndexOf("[P2]", StringComparison.Ordinal) > report.Answer.IndexOf("[P1]", StringComparison.Ordinal) &&
-                report.Answer.Contains("Bounds.cs:1", StringComparison.Ordinal) && report.Answer.Contains("Divide(0)", StringComparison.Ordinal) &&
-                report.Answer.Contains("未运行测试", StringComparison.Ordinal), "Lost or misordered a replayed finding.");
+            ExpectReviewTools(wire);
+            var answer = report.Answer.ReplaceLineEndings("\n");
+            Expect(answer.IndexOf("[P1]", StringComparison.Ordinal) >= 0 &&
+                answer.IndexOf("[P2]", StringComparison.Ordinal) > answer.IndexOf("[P1]", StringComparison.Ordinal) &&
+                answer.Contains("[P1] 数组越界\n\n`Bounds.cs:1`　索引等于长度\n\n**验证建议**　传入单元素数组", StringComparison.Ordinal) &&
+                answer.Contains("[P2] 除零\n\n`Bounds.cs:2`　输入 0 时抛出异常\n\n**验证建议**　调用 Divide(0)", StringComparison.Ordinal) &&
+                answer.Contains("未运行测试", StringComparison.Ordinal), "Lost or misordered a replayed finding.");
         }
 
         var serviceClean = new ResponseFixture(Answer(Clean));
@@ -138,8 +147,132 @@ internal static class GitChecks
         Expect(!body.Contains("UNSENT_TAIL", StringComparison.Ordinal) && invalid.Log.Contains("Omitted: long.txt", StringComparison.Ordinal),
             "Truncated untracked file had no omission notice.");
         Expect(invalid.Exit == 1 && invalid.Log.Contains("InvalidResponse", StringComparison.Ordinal), "Invented path accepted.");
+        await Git(repo, "add", "--", "long.txt");
+        var staged = new ResponseFixture(Answer(Clean));
+        var tracked = await RunAsync(files, staged, "review", "Staged long diff");
+        var scope = new AgentHome(files.Settings).Store.Latest().Single(t => t.Prompt == "Staged long diff").Review!;
+        Expect(tracked.Exit == 0 && scope.Included.Contains("long.txt") && tracked.Log.Contains("Omitted: long.txt", StringComparison.Ordinal) &&
+            !staged.Requests.Single().GetRawText().Contains("UNSENT_TAIL", StringComparison.Ordinal),
+            "Stripping Git metadata lost the truncation notice.");
         var write = await RunAsync(files, new(ToolStream("forbidden", "bash", """{"command":"touch unexpected"}""")), "review");
         Expect(write.Exit == 1 && !File.Exists(Path.Combine(repo, "unexpected")), "Review dispatched a side effect.");
+    }
+
+    internal static async Task ReviewPathScope()
+    {
+        using var files = new WorkspaceFixture();
+        var root = files.First;
+        await SeedAsync(root);
+        var config = Path.Combine(root, "config");
+        var child = Path.Combine(config, "fixture.key");
+        Directory.CreateDirectory(config);
+        File.WriteAllText(child, "PRIVATE_CHILD\n");
+        await Git(root, "add", "-f", "config/fixture.key");
+        await Git(root, "commit", "-qm", "private fixture");
+        await Git(root, "checkout", "-qb", "topic");
+        File.Delete(child);
+        Directory.Delete(config);
+        File.WriteAllText(config, "now a file\n");
+        File.AppendAllText(Path.Combine(root, "Bounds.cs"), "// allowed-change\n");
+        await Git(root, "add", "-A");
+
+        await CheckReview("staged");
+        var panel = await PanelAsync(files);
+        Expect(panel.Warning is not null && panel.Staged.Contains("allowed-change", StringComparison.Ordinal) &&
+            !panel.Staged.Contains("PRIVATE_CHILD", StringComparison.Ordinal), "Panel archived a filtered child or lost an unrelated path.");
+        await Git(root, "commit", "-qm", "directory to file");
+        await CheckReview("commit", "--commit", "HEAD");
+        await CheckReview("branch", "--base", "main");
+
+        // The current worktree need not match either side of a historical comparison.
+        File.Delete(config);
+        Directory.CreateDirectory(config);
+        File.WriteAllText(child, "PRIVATE_CHILD\n");
+        File.AppendAllText(Path.Combine(root, "Bounds.cs"), "// allowed-change\n");
+        await Git(root, "add", "-Af");
+        await Git(root, "commit", "-qm", "file to directory");
+        File.Delete(child);
+        Directory.Delete(config);
+        await CheckReview("reverse", "--commit", "HEAD");
+
+        async Task CheckReview(string label, params string[] selectors)
+        {
+            var service = new ResponseFixture(Answer(Clean));
+            var report = await RunAsync(files, service, "review", [.. selectors, label]);
+            var wire = service.Requests.Single().GetRawText();
+            var scope = new AgentHome(files.Settings).Store.Latest().Single(t => t.Prompt == label).Review!;
+            Expect(report.Exit == 0 && wire.Contains("allowed-change", StringComparison.Ordinal) &&
+                !wire.Contains("PRIVATE_CHILD", StringComparison.Ordinal) && !wire.Contains("fixture.key", StringComparison.Ordinal) &&
+                scope.Included is ["Bounds.cs"] && scope.Omitted.Any(s => s.StartsWith("config ·", StringComparison.Ordinal)),
+                $"{label}: review accepted a directory pathspec as an exact file or omitted the control.");
+        }
+    }
+
+    internal static async Task ReviewReplacement()
+    {
+        using var files = new WorkspaceFixture();
+        var root = files.First;
+        await SeedAsync(root);
+        await Git(root, "rm", "--cached", "--", "start file.txt");
+        File.WriteAllText(Path.Combine(root, "start file.txt"), "replacement-text\n");
+        var service = new ResponseFixture(Answer(Clean));
+        var report = await RunAsync(files, service, "review");
+        var wire = service.Requests.Single().GetRawText();
+        Expect(report.Exit == 0 && wire.Contains("-move me", StringComparison.Ordinal) &&
+            wire.Contains("replacement-text", StringComparison.Ordinal), "Review lost a staged deletion or untracked replacement.");
+        var panel = await PanelAsync(files);
+        Expect(panel.Files is [{ Before: "D?", After: "D?", Changed: false }] && panel.Staged.Contains("-move me", StringComparison.Ordinal)
+            && !panel.Staged.Contains("replacement-text", StringComparison.Ordinal) && panel.Working.Length == 0,
+            "Panel lost the index deletion or archived untracked content.");
+        File.WriteAllBytes(Path.Combine(root, "start file.txt"), [0xff, 0, 0xff]);
+        var binary = new ResponseFixture(Answer(Clean));
+        var partial = await RunAsync(files, binary, "review");
+        Expect(partial.Exit == 0 && binary.Requests.Single().GetRawText().Contains("-move me", StringComparison.Ordinal) &&
+            partial.Log.Contains("Omitted: start file.txt", StringComparison.Ordinal), "An unreadable replacement hid its staged deletion.");
+    }
+
+    internal static async Task ReviewUnverifiedWorktree()
+    {
+        using var files = new WorkspaceFixture();
+        var root = files.First;
+        await SeedAsync(root);
+        var path = Path.Combine(root, "Bounds.cs");
+        File.AppendAllText(path, "// verified-index\n");
+        await Git(root, "add", "--", "Bounds.cs");
+        File.AppendAllText(path, "// UNVERIFIED_BODY" + new string('z', 256 * 1024));
+        File.AppendAllText(Path.Combine(root, "start file.txt"), "known-working\n");
+        var service = new ResponseFixture(Answer(Clean));
+        var report = await RunAsync(files, service, "review");
+        var wire = service.Requests.Single().GetRawText();
+        Expect(report.Exit == 0 && wire.Contains("verified-index", StringComparison.Ordinal) && wire.Contains("known-working", StringComparison.Ordinal)
+            && !wire.Contains("UNVERIFIED_BODY", StringComparison.Ordinal) && report.Log.Contains("Omitted: Bounds.cs", StringComparison.Ordinal),
+            "An unverifiable worktree was sent or discarded unrelated evidence.");
+        // Change bytes while keeping both the length and Git's MM state unchanged.
+        var panel = await PanelAsync(files, () =>
+        {
+            using var stream = File.OpenWrite(path);
+            stream.Position = stream.Length - 1;
+            stream.WriteByte((byte)'x');
+        });
+        Expect(panel.Warning is not null && panel.Files.Single(f => f.Path == "Bounds.cs") is { Before: "MM", After: "MM", Changed: null } &&
+            panel.Staged.Contains("verified-index", StringComparison.Ordinal) && panel.Working.Contains("known-working", StringComparison.Ordinal) &&
+            !panel.Working.Contains("UNVERIFIED_BODY", StringComparison.Ordinal), "Panel trusted an unknown fingerprint or discarded other layers.");
+    }
+
+    private static async Task<GitChanges> PanelAsync(WorkspaceFixture files, Action? duringTurn = null)
+    {
+        var service = new ResponseFixture
+        {
+            Respond = _ =>
+            {
+                duringTurn?.Invoke();
+                return Answer("Done");
+            }
+        };
+        var result = await RunAsync(files, service, "ask", "Panel");
+        Expect(result.Exit == 0 && !service.Requests.Single().GetRawText().Contains("PRIVATE_CHILD", StringComparison.Ordinal),
+            $"Ordinary prompt contained local panel data or failed: {result.Log}");
+        return new AgentHome(files.Settings).Store.Latest().Single(t => t.Prompt == "Panel").Result.Changes!;
     }
 
     internal static async Task GitAttribution()
@@ -168,12 +301,13 @@ internal static class GitChecks
         var edit = await RunAsync(files, service, "edit", "Test changes");
         var saved = new AgentHome(files.Settings).Store.Latest().Single();
         var changes = saved.Result.Changes!;
+        var commit = JsonElement.Parse(saved.Result.Steps[1].Exchanges.Single().Result.Content).GetProperty("data").GetProperty("commit");
         Expect(edit.Exit == 0 && changes.Warning is null && changes.Working.Contains("from-bash", StringComparison.Ordinal)
             && changes.Staged.Contains("// staged", StringComparison.Ordinal), $"No actual Git layers: {edit.Log}");
         Expect(changes.Files.Single(c => c.Path == "Bounds.cs") is { Before: "MM", After: "MM", Changed: true, VerifiedPatch: null } &&
             changes.Files.Single(c => c.Path == "renamed.txt") is { Previous: "start file.txt", Changed: false } &&
             changes.Files.Single(c => c.Path == "before.txt") is { Changed: false } &&
-            changes.Files.Single(c => c.Path == "patch.txt") is { VerifiedPatch: not null } &&
+            changes.Files.Single(c => c.Path == "patch.txt").VerifiedPatch == commit.GetProperty("changeId").GetGuid() &&
             changes.Files.Single(c => c.Path == "added.txt") is { Before: null, After: "??", VerifiedPatch: null },
             "Lost old changes, rename or verified transaction, or falsely attributed a shell write.");
         var second = 0;

@@ -60,27 +60,21 @@ internal sealed record GitReview(ReviewScope Scope, TurnAttachment.Source Eviden
                 omitted.Add(path + " · 容量限制");
                 continue;
             }
-            var (diff, truncated) = await EvidenceAsync(git, session, comparison, entry, token);
-            if (string.IsNullOrWhiteSpace(diff) || diff.Contains('\0') || diff.Contains('\uFFFD') ||
-                diff.StartsWith("Binary files ", StringComparison.Ordinal) || diff.Contains("\nBinary files ", StringComparison.Ordinal))
-            {
-                omitted.Add(path + " · 无可用文本差异");
+            var diff = await EvidenceAsync(git, session, comparison, entry, path, omitted, token);
+            if (diff.Length == 0)
                 continue;
-            }
-            var block = redact.Text($"\nFile: {entry.Path} ({entry.Status})\n{diff}\n");
+            var block = redact.Text($"\nFile: {entry.Path} ({entry.Status})\n{diff}");
             var used = InputTokenEstimate.CountText(block, remaining, token);
             if (used > remaining || body.Length + block.Length > 256 * 1024)
             {
                 omitted.Add(path + " · 输入预算");
                 continue;
             }
-            if (truncated)
-                omitted.Add(path + " · 差异仅提供前段");
             body.Append(block);
             remaining -= used;
             included.Add(path);
         }
-        if (comparison is null && !snapshot.Matches(await git.SnapshotAsync(token)))
+        if (comparison is null && snapshot.Compare(await git.SnapshotAsync(token)) == GitStability.Changed)
             throw new InvalidDataException("收集差异期间工作区有变化，请重新发送审查。");
         if (included.Count == 0)
             throw new InvalidDataException($"没有可提交审查的文本差异，未发送请求。{string.Join("、", omitted.Take(3))}");
@@ -90,25 +84,56 @@ internal sealed record GitReview(ReviewScope Scope, TurnAttachment.Source Eviden
         return new(scope, new("Git · " + scope.Description, intro + body));
     }
 
-    private static async Task<(string? Text, bool Truncated)> EvidenceAsync(LocalGit git, IWorkspaceSession session, Range? comparison,
-        GitEntry entry, CancellationToken token)
+    private static async Task<string> EvidenceAsync(LocalGit git, IWorkspaceSession session, Range? comparison,
+        GitEntry entry, string path, ImmutableArray<string>.Builder omitted, CancellationToken token)
     {
+        var text = new StringBuilder();
         if (comparison is not null)
         {
-            var committed = await git.DiffAsync(comparison.Revisions, entry.Paths, token, comparison.Root);
-            return (committed, LocalGit.Truncated(committed));
+            Append(await git.DiffAsync(comparison.Revisions, [entry], token, comparison.Root), "");
+            return text.ToString();
         }
-        if (entry.Status == "??")
+
+        if (entry.HasStagedDiff)
+            Append(await git.DiffAsync(["--cached"], [entry], token), "Staged (HEAD to index)");
+        if (entry.Working is null)
+        {
+            omitted.Add(path + " · 无法核验工作区文件，已省略工作区内容");
+        }
+        else if (entry.Status[1] == '?')
         {
             var read = await session.ReadFileAsync(entry.Path, cancellationToken: token);
-            return read is not { Status: ToolStatus.Completed, Data: { } file } ? (null, false) :
-                ("Untracked, from line 1:\n" + file.Content + (file.Truncated ? "\n… truncated" : ""), file.Truncated);
+            if (read is { Status: ToolStatus.Completed, Data: { } file })
+                Append(new(file.Truncated ? file.Content + "\n… truncated" : file.Content, file.Truncated), "Untracked, from line 1:");
+            else
+                omitted.Add(path + " · 无法读取未跟踪文本");
         }
-        var staged = entry.Status[0] == '.' ? "" : await git.DiffAsync(["--cached"], entry.Paths, token);
-        var working = entry.Status[1] == '.' ? "" : await git.DiffAsync([], entry.Paths, token);
-        var text = (staged.Length == 0 ? "" : "Staged (HEAD to index)\n" + staged + "\n") +
-            (working.Length == 0 ? "" : "Unstaged (index to worktree)\n" + working);
-        return (text, LocalGit.Truncated(staged) || LocalGit.Truncated(working));
+        else if (entry.HasWorkingDiff)
+        {
+            Append(await git.DiffAsync([], [entry], token), "Unstaged (index to worktree)");
+        }
+        return text.ToString();
+
+        void Append(GitDiff diff, string label)
+        {
+            var value = diff.Text;
+            if (diff.Restricted)
+            {
+                omitted.Add(path + " · Git 差异路径无法核实");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(value) || value.Contains('\0') || value.Contains('\uFFFD') ||
+                value.StartsWith("Binary files ", StringComparison.Ordinal) || value.Contains("\nBinary files ", StringComparison.Ordinal))
+            {
+                omitted.Add(path + " · 无可用文本差异");
+                return;
+            }
+            if (label.Length > 0)
+                text.Append(label).Append('\n');
+            text.Append(value).Append('\n');
+            if (diff.Truncated)
+                omitted.Add(path + " · 差异仅提供前段");
+        }
     }
 
     private static async Task<Range?> ResolveAsync(LocalGit git, ReviewTarget target, CancellationToken token)

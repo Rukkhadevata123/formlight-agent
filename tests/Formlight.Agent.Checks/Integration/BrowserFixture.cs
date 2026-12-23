@@ -33,9 +33,8 @@ internal static class BrowserFixture
         string stream;
         if (body.GetProperty("instructions").GetString()!.Contains("Git comparison", StringComparison.Ordinal))
         {
-            Expect(body.GetProperty("tools").EnumerateArray().All(tool =>
-                tool.GetProperty("name").GetString() is "read_file" or "read_output" or "read_skill") &&
-                input.GetRawText().Contains("a[a.Length]", StringComparison.Ordinal), "Missing read-only Git review.");
+            GitChecks.ExpectReviewTools(body);
+            Expect(input.GetRawText().Contains("a[a.Length]", StringComparison.Ordinal), "Missing read-only Git review.");
             return Answer("""
                 {"findings":[{"severity":"P1","path":"Bounds.cs","line":1,"issue":"读取最后一个元素时越界","evidence":"数组下标从 0 开始。非空数组的最后一个有效下标是 `Length - 1`，改为 `Length` 后，调用会抛出 `IndexOutOfRangeException`。","verify":"用单元素数组 `[42]` 调用 `Last`，断言返回 42。"}],"limitations":"只检查了当前差异，未执行编译或单元测试。"}
                 """);

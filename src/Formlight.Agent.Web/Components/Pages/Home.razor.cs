@@ -250,7 +250,8 @@ public partial class Home
         _error = null;
         var key = (_project, ConversationId);
         var draft = Drafts[key];
-        Drafts[key] = draft.Length == 0 ? text : $"{draft}\n\n{text}";
+        var previous = draft.Message.Text;
+        Drafts[key] = draft with { Message = new(previous.Length == 0 ? text : $"{previous}\n\n{text}") };
     }
 
     private async Task Submit(Composer.Message message)
@@ -265,7 +266,7 @@ public partial class Home
                 var model = _providers.SingleOrDefault(p => p.Label == selected)
                     ?? throw new InvalidDataException("模型已失效，请重新选择。");
                 _aside.Start(ConversationId, message.RunningTurn ?? _thread?.LastTurn, model, aside, message.Effort);
-                Drafts[key] = "";
+                Drafts[key] = Drafts[key] with { Message = DraftText.Empty };
                 return;
             }
             if (message.RunningTurn is { } current)
@@ -281,17 +282,16 @@ public partial class Home
                 {
                     throw new InvalidDataException("未能追加。请确认本轮仍在接收指令，最多 16 条，合计 8192 个字符。");
                 }
-                Drafts[key] = "";
+                Drafts[key] = Drafts[key] with { Message = DraftText.Empty };
                 return;
             }
 
             var choice = _providers.SingleOrDefault(p => p.Label == _selected)
                 ?? throw new InvalidDataException("模型已失效，请重新选择。");
+            var submitted = Drafts[key];
             var id = await Desk.StartAsync(new(message.Prompt, _project, choice, message.Editing,
                 ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record, message.Inputs));
-            Drafts.Save(key, DraftAttachments.Empty);
-            if (Drafts[key].Trim() == message.Prompt)
-                Drafts[key] = "";
+            Drafts.Sent(key, submitted);
             if (_leaving.IsCancellationRequested || key != (_project, ConversationId))
                 return;
             if (ConversationId != id)

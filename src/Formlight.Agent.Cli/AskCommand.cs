@@ -57,7 +57,7 @@ public sealed class AskCommand(HttpClient modelHttp)
                 ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
             await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
-            var provider = await providers.ConnectAsync(settings, modelHttp, token, input.Effort);
+            var provider = await providers.ConnectAsync(settings, modelHttp, input.Editing, token, input.Effort);
             var request = new TurnRequest(input.Question, input.Editing, settings.Label, input.Conversation,
                 previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, provider.Model.ReasoningEffort);
             using var run = new AgentRun(home.Store, session, request, provider, timeouts: settings.Timeouts);

@@ -7,10 +7,16 @@ namespace Formlight.Agent.Models;
 /// <summary>Non-secret information shared with UI and script callers.</summary>
 public sealed record ProviderChoice(string Id, string Address, string Model, bool IsDefault, string Storage,
     int MaxInputTokens, int MaxOutputTokens, bool Primary, string? ReasoningEffort, string Efforts, int MaxRequests,
-    TimeLimits Timeouts)
+    int? MaxEditRequests, TimeLimits Timeouts)
 {
     /// <summary>Identify both the deployment and model in history.</summary>
     public string Label => $"{Id} · {Model} · {Address["https://".Length..].TrimEnd('/')}";
+
+    /// <summary>Editing inherits the general limit unless the provider has an explicit override.</summary>
+    public int RequestLimit(bool editing)
+    {
+        return editing ? MaxEditRequests ?? MaxRequests : MaxRequests;
+    }
 
     /// <summary>Omission is different from sending an explicit "none".</summary>
     public string? ResolveEffort(string? selection)
@@ -24,7 +30,15 @@ public sealed record ProviderChoice(string Id, string Address, string Model, boo
 /// <summary>Shared provider settings. Each turn uses a fixed endpoint and its matching credential.</summary>
 public sealed class ProviderCatalog
 {
-    private sealed record Profile(string Protocol, Uri Endpoint, string Model, int MaxRequests = 6,
+    /// <summary>Default request count for an unconfigured provider.</summary>
+    public const int DefaultRequests = 6;
+    /// <summary>Reserve at least one tool batch and one summary.</summary>
+    public const int MinRequestLimit = 2;
+    /// <summary>Bound the number of model calls in one turn, including the summary.</summary>
+    public const int MaxRequestLimit = 32;
+
+    private sealed record Profile(string Protocol, Uri Endpoint, string Model, int MaxRequests = DefaultRequests,
+        int? MaxEditRequests = null,
         int MaxInputTokens = TokenLimits.DefaultInput, int MaxOutputTokens = TokenLimits.MaxOutput,
         string? ReasoningEffort = null, string? ApiKeyFile = null, string? ProtectedKey = null,
         string? Efforts = null, Dictionary<string, ExtraModel>? AdditionalModels = null, TimeLimits? Timeouts = null);
@@ -68,12 +82,13 @@ public sealed class ProviderCatalog
             throw new InvalidDataException("Select a valid defaultProvider.");
         foreach (var (id, profile) in _settings.Providers)
         {
-            if (profile is not { Protocol: "responses", MaxRequests: >= 2 and <= 8 }
+            if (profile is not { Protocol: "responses" }
                 || string.IsNullOrWhiteSpace(profile.ApiKeyFile) == string.IsNullOrWhiteSpace(profile.ProtectedKey))
             {
                 throw new InvalidDataException("Expected a Responses model, valid budgets and exactly one credential source.");
             }
             Validate(id, profile.Endpoint, profile.Model);
+            ValidateRequests(profile.MaxRequests, profile.MaxEditRequests);
             TokenLimits.Validate(profile.MaxInputTokens, profile.MaxOutputTokens);
             profile.Timeouts?.Validate();
             if (profile.AdditionalModels?.ContainsKey(profile.Model) == true)
@@ -155,7 +170,8 @@ public sealed class ProviderCatalog
         {
             return new(id, profile.Endpoint.AbsoluteUri, name, primary && id == _settings.DefaultProvider,
                 profile.ProtectedKey is not null ? "DPAPI" : "file", profile.MaxInputTokens, profile.MaxOutputTokens,
-                primary, effort, Levels(profile.Endpoint, levels, effort), profile.MaxRequests, profile.Timeouts ?? new());
+                primary, effort, Levels(profile.Endpoint, levels, effort), profile.MaxRequests, profile.MaxEditRequests,
+                profile.Timeouts ?? new());
         }
     }
 
@@ -168,7 +184,7 @@ public sealed class ProviderCatalog
 
     /// <summary>Read a fresh credential at admission. Never switch providers on failure.</summary>
     public async Task<(ResponsesModelClient Model, OutputRedactor Redact, int MaxRequests)> ConnectAsync(
-        ProviderChoice selected, HttpClient http, CancellationToken token, string? effort = null)
+        ProviderChoice selected, HttpClient http, bool editing, CancellationToken token, string? effort = null)
     {
         var id = selected.Id;
         Profile profile;
@@ -181,7 +197,7 @@ public sealed class ProviderCatalog
         var key = await _credentials.ReadAsync(id, profile.Endpoint, profile.ApiKeyFile, profile.ProtectedKey, token);
         var client = new ResponsesModelClient(http, profile.Endpoint, key, selected.Model,
             profile.MaxOutputTokens, resolved, profile.MaxInputTokens);
-        return (client, new OutputRedactor(key), profile.MaxRequests);
+        return (client, new OutputRedactor(key), selected.RequestLimit(editing));
     }
 
     /// <summary>Add a provider or rotate its key without changing its endpoint or budgets.</summary>
@@ -237,9 +253,23 @@ public sealed class ProviderCatalog
         Changed?.Invoke();
     }
 
-    /// <summary>Update token and time budgets for future turns without asking for the key again.</summary>
-    public void SetLimits(ProviderChoice expected, int input, int output, TimeLimits timeouts)
+    /// <summary>Validate both mode limits, including the optional edit override.</summary>
+    public static bool ValidRequestLimits(int requests, int? editRequests)
     {
+        return requests is >= MinRequestLimit and <= MaxRequestLimit &&
+            editRequests is null or >= MinRequestLimit and <= MaxRequestLimit;
+    }
+
+    private static void ValidateRequests(int requests, int? editRequests)
+    {
+        if (!ValidRequestLimits(requests, editRequests))
+            throw new InvalidDataException($"每轮模型请求上限须在 {MinRequestLimit} 到 {MaxRequestLimit} 次之间。");
+    }
+
+    /// <summary>Update budgets for future turns without asking for the key again.</summary>
+    public void SetLimits(ProviderChoice expected, int input, int output, TimeLimits timeouts, int requests, int? editRequests)
+    {
+        ValidateRequests(requests, editRequests);
         TokenLimits.Validate(input, output);
         timeouts.Validate();
         lock (_gate)
@@ -247,7 +277,14 @@ public sealed class ProviderCatalog
             var current = RequireCurrent(expected);
             var entries = new Dictionary<string, Profile>(_settings.Providers)
             {
-                [expected.Id] = current with { MaxInputTokens = input, MaxOutputTokens = output, Timeouts = timeouts }
+                [expected.Id] = current with
+                {
+                    MaxInputTokens = input,
+                    MaxOutputTokens = output,
+                    Timeouts = timeouts,
+                    MaxRequests = requests,
+                    MaxEditRequests = editRequests
+                }
             };
             Commit(_settings with { Providers = entries });
         }

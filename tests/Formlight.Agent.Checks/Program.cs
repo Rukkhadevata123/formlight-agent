@@ -44,10 +44,12 @@ if (args is ["--geometry"] or ["--geometry", _])
     await GeometryChecks.RunAsync(args.Length == 2 ? Path.GetFullPath(args[1]) : null, deadline.Token);
     return 0;
 }
-if (args is ["--local"] or ["--folio", _])
+if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
 {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(150));
-    if (args.Length == 1)
+    if (args[0] == "--evaluate")
+        await BudgetEvaluation.RunAsync(deadline.Token);
+    else if (args.Length == 1)
         await LocalChecks.RunAsync(deadline.Token);
     else
         await LocalChecks.FolioAsync(Path.GetFullPath(args[1]), deadline.Token);
@@ -55,7 +57,7 @@ if (args is ["--local"] or ["--folio", _])
 }
 if (args.Length != 0)
 {
-    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--local | --jobs | --long-build | --geometry [BUILD_DIR] | --folio PATH | --minimcp PATH | --minimcp-legacy PATH]");
+    Console.Error.WriteLine("Usage: Formlight.Agent.Checks [--local | --evaluate | --jobs | --long-build | --geometry [BUILD_DIR] | --folio PATH | --minimcp PATH | --minimcp-legacy PATH]");
     return 2;
 }
 

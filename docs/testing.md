@@ -65,6 +65,24 @@ guide.txt:2 — Run the offline checks. File not found: draft.txt. notes.txt:1 �
 Turn Completed (model requests: 2)
 ```
 
+## 对照编辑预算
+
+在 Windows 或 Linux 上运行[预算评估](../tests/Formlight.Agent.Checks/BudgetEvaluation.cs)。它也随 `--local` 运行，两者选一个即可。模型端点使用预设的 Responses 事件，SDK、工作区、补丁和 Bash 都在本机实际运行，无需模型密钥。
+
+```sh
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --evaluate
+```
+
+每个样本从同一份 `status.txt` 开始。固定动作依次为预演、提交、用 Bash 检查内容、回答。表中 `requests` 统计模拟端点实际收到的请求，`written` 根据磁盘内容判断，`verified` 还要求验证命令退出码为零。
+
+| 编辑上限 | 实际请求 | 已写入 | 已验证 |
+| --- | --- | --- | --- |
+| 2 | 2 | 否 | 否 |
+| 3 | 3 | 是 | 否 |
+| 4、6、8、12 | 4 | 是 | 是 |
+
+Web 另在首次请求途中修改配置，验证正在运行的编辑仍以 9 次为限，下轮问答采用新上限 4 次。这些数字只用于复现预算边界。评估真实任务还应固定仓库快照、模型、问题和验收命令，另行记录实际通过率与费用。
+
 ## 在两个真实工作区回放
 
 在 Linux x64 的 Bash 或 Windows x64 的 Git Bash 中运行。需要 Git、Bash 和 .NET 11 SDK，Linux 还需要 `setsid`。

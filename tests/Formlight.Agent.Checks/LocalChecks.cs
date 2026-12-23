@@ -15,6 +15,7 @@ internal static class LocalChecks
         await DeskChecks.SubscriptionAsync(token);
         await EditingChecks.InterleaveAsync(token);
         await EditingChecks.CliAsync(token);
+        await BudgetEvaluation.RunAsync(token);
         using var files = new WorkspaceFixture();
         await files.PrepareAsync(token);
         var catalog = await files.CatalogAsync(token);

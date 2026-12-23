@@ -164,7 +164,10 @@ nav > small { display: block; margin: 1rem .9rem; }
 .panel footer { justify-content: flex-end; margin-top: 1.25rem; }
 .panel .primary { padding-inline: 1.2rem; }
 .limit .defaults { margin-right: auto; }
-.time-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 12px; }
+.limit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 0 12px; }
+.limit-fields label { min-width: 0; margin: .65rem 0 .4rem; }
+.limit > small { display: block; overflow-wrap: anywhere; }
+.limit h3 { font-size: .95rem; }
 .gate { display: grid; place-items: center; min-height: 100dvh; padding: 18px; }
 .gate form { width: min(420px, 100%); }
 .gate .coast { margin-block: 1.5rem 1rem; }

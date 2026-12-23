@@ -319,10 +319,25 @@ document.querySelector('.panel form').requestSubmit()
     $null = Invoke-Page $a "document.querySelector('.budget').click()"
     Wait-PageState $a "!!document.querySelector('.limit input')"
     Wait-PageState $a "document.querySelector('[name=turn-seconds]').value==='1800' && document.querySelector('[name=request-seconds]').value==='600' && document.querySelector('[name=idle-seconds]').value==='180'"
+    Wait-PageState $a "document.querySelector('[name=max-requests]').value==='6' && !document.querySelector('[name=max-edit-requests]').value"
+    $null = Invoke-Page $a @'
+function setRequests(field, value) {
+    const input = document.querySelector('[name=' + field + ']');
+    input.value = value;
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+}
+setRequests('max-requests', 5);
+setRequests('max-edit-requests', 2);
+'@
+    Wait-PageState $a "document.querySelector('.request-hint').innerText.includes('只能预演')"
+    $null = Invoke-Page $a "setRequests('max-edit-requests', 12)"
+    Wait-PageState $a "document.querySelector('.request-hint').innerText.includes('问答最多 4 批工具，编辑最多 11 批')"
     Save-View $a 'time-limits'
     $null = Invoke-Page $a "var idle=document.querySelector('[name=idle-seconds]');idle.value=240;idle.dispatchEvent(new Event('change',{bubbles:true}))"
     $null = Invoke-Page $a "var limit=document.querySelector('.limit input[name=output-tokens]');limit.value=4096;limit.dispatchEvent(new Event('change',{bubbles:true}));limit.form.requestSubmit()"
     Wait-PageState $a "document.querySelector('.budget').innerText.includes('4096')"
+    $changed = dotnet $cli providers --settings $config | ConvertFrom-Json
+    if ($changed.maxRequests -ne 5 -or $changed.maxEditRequests -ne 12) { throw 'CLI did not pick up the Web request limits' }
     $null = Invoke-Page $a "document.querySelector('.panel header button').click()"
     Wait-PageState $a "!document.querySelector('.panel')"
     # Verify that a paste beyond the old limits survives Blazor transport and the input budget.
@@ -389,6 +404,7 @@ document.querySelector('.panel form').requestSubmit()
     $null = Invoke-Page $a "document.querySelector('.budget').click()"
     Wait-PageState $a "!!document.querySelector('.limit .defaults')"
     Wait-PageState $a "document.querySelector('[name=idle-seconds]').value==='240'"
+    Wait-PageState $a "document.querySelector('[name=max-requests]').value==='5' && document.querySelector('[name=max-edit-requests]').value==='12'"
     $null = Invoke-Page $a "document.querySelector('.limit .defaults').click()"
     Wait-PageState $a "document.querySelector('[name=output-tokens]')?.value==='128000'"
     $null = Invoke-Page $a "document.querySelector('.limit').requestSubmit()"
@@ -397,6 +413,8 @@ document.querySelector('.panel form').requestSubmit()
     Wait-PageState $a "!document.querySelector('.panel')"
     $saved = dotnet $cli providers --settings $config | ConvertFrom-Json
     if ($saved.maxInputTokens -ne 272000 -or $saved.maxOutputTokens -ne 128000 -or $saved.timeouts.idleSeconds -ne 180) { throw 'Budget mismatch' }
+    if ($saved.maxRequests -ne 6 -or $null -ne $saved.maxEditRequests) { throw 'Default request limits were not restored' }
+    'PASS per-mode budgets, preview-only warning, CLI parity and reset to shared limits'
     'PASS long paste and restore shared 272000 / 128000 token defaults'
     $wheel.deltaY = 180
     $null = Invoke-BrowserCommand $a Input.dispatchMouseEvent $wheel

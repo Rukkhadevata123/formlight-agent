@@ -17,21 +17,32 @@ internal static class ProviderChecks
         catalog.Save("first", "https://provider.invalid/api", "one", "first-secret", false, true);
         catalog.Save("second", "https://api.openai.com/v1", "two", "other-secret", false, true);
         var other = catalog.Choices().Single(p => p.Id == "second");
-        Expect(other is { MaxInputTokens: 272_000, MaxOutputTokens: 128_000 }, "Wrong default budget.");
+        Expect(other is { MaxInputTokens: 272_000, MaxOutputTokens: 128_000, MaxRequests: 6, MaxEditRequests: null }
+            && other.RequestLimit(true) == 6, "Wrong default budget.");
         foreach (var (input, output) in new[] { (0, 1), (1, 0), (1, 128_001), (272_001, 128_000), (int.MaxValue, 1) })
         {
             try
             {
-                catalog.SetLimits(other, input, output, other.Timeouts);
+                catalog.SetLimits(other, input, output, other.Timeouts, other.MaxRequests, other.MaxEditRequests);
                 throw new InvalidOperationException("Invalid provider budget was accepted.");
+            }
+            catch (InvalidDataException) { }
+        }
+        foreach (var (general, edit) in new[] { (1, 6), (33, 6), (6, 1), (6, 33) })
+        {
+            try
+            {
+                catalog.SetLimits(other, other.MaxInputTokens, other.MaxOutputTokens, other.Timeouts, general, edit);
+                throw new InvalidOperationException("Invalid request count was accepted.");
             }
             catch (InvalidDataException) { }
         }
         // A CLI listing may still be reading the previous version while a Web tab saves new limits.
         using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-            catalog.SetLimits(other, 180_000, 32_000, new(1200, 420, 90));
-        Expect(new ProviderCatalog(path).Choices().Single(p => p.Id == "second").Timeouts == new Core.TimeLimits(1200, 420, 90),
-            "Per-provider time limits were not saved.");
+            catalog.SetLimits(other, 180_000, 32_000, new(1200, 420, 90), 9, 32);
+        var saved = new ProviderCatalog(path).Choices().Single(p => p.Id == "second");
+        Expect(saved.Timeouts == new Core.TimeLimits(1200, 420, 90) &&
+            saved.RequestLimit(false) == 9 && saved.RequestLimit(true) == 32, "Per-provider limits were not saved.");
         other = catalog.Choices().Single(p => p.Id == "second");
         catalog.Update(other, false);
         catalog.Save("second", other.Address, other.Model, "new-secret", true, true);
@@ -67,6 +78,8 @@ internal static class ProviderChecks
             var exit = await cli.RunAsync(["ask", "--root", files.First, "--settings", path, .. select, "Read guide"],
                 output, trace, CancellationToken.None);
             Expect(exit == 0 && stub.Requests.Count == 2, $"Model failed: {trace}");
+            Expect(trace.ToString().Contains($"Request limit {(second ? 9 : 6)}", StringComparison.Ordinal),
+                "Ask must use the general request budget even after credential rotation.");
             var body = stub.Requests[1];
             var input = body.GetProperty("input");
             Expect(body.GetProperty("max_output_tokens").GetInt32() == (second ? 32_000 : 128_000) &&

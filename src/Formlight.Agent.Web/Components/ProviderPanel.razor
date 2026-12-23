@@ -11,7 +11,7 @@
             @if (item.IsDefault) { <small class="accent">默认</small> }
             else { <button @onclick="() => Update(item, false)">设为默认</button> }
             <button class="manage-models" @onclick="() => _models = _models == item.Id ? null : item.Id">模型与思考</button>
-            <button class="budget" title="调整用量和时限" @onclick="() => EditLimit(item)">输入 @item.MaxInputTokens · 输出 @item.MaxOutputTokens · 时限</button>
+            <button class="budget" title="调整请求次数、用量和时限" @onclick="() => EditLimit(item)">输入 @item.MaxInputTokens · 输出 @item.MaxOutputTokens · 预算</button>
             <button @onclick="() => Rotate(item)">换密钥</button>
             <button class="danger" @onclick="() => Update(item, true)">@(_deleting == item.Id ? "确认删除" : "删除")</button>
         </div>
@@ -22,14 +22,30 @@
         @if (_limitFor?.Id == item.Id)
         {
             <form class="limit" @onsubmit="SaveLimit" @onsubmit:preventDefault>
-                <label>输入上限（本地估算）
-                    <input type="number" name="input-tokens" min="1" max="@(TokenLimits.ContextWindow - 1)" required @bind="_input" />
-                </label>
-                <label>输出上限（含推理）
-                    <input type="number" name="output-tokens" min="1" max="@TokenLimits.MaxOutput" required @bind="_output" />
-                </label>
+                <h3>每轮模型请求</h3>
+                <div class="limit-fields">
+                    <label>通用上限（次）
+                        <input type="number" name="max-requests" min="@ProviderCatalog.MinRequestLimit" max="@ProviderCatalog.MaxRequestLimit"
+                               required @bind="_requests" @bind:event="oninput" />
+                    </label>
+                    <label>编辑上限（可选）
+                        <input type="number" name="max-edit-requests" min="@ProviderCatalog.MinRequestLimit" max="@ProviderCatalog.MaxRequestLimit"
+                               placeholder="沿用通用上限" @bind="_editRequests" @bind:event="oninput" />
+                    </label>
+                </div>
+                <small class="request-hint">@RequestHint</small>
+                <h3>单次请求</h3>
+                <div class="limit-fields">
+                    <label>输入上限（本地估算）
+                        <input type="number" name="input-tokens" min="1" max="@(TokenLimits.ContextWindow - 1)" required @bind="_input" />
+                    </label>
+                    <label>输出上限（含推理）
+                        <input type="number" name="output-tokens" min="1" max="@TokenLimits.MaxOutput" required @bind="_output" />
+                    </label>
+                </div>
                 <small>单次合计 @((long)_input + _output) / @TokenLimits.ContextWindow token。</small>
-                <div class="time-limits">
+                <h3>时间限制</h3>
+                <div class="limit-fields">
                     <label>整轮（秒）<input type="number" name="turn-seconds" min="1" max="86400" required @bind="_turnSeconds" /></label>
                     <label>单次请求（秒）<input type="number" name="request-seconds" min="1" max="86400" required @bind="_requestSeconds" /></label>
                     <label>等待输出（秒）<input type="number" name="idle-seconds" min="1" max="86400" required @bind="_idleSeconds" /></label>
@@ -77,13 +93,33 @@
 
     private ProviderChoice? _limitFor;
     private int _input, _output;
+    private int _requests;
+    private int? _editRequests;
     private int _turnSeconds, _requestSeconds, _idleSeconds;
+
+    private string RequestHint
+    {
+        get
+        {
+            var edit = _editRequests ?? _requests;
+            if (!ProviderCatalog.ValidRequestLimits(_requests, _editRequests))
+                return $"每轮可选 {ProviderCatalog.MinRequestLimit} 到 {ProviderCatalog.MaxRequestLimit} 次。";
+            return $"末次请求留给总结。问答最多 {_requests - 1} 批工具，编辑最多 {edit - 1} 批。" + (edit switch
+            {
+                2 => "补丁只能预演，无法提交。",
+                3 => "预演和提交后没有独立的验证批次。",
+                _ => "提高上限可能增加费用。"
+            });
+        }
+    }
 
     private void EditLimit(ProviderChoice item)
     {
         _limitFor = item;
         _input = item.MaxInputTokens;
         _output = item.MaxOutputTokens;
+        _requests = item.MaxRequests;
+        _editRequests = item.MaxEditRequests;
         (_turnSeconds, _requestSeconds, _idleSeconds) = item.Timeouts;
         _error = null;
     }
@@ -92,6 +128,8 @@
     {
         _input = TokenLimits.DefaultInput;
         _output = TokenLimits.MaxOutput;
+        _requests = ProviderCatalog.DefaultRequests;
+        _editRequests = null;
         (_turnSeconds, _requestSeconds, _idleSeconds) = new TimeLimits();
         _error = null;
     }
@@ -100,7 +138,8 @@
     {
         try
         {
-            Desk.Providers.SetLimits(_limitFor!, _input, _output, new(_turnSeconds, _requestSeconds, _idleSeconds));
+            Desk.Providers.SetLimits(_limitFor!, _input, _output, new(_turnSeconds, _requestSeconds, _idleSeconds),
+                _requests, _editRequests);
             _limitFor = null;
             _error = null;
         }

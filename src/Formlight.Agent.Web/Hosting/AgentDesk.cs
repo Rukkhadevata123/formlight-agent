@@ -235,7 +235,7 @@ internal sealed class AgentDesk : IAsyncDisposable
             {
                 throw new InvalidDataException("工作区已移除、失效或分支已改变，请重新选择。");
             }
-            var provider = await Providers.ConnectAsync(input.Provider, _http, token, input.Effort);
+            var provider = await Providers.ConnectAsync(input.Provider, _http, input.Editing, token, input.Effort);
             var lease = await workspace.Slot.AcquireAsync(token);
             IWorkspaceSession? session = null;
             AgentRun? agent = null;

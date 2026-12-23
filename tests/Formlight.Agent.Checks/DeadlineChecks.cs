@@ -16,7 +16,8 @@ internal static class DeadlineChecks
         var path = Path.Combine(files.Home, "settings.json");
         var options = await ConfigureAsync(path, default, "--root", files.First);
         var original = options.Providers.Choices().Single();
-        options.Providers.SetLimits(original, original.MaxInputTokens, original.MaxOutputTokens, new(30, 20, 1));
+        options.Providers.SetLimits(original, original.MaxInputTokens, original.MaxOutputTokens, new(30, 20, 1),
+            original.MaxRequests, original.MaxEditRequests);
         var configured = options.Providers.Choices().Single();
         static ResponseFixture Stall()
         {

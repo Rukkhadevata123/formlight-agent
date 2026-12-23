@@ -84,17 +84,11 @@ internal sealed class ResponsesInput
             StreamingEnabled = true,
             StoredOutputEnabled = false,
             MaxOutputTokenCount = plan is null ? outputLimit : policy.SummaryTokens,
-            Instructions = request.Aside ? AgentInstructions.Aside : plan is not null ? CompactionPlan.Instructions :
-                request.Reviewing ? AgentInstructions.Review : AgentInstructions.Fixed(editing, request.Tools.Any(t => t.Name == "start_job"), summary,
-                    request.Tools.Any(t => t.Name == "read_output"))
+            Instructions = plan is null ? AgentInstructions.Fixed(request, editing) : CompactionPlan.Instructions
         };
-        if (plan is null && request.Tools.Any(t => t.Name == "web_search"))
-            Options.Instructions += "\n" + AgentInstructions.Web;
         var customSummary = plan is not null && policy.CompactPrompt is not null;
         if (customSummary)
             Options.Instructions += "\nAdditional summary preferences:\n" + policy.CompactPrompt!.Replace(key, "[redacted]", StringComparison.Ordinal);
-        if (plan is null && !request.Guidance.IsEmpty)
-            Options.Instructions += "\n" + AgentInstructions.Conventions;
         if (owner.ReasoningEffort is { } effort)
             Options.ReasoningOptions = new() { ReasoningEffortLevel = new ResponseReasoningEffortLevel(effort) };
 
@@ -244,7 +238,14 @@ internal sealed class ResponsesInput
         {
             foreach (var item in request.Guidance)
             {
-                var message = ResponseItem.CreateUserMessageItem($"{item.Origin}:\n{item.Text}");
+                // The diagnostic origin uses scope/file notation. Do not suggest a path the model can open.
+                var label = item.Origin switch
+                {
+                    "global/AGENTS.md" => "Global conventions",
+                    "project/AGENTS.md" => "Project conventions",
+                    _ => item.Origin
+                };
+                var message = ResponseItem.CreateUserMessageItem($"{label}:\n{item.Text}");
                 _items.Add(new(message, InputSource.Project, item.Note, item.Origin));
             }
         }
@@ -306,7 +307,9 @@ internal sealed class ResponsesInput
                 e.Call.Name is "apply_patch" or "commit_patch" && e.Result.Status != ToolStatus.Skipped);
             if (last is { Call.Name: "apply_patch", Result: { Status: ToolStatus.Completed, OutputId: { } id } })
             {
-                var preview = $"Latest preview only, not written. callId={id}. Use read_output with field diff to check missing ranges.";
+                var preview = $"Latest preview only, not written. callId={id}.";
+                if (request.RemainingRequests > 0)
+                    preview += " Use read_output with field diff to check missing ranges.";
                 _items.Add(new(ResponseItem.CreateUserMessageItem(preview), InputSource.Evidence));
             }
         }

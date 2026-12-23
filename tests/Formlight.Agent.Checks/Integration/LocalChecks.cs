@@ -95,10 +95,12 @@ internal static class LocalChecks
         await using var host = new LocalWorkspaceHost(catalog);
         await using var session = await host.OpenAsync("folio", "main", cancellationToken: token);
         const string question = "在 formlight-folio 里，站点发布中断后，如果用户替换了输出文件，哪个测试覆盖这件事？重试会把用户的修改覆盖掉吗？";
-        const string answer = "publication_restart_conflict 注册在 tests/site/publication/CMakeLists.txt:21。" +
+        const string answer = "tests/site/publication/CMakeLists.txt:21 注册 publication_restart_conflict，" +
+            "第 29 行在非 Windows 平台注册 publication_restart_link_conflict。" +
             "publication_restart.cpp:75–89 的 replace_and_retry 验证重试报告 occupied，保留用户文件。";
         var model = new RecordingModel([
             .. Call("registration", """{"command":"grep -n publication_restart_conflict tests/site/publication/CMakeLists.txt"}""", "bash"),
+            .. Call("variants", """{"directory":"tests/site/publication","glob":"CMakeLists.txt","query":"replace_and_retry","context_lines":3}""", "search_text"),
             new ResponseCompleted()
         ], [
             .. Call("assertions", """{"path":"tests/site/publication/publication_restart.cpp","start_line":75,"end_line":89}"""),
@@ -109,12 +111,18 @@ internal static class LocalChecks
         var evidence = model.Requests[^1].History.SelectMany(s => s.Exchanges)
             .Select(e => JsonElement.Parse(e.Result.Content).GetProperty("data")).ToArray();
         var registration = evidence[0].GetProperty("stdout").GetString()!;
-        var assertions = evidence[1].GetProperty("content").GetString()!;
+        var variants = evidence[1].GetProperty("content").GetString()!;
+        var assertions = evidence[2].GetProperty("content").GetString()!;
+        Expect(variants.Contains("CMakeLists.txt:21 ", StringComparison.Ordinal) &&
+            variants.Contains("interrupt_retire verify_retire replace_and_retry", StringComparison.Ordinal) &&
+            variants.Contains("CMakeLists.txt:29 ", StringComparison.Ordinal) && variants.Contains("if(NOT WIN32)", StringComparison.Ordinal) &&
+            variants.Contains("publication_restart_link_conflict setup_renames interrupt_link verify_link replace_and_retry", StringComparison.Ordinal),
+            "Missing platform-specific restart paths or incorrect source lines.");
         Expect(evidence[0].GetProperty("exitCode").GetInt32() == 0 &&
             registration.StartsWith("21:add_restart_test(publication_restart_conflict ", StringComparison.Ordinal) &&
             registration.Contains("replace_and_retry", StringComparison.Ordinal) &&
             new[] { "void replace_and_retry()", "occupied", "user replacement", "new-z.html", "keep.html", "latest.html",
                 "!fs::exists(pending)" }.All(s => assertions.Contains(s, StringComparison.Ordinal)), "Missing Folio source evidence.");
-        Console.WriteLine($"PASS local scripted Folio replay (bash + read_file): {answer}");
+        Console.WriteLine($"PASS local scripted Folio replay (bash + search_text + read_file): {answer}");
     }
 }

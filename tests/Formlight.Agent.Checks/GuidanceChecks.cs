@@ -92,7 +92,7 @@ internal static class GuidanceChecks
         var requests = service.Requests.Select(r => r.GetRawText()).ToArray();
         Expect(requests.Length == 4 && requests.All(r => r.Contains("global-test-rule", StringComparison.Ordinal) &&
             r.Contains("first-ninja", StringComparison.Ordinal) && r.Contains("inspect ninja builds", StringComparison.Ordinal) &&
-            r.Contains("global/review", StringComparison.Ordinal) && !r.Contains("SHADOWED", StringComparison.Ordinal) &&
+            r.Contains("review (global)", StringComparison.Ordinal) && !r.Contains("SHADOWED", StringComparison.Ordinal) &&
             !r.Contains("NEVER-", StringComparison.Ordinal) && !r.Contains("reloaded-ninja", StringComparison.Ordinal) &&
             !r.Contains("SECOND-", StringComparison.Ordinal) &&
             !r.Contains("dummy-fixture", StringComparison.Ordinal)), "Wrong, changed or unselected guidance.");
@@ -103,6 +103,12 @@ internal static class GuidanceChecks
             !requests[2].Contains("GLOBAL-BODY", StringComparison.Ordinal) &&
             requests[3].Contains("GLOBAL-BODY", StringComparison.Ordinal), "Wrong disclosure boundary.");
         var initial = service.Requests[0];
+        var prefix = initial.GetProperty("input").EnumerateArray().SkipLast(1).Select(i => i.GetRawText()).ToArray();
+        Expect(prefix.Any(item => item.Contains("build (project)", StringComparison.Ordinal)) &&
+            !prefix.Any(item => item.Contains("project/", StringComparison.Ordinal) || item.Contains("global/", StringComparison.Ordinal)),
+            "Rule or skill labels look like workspace paths.");
+        Expect(service.Requests.Skip(1).All(r => r.GetProperty("input").EnumerateArray().Take(prefix.Length)
+            .Select(i => i.GetRawText()).SequenceEqual(prefix)), "Guidance or task prefix changed after a skill read.");
         Expect(initial.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
             .SequenceEqual([.. WorkspaceFixture.AskTools, "read_skill"]) &&
             initial.GetProperty("input")[1].GetProperty("role").ValueEquals("user") &&
@@ -186,7 +192,7 @@ internal static class GuidanceChecks
             ToolStream("nested", "read_skill", """{"name":"build","file":"nested/SKILL.md"}"""),
             ToolStream("other", "read_skill", """{"name":"nested","file":"private.md"}"""), Answer("Done."));
         var (turn, _) = await Ask(settings, files.First, service, token);
-        Expect(service.Requests[0].GetRawText().Contains("global/lazy", StringComparison.Ordinal) &&
+        Expect(service.Requests[0].GetRawText().Contains("lazy (global)", StringComparison.Ordinal) &&
             !service.Requests[0].GetRawText().Contains("DO-NOT-LOAD", StringComparison.Ordinal),
             "A malformed unselected body affected front matter discovery.");
         Expect(turn.Result.Steps[0].Exchanges.Single().Result.Status == ToolStatus.Failed &&

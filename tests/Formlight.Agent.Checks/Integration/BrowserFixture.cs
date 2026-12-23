@@ -132,7 +132,7 @@ internal static class BrowserFixture
         if (input.GetRawText().Contains("skill-check", StringComparison.Ordinal))
         {
             var wire = input.GetRawText();
-            Expect(wire.Contains("project/inspect", StringComparison.Ordinal) &&
+            Expect(wire.Contains("inspect (project)", StringComparison.Ordinal) &&
                 wire.Contains("global-rule", StringComparison.Ordinal), "Missing skill index or global guidance.");
             return wire.Contains("inspect-entry", StringComparison.Ordinal)
                 ? Answer("已按项目技能核对入口。")

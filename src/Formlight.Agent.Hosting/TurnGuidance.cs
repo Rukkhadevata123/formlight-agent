@@ -123,8 +123,9 @@ internal sealed class TurnGuidance(ProviderCatalog providers, IWorkspaceSession 
             var description = policy.OmitSkillDescriptions ? "" :
                 InputTokenEstimate.Prefix(skill.Description, policy.SkillDescriptionTokens, token);
             var clipped = !policy.OmitSkillDescriptions && description.Length < skill.Description.Length;
-            var line = policy.OmitSkillDescriptions ? $"{skill.Scope}/{skill.Name}\n" :
-                $"{skill.Scope}/{skill.Name} — {description}{(clipped ? "…" : "")}\n";
+            // Keep the exact read_skill argument first. A scope/name label looks like a path.
+            var detail = policy.OmitSkillDescriptions ? "" : $" — {description}{(clipped ? "…" : "")}";
+            var line = $"{skill.Name} ({skill.Scope}){detail}\n";
             var cost = InputTokenEstimate.CountText(line, remaining, token);
             if (cost > remaining)
                 continue;

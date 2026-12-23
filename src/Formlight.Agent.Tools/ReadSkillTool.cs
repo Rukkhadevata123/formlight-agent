@@ -17,9 +17,9 @@ public static partial class WorkspaceTools
     {
         public ToolDefinition Definition { get; } = new("read_skill",
             """
-            Read a matching skill by name without the scope prefix, e.g. name="build" for project/build.
-            Default file is SKILL.md. After reading it, request a referenced .md or .txt file
-            relative to the same skill folder, e.g. references/build.md. No scripts are run.
+            Copy the bare name from the skill index. For build (project), use {"name":"build"}.
+            Read SKILL.md first (default). In a later batch, set file to a referenced .md or .txt
+            relative to that skill, e.g. references/build.md. No scripts are run.
             """, Schema<SkillQuery>());
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)

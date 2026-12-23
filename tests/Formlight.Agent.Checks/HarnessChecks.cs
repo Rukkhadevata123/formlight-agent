@@ -115,6 +115,9 @@ internal static class HarnessChecks
             service.Requests.Count == 3 && !service.Requests[2].TryGetProperty("tools", out _) &&
             service.Requests.All(r => !r.GetRawText().Contains("SAMPLE-TASK", StringComparison.Ordinal) &&
                 !r.GetRawText().Contains("END-RULE", StringComparison.Ordinal)), "Policy drift during execution.");
+        Expect(service.Requests[0].GetProperty("input").GetRawText().Contains("sample (project)", StringComparison.Ordinal) &&
+            !service.Requests[2].GetProperty("instructions").GetString()!.Contains("read_skill", StringComparison.Ordinal),
+            "Hidden descriptions lost the skill name, or the final request still prompted a skill lookup.");
         var ordinary = JsonElement.Parse(LastOutput(service.Requests[1].GetProperty("input")));
         Expect(ordinary.GetProperty("contextTruncated").GetBoolean(), "Item limit was ignored.");
 

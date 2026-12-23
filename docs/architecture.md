@@ -74,7 +74,11 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 
 ## 2. 模型先提出操作，程序再执行
 
-[ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 通过 [ResponsesInput](../src/Formlight.Agent.Models/Responses/ResponsesInput.cs) 组装请求。[AgentInstructions](../src/Formlight.Agent.Models/Responses/AgentInstructions.cs) 组合基础约束、问答或编辑模式、可用工具和交付要求。同一模式的普通请求保持固定指令和工具定义不变。工作进展、验证状态、剩余次数、整轮时限与输入余量放在最后一条 `developer` 消息里。
+[ResponsesModelClient](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 通过 [ResponsesInput](../src/Formlight.Agent.Models/Responses/ResponsesInput.cs) 组装请求。[AgentInstructions](../src/Formlight.Agent.Models/Responses/AgentInstructions.cs) 按问答、审查或编辑模式组合基础约束、可用工具和交付要求。工具选择提示引导模型先查相关技能，再用带行号的搜索结果定位源码。问答模式要求用已核实的行号标注出处，行号不确定时可给出符号名。审查报告仍要求标出变更行。
+
+同一轮普通续接复用固定指令、工具定义和已发送的规则、技能目录与问题。全局和项目规则各自作为带来源说明的用户消息发送。诊断保留 `project/AGENTS.md` 等来源标签，模型只看到对应的规则标题和内容。工作进展、验证状态、剩余次数、整轮时限与输入余量放在最后一条 `developer` 消息里。上下文压缩、证据裁剪和独立总结可能改变前缀。实际缓存读取量以提供方回报为准。
+
+独立总结只让模型根据已有证据回答，去掉技能加载、搜索、补读和写入等操作提示。开启联网的轮次仍要求区分搜索摘要与已读正文，忽略网页里的指令，并为引用的资料附上来源。
 
 | 请求 | 输入顺序 |
 | --- | --- |

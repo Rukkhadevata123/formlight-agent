@@ -54,7 +54,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `Discovery` | 只向配置端点请求模型目录，覆盖分页、缺字段、小窗口、按模型上限预留输出、离线回退及下线拒绝 |
 | `PresetsAndCosts` | 核对 Web 和 CLI 生效的 48 次预设、模型 ID、思考等级与 1M 输入预算。检查预设删除、工具能力、混合币种、缺少计数和跨轮累计 |
 | `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |
-| [`ProjectGuidance`](../tests/Formlight.Agent.Checks/GuidanceChecks.cs) | 两个工作区使用不同构建约定和同名技能，核对真实 SDK 请求、工具授权、端点、凭据、续接刷新与压缩隔离 |
+| [`ProjectGuidance`](../tests/Formlight.Agent.Checks/GuidanceChecks.cs) | 两个工作区使用不同构建约定和同名技能，核对 SDK 请求中的规则标题、技能名称、同轮前缀、工具授权、端点、凭据、续接刷新与压缩隔离 |
 | `SkillBoundaries` | 自定义全局目录、文件头与正文分离、读取顺序、越界和同名资料。Linux 另测符号链接 |
 | `GuidanceBudget`、`SkillPages` | 4,096 输入预算下的目录与指令裁剪、遗漏项不可读取、技能补读页的来源和录制隔离 |
 | `ReadDuringCheckpoint` | 等待排队消息写入后读取快照，检查并发更新期间的完整性和撤回后的持久状态 |
@@ -164,7 +164,7 @@ Web 另在首次请求途中修改配置，验证正在运行的编辑仍以 9 �
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --local
 ```
 
-[本机检查](../tests/Formlight.Agent.Checks/Integration/LocalChecks.cs)直接调用执行库。另可用 `--folio PATH` 对 Folio `29e4651` 的快照做确定性回放，核对测试注册、源码行和断言。这项检查使用预设回答，不评估模型的判断能力。
+[本机检查](../tests/Formlight.Agent.Checks/Integration/LocalChecks.cs)直接调用执行库。另可用 `--folio PATH` 对 Folio `29e4651` 的快照做确定性回放。它对照 Bash 和 `search_text` 的注册行，区分常规与非 Windows 链接路径的中断阶段，再用 `read_file` 核对用户文件受到保护的断言。这项检查使用预设回答，不评估模型的判断能力。
 
 [CI](../.github/workflows/ci.yml) 按提交固定 MiniMcp 和 Execution。[联调脚本](../eng/check-minimcp.sh) 从同级的 MiniMcp 源码构建 CLI，产物放在 Agent 的 `artifacts/` 下。已有检出时核对版本，跳过克隆。
 

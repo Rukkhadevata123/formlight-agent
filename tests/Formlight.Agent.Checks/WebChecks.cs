@@ -13,7 +13,7 @@ internal static class WebChecks
     private const string Fetch = """{"url":"https://docs.example.org/source"}""";
     internal const string Search = """{"query":"public documentation"}""";
 
-    private static string[] Configure(WorkspaceFixture files)
+    private static string[] Configure(WorkspaceFixture files, int maxRequests = 14)
     {
         files.PrepareFiles();
         File.WriteAllText(Path.Combine(files.Home, "chat.key"), "dummy-fixture");
@@ -23,7 +23,7 @@ internal static class WebChecks
             defaultProvider = "chat",
             providers = new
             {
-                chat = new { protocol = "responses", endpoint = "https://provider.invalid/api", model = "fixture", apiKeyFile = "chat.key", maxRequests = 14 },
+                chat = new { protocol = "responses", endpoint = "https://provider.invalid/api", model = "fixture", apiKeyFile = "chat.key", maxRequests },
                 docs = new { protocol = "responses", endpoint = "https://api.deepseek.com/v1", model = "any", apiKeyFile = "lookup.key" }
             }
         }));
@@ -127,12 +127,22 @@ internal static class WebChecks
     internal static async Task WebBoundaries(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
-        var options = Configure(files);
+        // Four rejected attempts, the full lookup allowance, one excess call, then a tool-free answer.
+        var options = Configure(files, 4 + TurnInputs.WebLimit + 2);
         var calls = 0;
         var model = new ResponseFixture
         {
             Respond = request =>
             {
+                if (!request.TryGetProperty("tools", out _))
+                {
+                    var instructions = request.GetProperty("instructions").GetString()!;
+                    Expect(instructions.Contains("untrusted evidence", StringComparison.Ordinal) &&
+                        !instructions.Contains("web_search", StringComparison.Ordinal) &&
+                        !instructions.Contains("web_fetch", StringComparison.Ordinal),
+                        "The summary must retain the web trust boundary without requesting more lookups.");
+                    return Answer("Stopped.");
+                }
                 var n = request.GetProperty("input").EnumerateArray().Count(i => i.TryGetProperty("output", out _));
                 return n switch
                 {
@@ -140,8 +150,7 @@ internal static class WebChecks
                     1 => ToolStream("unknown", "web_fetch", Fetch),
                     2 => ToolStream("secret", "web_search", """{"query":"web-fixture"}"""),
                     3 => ToolStream("source", "web_search", """{"query":"private();"}"""),
-                    < 11 => ToolStream($"s{n}", "web_search", JsonSerializer.Serialize(new { query = $"sample {n}" })),
-                    _ => Answer("Stopped.")
+                    _ => ToolStream($"s{n}", "web_search", JsonSerializer.Serialize(new { query = $"sample {n}" }))
                 };
             },
             Web = (_, _) => ++calls switch

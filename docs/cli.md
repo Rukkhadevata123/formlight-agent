@@ -61,6 +61,28 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 
 如果上一轮存在待核实的操作，先检查历史和磁盘。确认结果后才能使用 `--resume CONVERSATION_ID --reviewed TURN_ID`，在新问题里说明核实结果。程序保留旧记录，只执行新指令。
 
+## 追问、引用、分叉和记忆
+
+以下示例中的 `ID` 是 `history` 返回的对话 ID，轮次用从 1 开始的 `sequence`。第一条命令可在 Web 正在构建时执行。追问从本机历史取最近三轮的有限文字，跳过工作区和工具，单独报告费用。省略 `--resume ID` 可直接提独立问题。
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --resume ID "/btw 这里的异步取消如何生效？"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --quote ID:2:answer:1-80 "解释这段回答。"
+```
+
+`--quote` 可在普通 `ask` 和 `edit` 中重复使用，最多 3 次。将 `answer` 换成 `prompt` 可引用该轮问题。最后两个数字是换行统一为 LF 后的 UTF-16 字符位置，从 1 开始且包含结束位置。省略 `:1-80` 表示全文，超过 4,096 个单元时请指定范围。仅选择其他对话中已完成的问答。
+
+以下本机操作不请求模型，也不修改项目。使用自定义配置时把 `--settings PATH` 放在命令末尾。
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- fork ID 2
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- remember ID 2 conversation "示例使用 PowerShell。"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- memories ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- forget ID NOTE_ID
+```
+
+`fork` 输出新对话 ID，按正常方式在同一工作区续接。历史中的 `inherited` 记录来源和继承的回答。`remember` 输出记忆 ID，范围用 `conversation` 或 `workspace`。`memories` 返回在该对话可用的条目。`forget` 的第一个参数用来源对话 ID，第二个参数用记忆 ID。范围、预算和删除规则见[手动保存记忆](usage.md#手动保存记忆)。
+
 ## 录制一轮并离线回放
 
 仅在适合本机留存片段的任务中给 `ask` 或 `edit` 加上 `--record`。第一条会请求真实模型。将标准错误中的对话和轮次 ID 填入后两条命令。使用自定义配置时，三条都要指定同一路径。

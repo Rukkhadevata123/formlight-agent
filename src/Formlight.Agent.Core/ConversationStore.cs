@@ -31,6 +31,17 @@ public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, 
     WorkspaceBinding Target, string Prompt, bool Editing, Guid? ReviewedTurn,
     ImmutableArray<TurnInstruction> Instructions, TurnResult Result, string? Model = null, string? ReasoningEffort = null)
 {
+    /// <summary>Immutable text inherited from a fork. No live execution or diagnostics belong to it.</summary>
+    public InheritedTurn? Inherited { get; init; }
+
+    /// <summary>Stable source for explicit references, even when the conversation advances.</summary>
+    [JsonIgnore]
+    public TurnLocation Location => new(ConversationId, TurnId, Sequence);
+
+    /// <summary>Only published final text is available for quoting.</summary>
+    [JsonIgnore]
+    public string? Answer => Inherited?.Answer ?? (Result.Status == TurnStatus.Completed ? Result.Steps.LastOrDefault()?.Text : null);
+
     /// <summary>Descriptions only. History cannot reattach files or images.</summary>
     public ImmutableArray<string> AttachmentLabels { get; init; } = [];
 
@@ -64,7 +75,7 @@ public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, 
 }
 
 /// <summary>One directory per conversation and one replaceable snapshot per turn in a trusted, private directory.</summary>
-public sealed class ConversationStore(string directory)
+public sealed partial class ConversationStore(string directory)
 {
     private readonly string _root = Path.GetFullPath(directory);
     // Windows can reject a new handle while ReplaceFile publishes a checkpoint. Keep parsing,
@@ -106,18 +117,36 @@ public sealed class ConversationStore(string directory)
             throw new InvalidDataException("Unknown conversation.");
         var count = Directory.EnumerateFiles(path, "*.json").Count();
         for (var number = count; number > 0; --number)
-        {
-            var file = FileFor(path, number);
-            RejectLink(file);
-            TurnRecord? entry;
-            FileStream input;
-            lock (_publication)
-                input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            using (input)
-                entry = JsonSerializer.Deserialize<TurnRecord>(input, Json);
-            yield return entry is null || entry.ConversationId != id || entry.Sequence != number || entry.TurnId == Guid.Empty
-                ? throw new InvalidDataException("Invalid conversation history.") : entry;
-        }
+            yield return ReadTurn(path, id, number);
+    }
+
+    /// <summary>Read a published turn by its one-based position without scanning all later snapshots.</summary>
+    public TurnRecord At(Guid id, int sequence)
+    {
+        var path = PathFor(id);
+        RejectLink(_root);
+        RejectLink(path);
+        return ReadTurn(path, id, sequence);
+    }
+
+    private TurnRecord ReadTurn(string path, Guid id, int sequence)
+    {
+        var file = FileFor(path, sequence);
+        RejectLink(file);
+        if (sequence < 1 || !File.Exists(file))
+            throw new InvalidDataException("找不到这轮对话，请重新选择。");
+        var entry = Load<TurnRecord>(file);
+        return entry.ConversationId == id && entry.Sequence == sequence && entry.TurnId != Guid.Empty
+            ? entry : throw new InvalidDataException("Invalid conversation history.");
+    }
+
+    private T Load<T>(string file) where T : class
+    {
+        FileStream input;
+        lock (_publication)
+            input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using (input)
+            return JsonSerializer.Deserialize<T>(input, Json) ?? throw new InvalidDataException("Invalid conversation data.");
     }
 
     /// <summary>Start a fresh turn, optionally continuing a conversation on a newly opened work session.</summary>
@@ -205,6 +234,7 @@ public sealed class ConversationStore(string directory)
             throw new InvalidDataException("Unknown conversation.");
         var removed = Path.Combine(_root, $".deleting-{id:N}-{Guid.NewGuid():N}");
         int count;
+        bool hasNotes;
         using (Reserve(path))
         {
             var latest = Recent(id).FirstOrDefault() ?? throw new InvalidDataException("Missing conversation.");
@@ -221,7 +251,10 @@ public sealed class ConversationStore(string directory)
                 if (check.Length != 0)
                     throw new InvalidDataException("Unexpected contents in the writer lock.");
             }
-            if (Directory.EnumerateFileSystemEntries(path).Count() != count + (hasMarker ? 1 : 0))
+            hasNotes = File.Exists(Path.Combine(path, NotesFile));
+            if (hasNotes)
+                _ = ReadNotes(id);
+            if (Directory.EnumerateFileSystemEntries(path).Count() != count + (hasMarker ? 1 : 0) + (hasNotes ? 1 : 0))
                 throw new InvalidDataException("对话目录中存在额外文件，已停止删除。");
             for (var number = 1; number <= count; number++)
             {
@@ -235,6 +268,8 @@ public sealed class ConversationStore(string directory)
         }
         for (var number = 1; number <= count; number++)
             File.Delete(FileFor(removed, number));
+        if (hasNotes)
+            File.Delete(Path.Combine(removed, NotesFile));
         File.Delete(Path.Combine(removed, "writer.lock"));
         Directory.Delete(removed);
     }
@@ -270,7 +305,7 @@ public sealed class ConversationStore(string directory)
             throw new InvalidDataException("Cannot verify the remote directory. Check the selected workspace and use --confirm-workspace.");
     }
 
-    private void Save(string file, TurnRecord entry, bool replace)
+    private void Save<T>(string file, T entry, bool replace)
     {
         // Flush a complete sibling before publishing it. A crash cannot splice two snapshots together.
         var temp = $"{file}.{Guid.NewGuid():N}.tmp";

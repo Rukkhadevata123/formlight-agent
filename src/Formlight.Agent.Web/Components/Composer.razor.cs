@@ -1,3 +1,4 @@
+using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.JSInterop;
@@ -7,7 +8,7 @@ namespace Formlight.Agent.Web.Components;
 /// <summary>Prepares one conversation draft and its local, transient attachments.</summary>
 public partial class Composer
 {
-    private bool _picking, _uploading;
+    private bool _picking, _quoting, _uploading;
     private string? _attachmentError;
     private bool Busy => _sending || _uploading;
     private DraftAttachments Attachments
@@ -24,7 +25,7 @@ public partial class Composer
     };
 
     private string? Blocked => Attachments.IsEmpty ? null :
-        Active is not null || Compact ? "附件只能随普通消息发送。请等待本轮结束，或移除附件。" :
+        Active is not null || Compact || Aside is not null ? "附件只能随普通消息发送。请等待本轮结束，或移除附件。" :
         !Attachments.Images.IsEmpty && Choice?.Capabilities.AcceptsImages != true
             ? "请切换到支持图片的模型，或在模型设置中核对输入类型。" : null;
 
@@ -36,6 +37,16 @@ public partial class Composer
             _attachmentError = $"每轮最多引用 {TurnInputs.FileLimit} 段文件。";
         else if (!files.Contains(item))
             Attachments = Attachments with { Files = files.Add(item) };
+    }
+
+    private void AddQuote(ConversationQuote quote)
+    {
+        _quoting = false;
+        var quotes = Attachments.Quotes;
+        if (quotes.Length >= 3)
+            _attachmentError = "每轮最多引用 3 段对话。";
+        else if (!quotes.Contains(quote))
+            Attachments = Attachments with { Quotes = quotes.Add(quote) };
     }
 
     private void Remove(SourceSelection file)
@@ -55,7 +66,7 @@ public partial class Composer
         _uploading = true;
         try
         {
-            if (Active is not null || Compact)
+            if (Active is not null || Compact || Aside is not null)
                 throw new InvalidDataException("请在普通消息中添加图片。");
             var images = Attachments.Images;
             if (images.Length + args.FileCount > TurnInputs.ImageLimit)

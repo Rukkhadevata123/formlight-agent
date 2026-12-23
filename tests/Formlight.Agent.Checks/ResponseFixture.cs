@@ -119,6 +119,11 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
 
     internal static string Answer(string text)
     {
+        return UsageAnswer(new { input_tokens = 23, output_tokens = 7, total_tokens = 30 }, text);
+    }
+
+    internal static string UsageAnswer(object usage, string text = "OK")
+    {
         var message = new
         {
             type = "message",
@@ -126,6 +131,10 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
             role = "assistant",
             content = new[] { new { type = "output_text", text, annotations = Array.Empty<object>() } }
         };
-        return Event(new { type = "response.output_text.delta", delta = text }) + Completed(message);
+        return Event(new { type = "response.output_text.delta", delta = text }) + Event(new
+        {
+            type = "response.completed",
+            response = new { status = "completed", output = new[] { message }, usage }
+        });
     }
 }

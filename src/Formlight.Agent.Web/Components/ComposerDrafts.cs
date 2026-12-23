@@ -1,14 +1,16 @@
 using System.Collections.Immutable;
+using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 
 namespace Formlight.Agent.Web.Components;
 
 internal sealed record DraftImage(PngInput Input, string Thumbnail);
-internal sealed record DraftAttachments(ImmutableArray<SourceSelection> Files, ImmutableArray<DraftImage> Images)
+internal sealed record DraftAttachments(ImmutableArray<SourceSelection> Files, ImmutableArray<DraftImage> Images,
+    ImmutableArray<ConversationQuote> Quotes)
 {
-    internal static DraftAttachments Empty { get; } = new([], []);
-    internal bool IsEmpty => Files.IsEmpty && Images.IsEmpty;
-    internal TurnInputs Inputs => new() { Files = Files, Images = [.. Images.Select(image => image.Input)] };
+    internal static DraftAttachments Empty { get; } = new([], [], []);
+    internal bool IsEmpty => Files.IsEmpty && Images.IsEmpty && Quotes.IsEmpty;
+    internal TurnInputs Inputs => new() { Files = Files, Quotes = Quotes, Images = [.. Images.Select(image => image.Input)] };
 }
 
 // Each browser circuit owns its unsent text. New conversations have one draft per project.

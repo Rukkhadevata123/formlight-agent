@@ -14,13 +14,20 @@
             }
         </div>
     }
-    @if (Review)
+    @if (Review && Aside is null)
     {
         <label class="warning"><input type="checkbox" @bind="Confirmed" />上次调用的结果未知。我已核实文件和操作记录，可以继续。</label>
     }
     @if (!Attachments.IsEmpty)
     {
         <div class="attachments" aria-label="本轮附件">
+            @foreach (var quote in Attachments.Quotes)
+            {
+                <button class="quoted" title="@quote.Text" aria-label="移除 @quote.Label" disabled="@Busy"
+                        @onclick="() => Attachments = Attachments with { Quotes = Attachments.Quotes.Remove(quote) }">
+                    <Icon Name="chat"/><span>@quote.Label</span><Icon Name="close"/>
+                </button>
+            }
             @foreach (var item in Attachments.Files)
             {
                 <button title="@item.Label" aria-label="移除 @item.Label" @onclick="() => Remove(item)" disabled="@Busy">
@@ -48,42 +55,58 @@
     }
     <InputFile hidden class="image-input" multiple accept="image/png,image/jpeg,image/webp" OnChange="LoadImages" disabled="@Busy" />
     <textarea rows="2" maxlength="@AgentDesk.MaxPromptCharacters" aria-label="消息" placeholder="@Placeholder" @bind="Prompt" @bind:event="oninput"></textarea>
-    @if (Compact)
+    @if (Aside is not null)
+    {
+        <small class="compact-hint">临时追问 · 带上最近 3 轮的问题和最终回答，单独计费，不使用工具，不写入对话。</small>
+    }
+    else if (Compact)
     {
         <small class="compact-hint">@(DraftKey.Conversation is null ? "请在已有对话中压缩上下文。" :
             "用当前模型生成会话摘要，计入 1 次请求。可在 /compact 后写保留重点。")</small>
     }
-    @if (Prompt.Length > 0 && (Active is not null || Remaining < 4096))
+    @if (Prompt.Length > 0 && (Aside is null && (Active is not null || Remaining < 4096) || Aside is not null && Remaining < 0))
     {
         <small class="message-limit @(Remaining < 0 ? "danger" : "")">
-            @if (Active is not null)
+            @if (Active is not null && Aside is null)
             {
                 <span>@(_queue ? "下一轮" : "追加本轮") · @(_queue ? Active.Turn.FollowUps.Length : Active.Turn.Instructions.Length)/@TurnRecord.MessageLimit 条</span>
             }
             <span>@(Remaining < 0 ? $"超出 {-Remaining:N0} 个字符，草稿已保留" : $"还可输入 {Remaining:N0} 个字符")</span>
         </small>
     }
-    @if (_record && Active is null)
+    @if (_record && Active is null && Aside is null)
     {
         <small class="capture-notice">仅录制本轮。脱敏片段可能含项目内容，保存在本机，可在请求诊断中删除。</small>
     }
     <div class="toolbar">
-        @if (Active is null)
+        @if (Aside is not null && Active is not null)
         {
-            <button class="icon-button attach" popovertarget="attach-menu" aria-label="添加附件" title="引用文件或添加图片" disabled="@Busy">
+            <span class="aside-mode"><Icon Name="chat"/>临时追问 · @(Providers.SingleOrDefault(p => p.Label == Active.Turn.Model)?.DisplayName)</span>
+            <button class="cancel" disabled="@Active.Cancelling" @onclick="() => Stop.InvokeAsync(Active.Turn.TurnId)">停止主任务</button>
+        }
+        else if (Active is null)
+        {
+            <button class="icon-button attach" popovertarget="attach-menu" aria-label="添加附件" title="引用文件、图片或其他对话" disabled="@(Busy || Aside is not null)">
                 <Icon Name="add"/>
             </button>
             <div id="attach-menu" class="choice-menu" popover="auto" role="menu" aria-label="添加附件">
                 <button class="attach-file" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem" @onclick="() => _picking = true">
                     <span><strong>引用项目文件</strong><small>全文、行范围或选中文字</small></span><span>@@</span>
                 </button>
+                <button class="attach-quote" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem" @onclick="() => _quoting = true">
+                    <span><strong>引用其他对话</strong><small>选取一段问题或回答</small></span><Icon Name="chat"/>
+                </button>
                 <button class="attach-image" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem">
                     <span><strong>添加图片</strong><small>@ImageCapability · 可粘贴或拖入</small></span><Icon Name="image"/>
                 </button>
+                <button class="start-aside" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem"
+                        @onclick="StartAside" disabled="@(Aside is not null || !Attachments.IsEmpty)">
+                    <span><strong>临时追问</strong><small>只回答一次，不写入对话</small></span><span>/btw</span>
+                </button>
             </div>
             <div class="modes">
-                <button aria-pressed="@(!_editing ? "true" : "false")" @onclick="() => _editing = false"><Icon Name="chat" />问答</button>
-                <button aria-pressed="@(_editing ? "true" : "false")" @onclick="() => _editing = true"><Icon Name="edit" />编辑</button>
+                <button disabled="@(Aside is not null)" aria-pressed="@(!_editing ? "true" : "false")" @onclick="() => _editing = false"><Icon Name="chat" />问答</button>
+                <button disabled="@(Aside is not null)" aria-pressed="@(_editing ? "true" : "false")" @onclick="() => _editing = true"><Icon Name="edit" />编辑</button>
             </div>
             @if (Providers.Count == 0)
             {
@@ -103,7 +126,7 @@
                                 Selected="@_effort" Caption="@caption" Compact="@compact"
                                 Items="EffortOptions(model)" Changed="v => _effort = v" />
                 }
-                <button class="icon-button record-turn" aria-label="录制本轮" aria-pressed="@(_record ? "true" : "false")"
+                <button class="icon-button record-turn" aria-label="录制本轮" disabled="@(Aside is not null)" aria-pressed="@(_record ? "true" : "false")"
                         title="录制本轮请求片段与事件供本机回放" @onclick="() => _record = !_record"><Icon Name="activity"/></button>
                 <button class="icon-button edit-provider" aria-label="管理模型" title="管理模型和思考选项" @onclick="Manage"><Icon Name="tune"/></button>
             }
@@ -117,17 +140,22 @@
                 <button class="queue" disabled="@Active.Cancelling" aria-pressed="@(_queue ? "true" : "false")"
                         title="本轮完成后按顺序合并发送，沿用当前模式和模型 (Alt+Enter)" @onclick="() => _queue = true">下一轮</button>
             </div>
+            <button class="start-aside aside-shortcut" disabled="@Busy" title="临时追问，不改变主任务" @onclick="StartAside">/btw</button>
             <small class="delivery-hint">@(Active.Cancelling ? "正在停止…" : _queue ? $"合并发送 · {(Active.Turn.Editing ? "编辑" : "问答")}" : Active.CanSteer ? "Alt+Enter 排到下一轮" : "本轮正在收尾")</small>
             <button hidden class="queue-shortcut" disabled="@Disabled" @onclick="() => Send(true)"></button>
             <button @key="turn" class="cancel" disabled="@Active.Cancelling" @onclick="() => Stop.InvokeAsync(turn)"><Icon Name="stop" />停止</button>
         }
-        <button @key="(Active?.Turn.TurnId, ReviewTurn)" class="send" disabled="@(Disabled || Remaining < 0 || !_queue && Active?.CanSteer == false)"
-                aria-label="发送" title="@(_queue ? "排到下一轮 (Enter)" : "发送 (Enter)")" @onclick="() => Send(_queue)"><Icon Name="play" /></button>
+        <button @key="(Active?.Turn.TurnId, ReviewTurn)" class="send" disabled="@(Disabled || Remaining < 0 || Aside is null && !_queue && Active?.CanSteer == false)"
+                aria-label="发送" title="@(Aside is not null ? "临时追问 (Enter)" : _queue ? "排到下一轮 (Enter)" : "发送 (Enter)")" @onclick="() => Send(_queue)"><Icon Name="play" /></button>
     </div>
 </div>
 @if (_picking)
 {
-    <SourcePanel ProjectId="@DraftKey.Project" Closed="() => _picking = false" Selected="AddSource"/>
+    <SourcePanel ProjectId="@DraftKey.Project" ChooseQuote="() => { _picking = false; _quoting = true; }" Closed="() => _picking = false" Selected="AddSource"/>
+}
+@if (_quoting)
+{
+    <QuotePanel Current="DraftKey.Conversation" Project="@DraftKey.Project" Destination="@Choice?.Label" Selected="AddQuote" Closed="() => _quoting = false"/>
 }
 @if (Empty)
 {
@@ -162,8 +190,10 @@
     private bool Confirmed { get => Review && _confirmedTurn == ReviewTurn; set => _confirmedTurn = value ? ReviewTurn : null; }
     private bool _editing, _sending, _queue;
     private int Remaining => RemainingFor(_queue);
+    private string? Aside => SideQuestion.Parse(Prompt);
     private bool Compact => ContextCheckpoint.Focus(Prompt) is not null;
-    private bool Disabled => Busy || Blocked is not null || _attachmentError is not null || Active?.Cancelling == true || (Review && !Confirmed) ||
+    private bool Disabled => Busy || Blocked is not null || _attachmentError is not null || Aside is { Length: 0 } ||
+        Aside is null && (Active?.Cancelling == true || Review && !Confirmed) ||
         string.IsNullOrWhiteSpace(Prompt) || Compact && DraftKey.Conversation is null;
     private string Placeholder => Active is not null ?
         _queue ? "本轮完成后发送，沿用当前模式和模型…" :
@@ -199,12 +229,12 @@
 
     private int RemainingFor(bool queue)
     {
-        return (Active?.Turn.Remaining(queue) ?? AgentDesk.MaxPromptCharacters) - Prompt.Trim().Length;
+        return Aside is { } question ? 4096 - question.Length : (Active?.Turn.Remaining(queue) ?? AgentDesk.MaxPromptCharacters) - Prompt.Trim().Length;
     }
 
     private async Task Send(bool queue)
     {
-        if (Disabled || queue && Active is null || !queue && Active?.CanSteer == false)
+        if (Disabled || Aside is null && (queue && Active is null || !queue && Active?.CanSteer == false))
             return;
         if (RemainingFor(queue) < 0)
         {
@@ -226,6 +256,11 @@
                 _queue = false;
         }
         finally { _sending = false; }
+    }
+
+    private void StartAside()
+    {
+        Prompt = "/btw " + Prompt;
     }
 
     private void Suggest(int index)

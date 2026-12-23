@@ -10,17 +10,28 @@
         </div>
     }
     <div class="byline"><img src="mark.svg" alt="" /><strong>Formlight</strong>
-        <button class="request-link" title="查看请求诊断 · @Record.Model" @onclick="() => Inspect.InvokeAsync(Record.TurnId)">
-            <span>@Details.Model</span>
-            @if (Record.ReasoningEffort is { } effort)
-            {
-                <small class="turn-effort">@effort</small>
-            }
-            <Icon Name="down"/>
-        </button>
+        @if (Record.Inherited is { } parent)
+        {
+            <a class="fork-parent" href="/@parent.Source.ConversationId" title="查看原对话"><Icon Name="branch"/>@parent.Source</a>
+        }
+        else
+        {
+            <button class="request-link" title="查看请求诊断 · @Record.Model" @onclick="() => Inspect.InvokeAsync(Record.TurnId)">
+                <span>@Details.Model</span>
+                @if (Record.ReasoningEffort is { } effort)
+                {
+                    <small class="turn-effort">@effort</small>
+                }
+                <Icon Name="down"/>
+            </button>
+        }
         @if (Record.Editing) { <small>编辑</small> }
         <time>@Record.StartedAt.ToLocalTime().ToString("HH:mm")</time>
     </div>
+    @if (Record.Inherited?.Answer is { } inherited)
+    {
+        <MessageText Text="@inherited"/>
+    }
     @foreach (var step in Record.Result.Steps.Index())
     {
         @foreach (var note in Record.Instructions.Where(i => i.RequestNumber == step.Index + 1))
@@ -90,16 +101,23 @@
             <p role="@(Record.Result.StopReason == StopReason.User ? "status" : "alert")">@message</p>
         }
         <small class="facts">
-            @if (Record.Result.Steps.Any(s => !string.IsNullOrWhiteSpace(s.Text)) || !string.IsNullOrEmpty(Record.Result.Partial?.Text))
+            @if (Record.Inherited?.Answer is not null || Record.Result.Steps.Any(s => !string.IsNullOrWhiteSpace(s.Text)) || !string.IsNullOrEmpty(Record.Result.Partial?.Text))
             {
                 <button class="icon-button copy-answer" title="复制回答" aria-label="复制回答"><Icon Name="copy" /></button>
             }
-            <span>@Record.Result.Status · @Record.Result.RequestNumber 次请求</span>
-            @if (Details.Usage is { } usage)
+            @if (Record.Inherited is not null)
+            {
+                <span>来自原对话 · @(Record.Answer is null ? "原轮次未完成" : "仅保留问答")</span>
+            }
+            else
+            {
+                <span>@Record.Result.Status · @Record.Result.RequestNumber 次请求</span>
+            }
+            @if (Record.Inherited is null && Details.Usage is { } usage)
             {
                 <span> · @usage.Input 输入 / @usage.Output 输出</span>
             }
-            else
+            else if (Record.Inherited is null)
             {
                 var reports = Record.Result.Steps.Count(s => s.Usage is not null) + (Record.Result.Partial?.Usage is null ? 0 : 1);
                 <span> · @(reports == 0 ? "暂无用量" : $"已收到 {reports}/{Record.Result.RequestNumber} 次用量")</span>
@@ -118,6 +136,11 @@
                 }
                 @if (evidence.Stalled) { <span class="accent">· 结果重复，已停止调用工具</span> }
             }
+            @if (Record.Answer is not null && !Record.NeedsReview)
+            {
+                <button class="remember" title="从本轮保存记忆" disabled="@Locked" @onclick="() => _remember = true"><Icon Name="bookmark"/>记住</button>
+                <button class="fork" disabled="@Locked" title="从本轮创建独立对话，不回滚文件" @onclick="() => _fork = true"><Icon Name="branch"/>分叉</button>
+            }
         </small>
         @if (!QueueStarted)
         {
@@ -130,8 +153,33 @@
         }
     }
 </article>
+@if (_remember)
+{
+    <MemoryPanel Record="Record" Closed="() => _remember = false"/>
+}
+@if (_fork)
+{
+    <DeskPanel Title="@($"从第 {Record.Sequence} 轮创建分支？")" Css="fork-panel" Closed="() => _fork = false">
+        <p>新对话保留截至本轮的问题、更正和最终回答。两个对话使用同一份项目文件，文件保持当前状态。</p>
+        <p>原对话的排队消息、后台任务、工具记录、对话记忆和写入确认留在原处。当前工作区的共享记忆仍然生效。</p>
+        <footer>
+            <button @onclick="() => _fork = false">取消</button>
+            <button class="primary" @onclick="CreateBranch">创建分支</button>
+        </footer>
+    </DeskPanel>
+}
 
 @code {
+    [Parameter] public bool Locked { get; set; }
+    [Parameter] public EventCallback<TurnLocation> Fork { get; set; }
+    private bool _fork, _remember;
+
+    private Task CreateBranch()
+    {
+        _fork = false;
+        return Fork.InvokeAsync(Record.Location);
+    }
+
     [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
     private TurnRecord Record => Details.Record;
     private static string Coverage(ContextCheckpoint checkpoint)

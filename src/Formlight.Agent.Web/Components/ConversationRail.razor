@@ -38,7 +38,7 @@
 @if (_confirm is { } pending)
 {
     <DeskPanel @ref="_panel" Title="删除这段对话？" Css="confirm" Role="alertdialog" Closed="() => _confirm = null">
-        <p>「@pending.Title」的消息、工具记录、任务日志和产物副本将被永久删除。项目文件和补丁恢复记录会保留。</p>
+        <p>「@pending.Title」的消息、从这里保存的记忆、工具记录、任务日志和产物副本将被永久删除。项目文件和补丁恢复记录会保留。</p>
         <footer>
             <button @onclick="Cancel">取消</button>
             <button class="primary" @onclick="() => Confirm(pending)">确认删除</button>

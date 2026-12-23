@@ -18,6 +18,12 @@ public abstract record TurnAttachment(string Label)
     /// <summary>A verified workspace selection, including the exact path and range in its label.</summary>
     public sealed record Source(string Label, string Text) : TurnAttachment(Label);
 
+    /// <summary>Plain text explicitly selected from another conversation.</summary>
+    public sealed record Quote(string Label, string Text) : TurnAttachment(Label);
+
+    /// <summary>A user-written fact or preference whose source is visible in diagnostics.</summary>
+    public sealed record Memory(string Label, string Text) : TurnAttachment(Label);
+
     /// <summary>One PNG and the visual input allowance used by the local estimator.</summary>
     public sealed record Image(string Label, ReadOnlyMemory<byte> Png, int EstimatedTokens) : TurnAttachment(Label);
 }
@@ -27,6 +33,9 @@ public sealed record ModelRequest(
     int Number, string Prompt, ImmutableArray<ToolDefinition> Tools, ImmutableArray<AgentStep> History,
     int RemainingRequests, ModelContinuation? Continuation = null)
 {
+    /// <summary>A non-persistent question with no execution tools or continuation.</summary>
+    public bool Aside { get; init; }
+
     /// <summary>Bounded, untrusted evidence from earlier turns in the selected conversation.</summary>
     public ConversationContext Context { get; init; } = ConversationContext.Empty;
 

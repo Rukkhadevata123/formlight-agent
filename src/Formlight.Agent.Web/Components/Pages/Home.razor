@@ -23,7 +23,7 @@
             }
             <small class="local"><i class="dot success"></i>本机</small>
             <button class="icon-button theme" title="切换明暗主题" aria-label="切换明暗主题"><Icon Name="moon"/><Icon Name="sun"/></button>
-            @if (Latest is not null)
+            @if (Latest is { Record.Inherited: null })
             {
                 <button class="icon-button toggle-details" title="会话详情" aria-label="切换会话详情" @onclick="() => _hideDetails = !_hideDetails"><Icon Name="right"/></button>
                 <button class="icon-button open-details" aria-label="打开会话详情" @onclick="() => _inspect = true"><Icon Name="right"/></button>
@@ -49,7 +49,7 @@
                         {
                             var next = index + 1 < _history.Length ? _history[index + 1] : _running;
                             <TurnView @key="item.Record.TurnId" Details="item" Active="@null" Inspect="InspectTurn"
-                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" />
+                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" Fork="Fork" Locked="@(_active is not null)" />
                         }
                         @if (_running is not null)
                         {
@@ -76,12 +76,13 @@
                 }
                 else
                 {
+                    <SideReply @key="(_project, ConversationId)" @ref="_aside" />
                     <Composer @key="(_project, ConversationId, _thread?.LastTurn)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
                               ReviewTurn="@(_active is null && Latest?.Record.NeedsReview == true ? Latest.Record.TurnId : null)"
                               Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
                               Submitted="Submit" Stop="Stop" Manage="Manage" Withdraw="Withdraw" />
                 }
-                @if (Latest is { } latest)
+                @if (Latest is { Record.Inherited: null } latest)
                 {
                     <StatusBar Details="latest" Active="_active" Fields="_fields" Jobs="ActiveJobs"
                                Inspect="() => InspectTurn(latest.Record.TurnId)" Configure="() => _settings = true" />
@@ -89,7 +90,7 @@
             </section>
         }
     </main>
-    @if (Latest is { } details)
+    @if (Latest is { Record.Inherited: null } details)
     {
         <Inspector Details="details" Root="@(Checkout?.Root ?? "目录失效")" Close="CloseDetails"
                    Inspect="() => InspectTurn(details.Record.TurnId)" />

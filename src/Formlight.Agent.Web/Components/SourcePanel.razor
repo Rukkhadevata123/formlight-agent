@@ -7,6 +7,10 @@
     <p class="source-root"><Icon Name="folder" />@Project.Name · @(Picking ? "当前工作区" : "磁盘上的当前版本")</p>
     @if (Picking)
     {
+        <div class="scope-options">
+            <button aria-pressed="true" disabled>项目文件</button>
+            <button class="switch-quote" @onclick="ChooseQuote">其他对话</button>
+        </div>
         <div class="source-query">
             <input class="source-path" placeholder="搜索文件，或输入 src/main.cs:12-20" aria-label="文件路径和行范围"
                    autocomplete="off" spellcheck="false" maxlength="1048" @bind="Query" @bind:event="oninput" @onkeydown="KeyDown" />
@@ -58,6 +62,7 @@
 
 @code {
     [Parameter, EditorRequired] public string ProjectId { get; set; } = "";
+    [Parameter] public EventCallback ChooseQuote { get; set; }
     [Parameter] public string? Citation { get; set; }
     [Parameter] public EventCallback<SourceSelection> Selected { get; set; }
     [Parameter, EditorRequired] public EventCallback Closed { get; set; }

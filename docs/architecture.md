@@ -32,6 +32,14 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 [TurnInputs](../src/Formlight.Agent.Hosting/TurnInputs.cs) 在创建历史记录前核对附件及图片能力。文件作为带来源的文本发送，图片通过 SDK 的 `input_image` 发送。正常续接保留原项，独立压缩跳过附件，恢复和末次总结重新加入本轮快照。历史及录制只保存说明和估算，不保存原始附件。选择附件不会额外授权模型访问图片或其他文件。
 
+### 哪些内容可以跨对话使用
+
+[临时追问](../src/Formlight.Agent.Hosting/SideQuestion.cs)只读最近问答。Web 和 CLI 在申请工作区之前分流，另建一个无工具、只请求一次的循环。它使用独立的取消信号、计时与计量对象。Web 把结果留在当前标签页，主线的更正、队列、历史写入和累计费用不参与。
+
+[会话引用与分叉](../src/Formlight.Agent.Core/ConversationTransfers.cs)共用对话 ID、轮次 ID 和序号定位来源。引用在发送前重读选区并比较原文，仅本轮作为背景使用。分叉在原对话写锁内创建新目录，按顺序写入文字副本和新的 ID，再一次改名发布。继承记录没有工具调用、预演授权或计费请求。回答和问题中回显的已知补丁预演编号也会移除。
+
+[手动记忆](../src/Formlight.Agent.Core/ConversationMemory.cs)保存在来源对话目录的 `manual-notes` 中，沿用对话写锁与原子替换。删除对话时随目录一同移除。[请求组装](../src/Formlight.Agent.Hosting/TurnInputs.cs)按范围取最新的完整条目，预算为 1,024 token 与模型输入上限八分之一的较小值。每轮最多 8 条。记忆和引用都按背景文本处理，不改变工具授权，压缩请求不带原文，诊断保留来源与计量。
+
 ### 指令如何进入本轮
 
 两个入口通过 [AgentRun.CreateAsync](../src/Formlight.Agent.Hosting/AgentRun.cs) 核对工作区和历史绑定，再由 [TurnGuidance](../src/Formlight.Agent.Hosting/TurnGuidance.cs) 读取规则并建立本轮索引。项目文本不会被解析成宿主设置。规则与索引使用带来源的用户消息，内置指令独立保存。每次重新组装输入都沿用本轮的同一份规则。独立压缩请求不加载这些规则和技能结果。

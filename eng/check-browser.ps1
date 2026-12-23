@@ -235,6 +235,12 @@ document.querySelector('.panel form').requestSubmit()
     Send-Prompt $a
     Wait-PageState $a "location.pathname.length>30 && !!document.querySelector('.cancel') && !!document.querySelector('.tool')"
     $thread = Invoke-Page $a 'location.href'
+    Send-Prompt $a '/btw 正在运行的命令会影响临时追问吗？'
+    Wait-PageState $a "document.querySelector('.aside-reply .prose')?.innerText.includes('同时进行') && document.querySelector('.aside-reply footer')?.innerText.includes('费用未知') && document.querySelectorAll('.turn').length===1 && !document.querySelector('.correction') && !!document.querySelector('.cancel')"
+    Save-View $a 'aside'
+    $null = Invoke-Page $a "document.querySelector('.close-aside').click()"
+    Wait-PageState $a "!document.querySelector('.aside-reply') && !!document.querySelector('.queue')"
+    'PASS temporary question, separate estimates and fees while a command remains active'
     $b = Open-TestTab $thread
     Wait-PageState $b "!!document.querySelector('.cancel') && !!document.querySelector('.tool')"
     $null = Invoke-BrowserCommand $a Page.navigate @{url='about:blank'}
@@ -868,6 +874,65 @@ supplyImage('drop',true);
     $null = Invoke-Page $a "document.querySelector('.prose a[data-source]').click()"
     Wait-PageState $a "document.querySelectorAll('.source-lines .cited').length===1 && document.querySelector('.source-lines .cited').innerText==='MyApp.Run();'"
     'PASS real serialized attachment request, cleared draft and workspace-scoped citation previews'
+
+    $null = Invoke-Page $a "document.querySelector('.shade').click()"
+    Wait-PageState $a "!document.querySelector('.panel')"
+    $origin = Invoke-Page $a 'location.href'
+    $null = Invoke-Page $a "document.querySelector('.remember').click()"
+    Wait-PageState $a "!!document.querySelector('.memory-panel textarea') && document.documentElement.scrollWidth<=innerWidth"
+    $null = Invoke-Page $a @'
+function setMemory(text) {
+    const box = document.querySelector('.memory-panel textarea');
+    box.value = text;
+    box.dispatchEvent(new Event('input',{bubbles:true}));
+}
+setMemory('MEMORY-ONE · 保留此轮的测试范围');
+'@
+    Wait-PageState $a "!!document.querySelector('.memory-panel .primary:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.memory-panel .primary').click()"
+    Wait-PageState $a "document.querySelector('.saved-memory small')?.innerText.includes('对话')"
+    $null = Invoke-Page $a "document.querySelector('.memory-panel .scope-options button:last-child').click();setMemory('MEMORY-SHARED · 使用 Release 运行测试')"
+    Wait-PageState $a "!!document.querySelector('.memory-panel .primary:enabled')"
+    $null = Invoke-Page $a "document.querySelector('.memory-panel .primary').click()"
+    Wait-PageState $a "document.querySelectorAll('.saved-memory').length===2 && document.querySelector('.saved-memory small').innerText.includes('工作区')"
+    Save-View $a 'memories-mobile'
+    $null = Invoke-Page $a "document.querySelector('.shade').click()"
+    Wait-PageState $a "!document.querySelector('.panel')"
+    $null = Invoke-Page $a "document.querySelector('.fork').click()"
+    Wait-PageState $a "!!document.querySelector('.fork-panel')"
+    $null = Invoke-Page $a "document.querySelector('.fork-panel .primary').click()"
+    Wait-PageState $a "location.href!=='$origin' && !!document.querySelector('.fork-parent') && !document.querySelector('.attachments') && !document.querySelector('.sent-attachments')"
+    $null = Invoke-BrowserCommand $a Emulation.clearDeviceMetricsOverride
+    Send-Prompt $a 'branch-check 继续检查新分支使用的约定'
+    Wait-PageState $a "document.querySelectorAll('.turn').length===2 && document.querySelector('article:last-child .prose')?.innerText.includes('只使用共享记忆')"
+    Save-View $a 'fork'
+    $null = Invoke-Page $a "document.querySelector('.fork-parent').click()"
+    Wait-PageState $a "location.href==='$origin' && document.querySelectorAll('.turn').length===1 && !!document.querySelector('.sent-attachments')"
+    'PASS explicit memories, branch from a completed turn, current workspace notes and unchanged original'
+
+    $null = Invoke-Page $a "document.querySelector('.new').click()"
+    Wait-PageState $a "!!document.querySelector('.welcome')"
+    $null = Invoke-Page $a "document.querySelector('.attach').click()"
+    Wait-PageState $a "!!document.querySelector('#attach-menu:popover-open')"
+    $null = Invoke-Page $a "document.querySelector('.attach-quote').click()"
+    Wait-PageState $a "!!document.querySelector('.quote-list button')"
+    $null = Invoke-Page $a "Array.from(document.querySelectorAll('.quote-list button')).find(b=>b.innerText.includes('attachment-check')).click()"
+    Wait-PageState $a "document.querySelector('.quote-panel .source-text')?.value.includes('guide.txt:1')"
+    $null = Invoke-Page $a @'
+var excerpt=document.querySelector('.quote-panel .source-text');
+var start=excerpt.value.indexOf('guide.txt:1');
+excerpt.focus();
+excerpt.setSelectionRange(start,start+11);
+true
+'@
+    $null = Invoke-Page $a "document.querySelector('.quote-preview button').click()"
+    Wait-PageState $a "document.querySelector('.quote-preview pre')?.innerText==='guide.txt:1' && document.querySelector('.quote-preview small')?.innerText.includes('11 字符')"
+    Save-View $a 'conversation-quote'
+    $null = Invoke-Page $a "document.querySelector('.quote-panel .primary').click()"
+    Wait-PageState $a "!document.querySelector('.panel') && document.querySelector('.quoted')?.title==='guide.txt:1'"
+    Send-Prompt $a 'quote-check 仅核对引用的片段'
+    Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('已核对所选引用') && !document.querySelector('.attachments')"
+    'PASS selected conversation excerpt with source and exact preview sent in one unrelated conversation'
 }
 finally {
     foreach ($client in $clients) { $client.Dispose() }

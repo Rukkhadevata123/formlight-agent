@@ -8,6 +8,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
     string? Model = null, string? Effort = null, string? Preset = null, bool Record = false)
 {
     internal string[] Files { get; init; } = [];
+    internal string[] Quotes { get; init; } = [];
     internal string[] Images { get; init; } = [];
 
     internal static AskOptions? Parse(string[] args)
@@ -17,19 +18,19 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
 
         var history = args[0] == "history";
         Dictionary<string, string> options = [];
-        List<string> files = [], images = [];
+        List<string> files = [], images = [], quotes = [];
         var i = 1;
         var confirm = false;
         var record = false;
         while (i < args.Length && args[i].StartsWith("--", StringComparison.Ordinal))
         {
             var name = args[i++];
-            if (!history && name is "--file" or "--image")
+            if (!history && name is "--file" or "--image" or "--quote")
             {
                 if (i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
                     return null;
-                (name == "--file" ? files : images).Add(args[i++]);
-                if (files.Count > TurnInputs.FileLimit || images.Count > TurnInputs.ImageLimit)
+                (name switch { "--file" => files, "--image" => images, _ => quotes }).Add(args[i++]);
+                if (files.Count > TurnInputs.FileLimit || images.Count > TurnInputs.ImageLimit || quotes.Count > 3)
                     return null;
                 continue;
             }
@@ -100,6 +101,6 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
         return new(project ?? "local", workspace ?? "main", service is null ? root ?? Environment.CurrentDirectory : null,
             service, settings, args[i], args[0] == "edit", resume, reviewed, confirm, options.GetValueOrDefault("--provider"),
             options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"), record)
-        { Files = [.. files], Images = [.. images] };
+        { Files = [.. files], Images = [.. images], Quotes = [.. quotes] };
     }
 }

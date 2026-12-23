@@ -380,6 +380,46 @@ summary::-webkit-details-marker { display: none; }
 .composer:focus-within { border-color: color-mix(in srgb,var(--hot) 60%, var(--line)); }
 textarea { display: block; resize: none; width: 100%; min-height: 54px; max-height: 20dvh; field-sizing: content; font-size: 15px; line-height: 1.65; padding: 0 4px; }
 textarea:focus { outline: none; }
+/* Conversation tools are scoped to the selected turn or current tab. */
+.facts .remember, .facts .fork, .fork-parent { font-size: 12px; color: var(--soft); gap: 5px; padding: 3px 7px; }
+.facts .remember { margin-left: auto; }
+.fork-parent, .aside-mode { display: inline-flex; align-items: center; color: var(--accent); }
+.scope-options, .quote-controls, .saved-memory, .aside-reply header, .aside-reply footer { display: flex; align-items: center; gap: 8px; }
+.scope-options { gap: 2px; padding: 3px; background: var(--rail); width: fit-content; border-radius: 11px; }
+.scope-options button { font-size: 13px; }
+.scope-options button[aria-pressed=true] { background: var(--blush); color: var(--accent); opacity: 1; }
+.source-panel .scope-options { margin: .8rem 0; }
+.quote-panel .quote-controls { justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+.quote-controls label { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.quote-controls input[type=number] { width: 6em; margin: 0; padding: .45rem; }
+.quote-list small, .saved-memory small { display: block; }
+.quote-preview { margin: 12px 0; }
+.quote-preview button { color: var(--accent); }
+.quote-preview pre, .memory-evidence { white-space: pre-wrap; overflow: auto; background: var(--rail); max-height: 22dvh; padding: 12px; border-radius: 9px; }
+.memory-panel { overflow-wrap: anywhere; }
+.memory-panel textarea { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 6px; font-size: 14px; }
+.memory-panel textarea:focus { border-color: var(--accent); }
+.memory-evidence { margin-top: 10px; font-size: 13px; }
+.saved-memory { border-top: 1px solid var(--line); padding: 12px 0; justify-content: space-between; }
+.saved-memory .forget, .saved-memory a { flex: none; font-size: 12px; color: var(--accent); }
+.aside-reply { text-align: left; margin-bottom: 10px; border: 1px solid var(--line); background: var(--sub); border-radius: 15px;
+    box-shadow: var(--shadow); overflow: hidden; animation: appear .16s; font-size: 14px; }
+.aside-reply header { padding: 6px 10px 6px 15px; color: var(--accent); }
+.aside-reply header > span, .aside-mode { font-size: 12px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.aside-reply header > span { color: var(--quiet); }
+.aside-reply header > button, .aside-reply header > strong { flex: none; }
+.aside-reply header > button { margin-left: auto; font-size: 12px; }
+.aside-body { overflow: auto; max-height: 30dvh; padding: 0 16px 12px; overflow-wrap: anywhere; }
+.aside-body .prose { line-height: 1.7; }
+.aside-reply footer { color: var(--quiet); font-size: 12px; flex-wrap: wrap; gap: 4px 12px; }
+.aside-shortcut { font: 12px var(--mono); padding: 6px; color: var(--soft); }
+.aside-mode { gap: 5px; margin-right: auto; min-width: 0; }
+@media (max-width: 550px) {
+    .quote-controls .scope-options { margin: .2rem 0 .6rem; }
+    .aside-body { max-height: 24dvh; }
+    .facts .remember { margin-left: 0; }
+}
+
 /* Attachments stay with the draft. A long file name must not widen the conversation. */
 .attach { border-radius: 50%; background: var(--sub); border: 1px solid var(--line); }
 .attach:has(+ :popover-open) { color: var(--accent); background: var(--blush); }

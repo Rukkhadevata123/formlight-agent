@@ -17,7 +17,9 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
-        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--file PATH[:N-M]] [--image PNG] [--resume ID [--reviewed TURN]]" +
+        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--file PATH[:N-M]] [--image PNG] [--quote ID:TURN:answer|prompt[:FIRST-LAST]] [--resume ID [--reviewed TURN]]" +
+        "\n       Formlight.Agent.Cli ask [--resume ID] [--settings PATH] \"/btw QUESTION\"" +
+        "\n       Formlight.Agent.Cli fork ID TURN | remember ID TURN conversation|workspace FACT | memories ID | forget ID NOTE_ID [--settings PATH]" +
         "\n       Formlight.Agent.Cli recording CONVERSATION TURN [--delete] [--settings PATH]" +
         "\n       Formlight.Agent.Cli models PROVIDER_ID [--refresh] [--settings PATH]" +
         "\n       Formlight.Agent.Cli history [--settings PATH] [ID]\n       Formlight.Agent.Cli providers [--settings PATH]";
@@ -30,6 +32,8 @@ public sealed class AskCommand(HttpClient modelHttp)
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        if (args is ["fork" or "remember" or "memories" or "forget", ..])
+            return ConversationCommands.Run(args, output, error);
         var providerId = args is ["models", var directoryId, ..] ? directoryId : null;
         var recording = args is ["recording", _, _, ..];
         var delete = recording && args is [_, _, _, "--delete", ..];
@@ -84,6 +88,20 @@ public sealed class AskCommand(HttpClient modelHttp)
                 input = input with { Project = previous.Target.ProjectId };
             var settings = providers.SelectProvider(input.Provider, previous?.Model, input.Model, input.Preset)
                 ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
+            if (SideQuestion.Parse(input.Question) is { } aside)
+            {
+                if (input.Editing || input.Record || input.Files.Length + input.Images.Length + input.Quotes.Length != 0 ||
+                    input.Service is not null || input.Reviewed.HasValue)
+                {
+                    throw new InvalidDataException("请使用 ask 单独发送 /btw，不附带文件、引用、录制或执行选项。");
+                }
+                var watch = Stopwatch.GetTimestamp();
+                var result = await SideQuestion.AskAsync(providers, modelHttp, settings, aside,
+                    previous is null ? [] : home.Store.Recent(previous.ConversationId), input.Effort, token);
+                Report(result, Stopwatch.GetElapsedTime(watch), error);
+                ReportCosts(error, "Aside", CostSummary.Include(result));
+                return WriteAnswer(result, output);
+            }
             await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
             var provider = await providers.ConnectAsync(settings, modelHttp, input.Editing, token, input.Effort);
@@ -97,7 +115,12 @@ public sealed class AskCommand(HttpClient modelHttp)
                 await stream.ReadExactlyAsync(bytes, token);
                 images.Add(new PngInput(bytes));
             }
-            var inputs = new TurnInputs { References = [.. input.Files.Select(SourceReference.Parse)], Images = [.. images] };
+            var inputs = new TurnInputs
+            {
+                References = [.. input.Files.Select(SourceReference.Parse)],
+                Quotes = [.. input.Quotes.Select(q => ConversationCommands.Quote(home.Store, q))],
+                Images = [.. images]
+            };
             var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
                 previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record, Inputs: inputs);
             using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token);
@@ -115,14 +138,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             ReportCosts(error, "Conversation", CostSummary.Include(turn, current.PriorCosts));
             if (run.Turn.Snapshot.NeedsReview)
                 error.WriteLine("Unverified effects. Inspect history and files before resuming. Do not replay the command.");
-            if (turn.Status == TurnStatus.Completed)
-                output.WriteLine(turn.Steps[^1].Text);
-            return turn.Status switch
-            {
-                TurnStatus.Completed => 0,
-                TurnStatus.Cancelled when turn.StopReason == StopReason.User => 130,
-                _ => 1
-            };
+            return WriteAnswer(turn, output);
         }
         catch (OperationCanceledException)
         {
@@ -152,6 +168,18 @@ public sealed class AskCommand(HttpClient modelHttp)
             error.WriteLine($"Cannot complete question ({problem.GetType().Name}). Check settings and workspace access.");
             return 1;
         }
+    }
+
+    private static int WriteAnswer(TurnResult turn, TextWriter output)
+    {
+        if (turn.Status == TurnStatus.Completed)
+            output.WriteLine(turn.Steps[^1].Text);
+        return turn.Status switch
+        {
+            TurnStatus.Completed => 0,
+            TurnStatus.Cancelled when turn.StopReason == StopReason.User => 130,
+            _ => 1
+        };
     }
 
     private static void Replay(ConversationStore store, Guid id, Guid turnId, TextWriter output)
@@ -190,6 +218,7 @@ public sealed class AskCommand(HttpClient modelHttp)
             {
                 turn.ConversationId,
                 turn.TurnId,
+                turn.Sequence,
                 turn.StartedAt,
                 turn.Target,
                 turn.Result.Status,
@@ -252,10 +281,10 @@ public sealed class AskCommand(HttpClient modelHttp)
         {
             if (request.Input is not { } input)
                 continue;
-            foreach (var part in input.Parts.Where(p => p.Origin is not null))
+            foreach (var part in input.Parts.Where(p => p.Origin is not null || p.Source is InputSource.Memory or InputSource.Quote))
             {
                 var note = part.Note is null ? "" : $" | {part.Note}";
-                error.WriteLine($"  Request {index + 1} | {part.Origin} | ~{part.Tokens} tokens{note}");
+                error.WriteLine($"  Request {index + 1} | {part.Origin ?? part.Source.ToString()} | ~{part.Tokens} tokens{note}");
             }
         }
         var usage = turn.TotalUsage() is { } total ? $"{total.Input} in, {total.Output} out" : "unknown";

@@ -121,6 +121,8 @@ internal sealed class AgentDesk : IAsyncDisposable
                 .FirstOrDefault(r => ContextCheckpoint.Focus(r.Prompt) is null)?.Prompt.Trim() ?? prompt;
         }
         var title = prompt.Length > 80 ? prompt[..(char.IsHighSurrogate(prompt[79]) ? 79 : 80)] + "…" : prompt;
+        if (record.Inherited is not null)
+            title = $"分支 · {title}";
         return new(record.ConversationId, record.TurnId, title, record.Target.ProjectId, record.StartedAt, record.Model, active);
     }
 
@@ -151,6 +153,34 @@ internal sealed class AgentDesk : IAsyncDisposable
             return _active.TryGetValue(id, out var run)
                 ? new(run.Turn.Snapshot, run.Draft.ToString(), run.Cancelling, run.Turn.CanSteer) : null;
         }
+    }
+
+    internal async Task<TurnResult> AskAsideAsync(Guid? conversation, Guid? expected, ProviderChoice choice,
+        string question, string? effort, CancellationToken cancellation)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, cancellation);
+        var history = conversation is { } id ? Read(id, 3) : [];
+        return history.LastOrDefault()?.TurnId == expected && conversation.HasValue == expected.HasValue
+            ? await SideQuestion.AskAsync(Providers, _http, choice, question, history.Reverse(), effort, linked.Token)
+            : throw new InvalidDataException("对话已更新，请核对临时问题。");
+    }
+
+    internal Guid Fork(TurnLocation location)
+    {
+        TurnRecord branch;
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.TryGetValue(location.ConversationId, out var source) || source.Active)
+                    throw new InvalidDataException("请等原对话结束后再创建分支。");
+            }
+            branch = _store.Fork(location);
+            lock (_gate)
+                _threads.Add(branch.ConversationId, Describe(branch, false));
+        }
+        Updates.Signal();
+        return branch.ConversationId;
     }
 
     internal void DeleteRecording(Guid conversation, Guid turn)
@@ -194,7 +224,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                 return false;
             if (instruction is not null)
             {
-                if (!run.Turn.Steer(expected, instruction))
+                if (SideQuestion.Parse(instruction) is not null || !run.Turn.Steer(expected, instruction))
                     return false;
             }
             else
@@ -212,8 +242,11 @@ internal sealed class AgentDesk : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (!_active.TryGetValue(conversation, out var run) || !run.Turn.Queue(expected, prompt))
+            if (!_active.TryGetValue(conversation, out var run) || SideQuestion.Parse(prompt) is not null ||
+                !run.Turn.Queue(expected, prompt))
+            {
                 return false;
+            }
         }
         Updates.Signal();
         return true;

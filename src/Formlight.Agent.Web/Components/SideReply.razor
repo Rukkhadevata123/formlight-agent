@@ -1,0 +1,118 @@
+@inject AgentDesk Desk
+@implements IAsyncDisposable
+
+@if (_question is not null)
+{
+    <section class="aside-reply" aria-label="临时追问">
+        <header>
+            <Icon Name="chat"/><strong>临时追问</strong>
+            <span title="@_model">@_model</span>
+            @if (_stop is not null)
+            {
+                <button class="cancel-aside" disabled="@_stop.IsCancellationRequested" @onclick="Cancel"><Icon Name="stop"/>停止追问</button>
+            }
+            else
+            {
+                <button class="icon-button close-aside" title="关闭临时回答" @onclick="Clear"><Icon Name="close"/></button>
+            }
+        </header>
+        <div class="aside-body">
+            <small>@_question</small>
+            @if (_stop is not null)
+            {
+                <div role="status"><i class="busy"></i> 正在单独回答…</div>
+            }
+            @if (_problem is not null) { <p role="status">@_problem</p> }
+            @if (_result is { } result)
+            {
+                if (result.Status == TurnStatus.Completed)
+                {
+                    <MessageText Text="@result.Steps[^1].Text" />
+                }
+                else
+                {
+                    <p role="status">@(result.Status == TurnStatus.Cancelled ? "已停止临时追问。" : result.Error ?? "临时回答中断。")</p>
+                }
+                <footer>
+                    @if (result.Diagnostics?.Requests.LastOrDefault()?.Input is { } input)
+                    {
+                        <span>输入估算 @input.EstimatedTokens.ToString("N0") / @input.InputLimit.ToString("N0")</span>
+                    }
+                    @if (result.TotalUsage() is { } usage)
+                    {
+                        <span>↑ @usage.Input.ToString("N0")　↓ @usage.Output.ToString("N0")</span>
+                    }
+                    else { <span>用量未知</span> }
+                    @{ var costs = CostSummary.Include(result); }
+                    @foreach (var cost in costs.Totals)
+                    {
+                        <span>@(cost.Reported ? "回报" : "估算") @cost.Currency @cost.Amount.ToString("G29")</span>
+                    }
+                    @if (costs.Missing > 0) { <span>费用未知</span> }
+                    <span>未写入对话</span>
+                </footer>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    private string? _question, _problem, _model;
+    private TurnResult? _result;
+    private CancellationTokenSource? _stop;
+    private Task? _pending;
+    private bool _disposed;
+
+    internal void Start(Guid? conversation, Guid? expected, ProviderChoice model, string question, string? effort)
+    {
+        if (_stop is not null)
+            throw new InvalidDataException("请等当前追问结束，或先停止追问。");
+        _stop = new();
+        _model = model.DisplayName;
+        _question = question;
+        _problem = null;
+        _result = null;
+        _pending = AnswerAsync(conversation, expected, model, question, effort, _stop);
+        StateHasChanged();
+    }
+
+    private async Task AnswerAsync(Guid? conversation, Guid? expected, ProviderChoice model, string question, string? effort,
+        CancellationTokenSource stop)
+    {
+        try { _result = await Desk.AskAsideAsync(conversation, expected, model, question, effort, stop.Token); }
+        catch (OperationCanceledException) { _problem = "已停止临时追问。"; }
+        catch (InvalidDataException e) { _problem = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException
+            or ArgumentException or FormatException or System.Text.Json.JsonException)
+        {
+            _problem = "临时追问未完成，请核对模型配置和对话记录。";
+        }
+        finally
+        {
+            _stop = null;
+            stop.Dispose();
+            if (!_disposed)
+                StateHasChanged();
+        }
+    }
+
+    private void Clear()
+    {
+        _result = null;
+        _question = null;
+        _problem = null;
+    }
+
+    private void Cancel()
+    {
+        _stop?.Cancel();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        Cancel();
+        if (_pending is not null)
+            await _pending;
+    }
+}

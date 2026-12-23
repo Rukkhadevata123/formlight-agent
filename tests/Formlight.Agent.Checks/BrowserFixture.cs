@@ -36,6 +36,24 @@ internal static class BrowserFixture
                 ? Answer("已核对 `guide.txt`，入口在 `Program.cs`。后续仍需运行验证。")
                 : throw new InvalidOperationException("Missing compaction focus or unexpected tools.");
         }
+        if (body.GetProperty("instructions").GetString()!.Contains("temporary question", StringComparison.Ordinal))
+        {
+            ReplayFixture.Expect(!body.TryGetProperty("tools", out _), "Temporary question exposed tools.");
+            return Answer("这个命令会等待编译完成。临时追问可以同时进行。");
+        }
+        if (input.GetRawText().Contains("quote-check", StringComparison.Ordinal))
+        {
+            ReplayFixture.Expect(input.GetRawText().Contains("guide.txt:1", StringComparison.Ordinal) &&
+                !input.GetRawText().Contains("attachment-check", StringComparison.Ordinal), "Quote leaked adjacent messages.");
+            return Answer("已核对所选引用。");
+        }
+        if (input.GetRawText().Contains("branch-check", StringComparison.Ordinal))
+        {
+            ReplayFixture.Expect(!input.GetRawText().Contains("MEMORY-ONE", StringComparison.Ordinal) &&
+                input.GetRawText().Contains("MEMORY-SHARED", StringComparison.Ordinal) &&
+                !input.GetRawText().Contains("data:image/", StringComparison.Ordinal), "Wrong branch context.");
+            return Answer("新分支只使用共享记忆。");
+        }
         if (input.GetRawText().Contains("attachment-check", StringComparison.Ordinal))
         {
             var text = input.GetRawText();

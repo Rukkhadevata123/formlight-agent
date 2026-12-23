@@ -1,0 +1,167 @@
+@inject AgentDesk Desk
+@inject DeskInterop Browser
+
+<DeskPanel Title="引用其他对话" @ref="_panel" Css="source-panel quote-panel" Closed="Closed">
+    @if (_source is null)
+    {
+        <p>选择一轮已完成的问答。原对话不会继续运行。</p>
+        <input class="source-path" type="search" aria-label="搜索其他对话" placeholder="搜索对话或工作区" @bind="_search" @bind:event="oninput"/>
+        <div class="source-list quote-list">
+            @foreach (var item in Matches())
+            {
+                <button @key="item.Id" @onclick="() => Open(item)">
+                    <Icon Name="chat"/><span>@item.Title<small>@Workspace(item) · @(item.Id.ToString("N")[..8]) · @item.Updated.ToLocalTime().ToString("MM-dd HH:mm")</small></span>
+                </button>
+            }
+            @if (!Matches().Any()) { <small>没有可引用的其他对话。</small> }
+        </div>
+    }
+    else
+    {
+        <p>@_source.Title</p>
+        <small>来源 · @(Desk.Options.Workspaces.Find(_source.Project)?.Root ?? _source.Project)</small>
+        @if (_source.Project != Project)
+        {
+            <p class="accent">来源在另一个工作区。请核对文字和目标模型。</p>
+        }
+        <div class="quote-controls">
+            <button @onclick="Back">重选对话</button>
+            <label>第 <input type="number" min="1" max="@_last" aria-label="来源轮次" @bind="_number" @bind:after="Read"/> / @_last 轮</label>
+            <div class="scope-options">
+                <button aria-pressed="@(!_answer ? "true" : "false")" @onclick="() => Switch(false)">问题</button>
+                <button aria-pressed="@(_answer ? "true" : "false")" @onclick="() => Switch(true)">回答</button>
+            </div>
+        </div>
+        @if (_turn is not null)
+        {
+            <textarea class="source-text" @key="(_number, _answer)" @ref="_body" readonly @onselect="() => _selection = null" aria-label="原文" spellcheck="false">@_text</textarea>
+            <small>共 @_text.Length.ToString("N0") 个字符，可选取其中一段，最多 @ConversationQuote.Limit 个字符。</small>
+            <div class="quote-preview">
+                <button @onclick="Preview">预览选区</button>
+                <button disabled="@(_text.Length > ConversationQuote.Limit)" @onclick="PreviewWhole">预览全文</button>
+                @if (_selection is { } selection)
+                {
+                    <small>@selection.Label · @selection.Text.Length 字符</small>
+                    <pre>@selection.Text</pre>
+                }
+            </div>
+            <footer>
+                <small>仅将预览内容随本轮发送至 @Destination</small>
+                <button class="primary" disabled="@(_selection is null)" @onclick="Attach">添加引用</button>
+            </footer>
+        }
+    }
+    @if (_error is not null) { <p role="alert">@_error</p> }
+</DeskPanel>
+
+@code {
+    [Parameter, EditorRequired] public string Project { get; set; } = "";
+    [Parameter] public Guid? Current { get; set; }
+    [Parameter] public string? Destination { get; set; }
+    [Parameter] public EventCallback<ConversationQuote> Selected { get; set; }
+    [Parameter, EditorRequired] public EventCallback Closed { get; set; }
+    private DeskPanel _panel = default!;
+    private ElementReference _body;
+    private ConversationSummary[] _threads = [];
+    private ConversationSummary? _source;
+    private TurnRecord? _turn;
+    private ConversationQuote? _selection;
+    private string _text = "", _search = "";
+    private string? _error;
+    private bool _answer = true;
+    private int _last, _number;
+
+    protected override void OnInitialized()
+    {
+        _threads = [.. Desk.Threads().Where(t => t.Id != Current)];
+    }
+
+    private string Workspace(ConversationSummary thread)
+    {
+        return Desk.Options.Workspaces.Find(thread.Project)?.Name ?? thread.Project;
+    }
+
+    private IEnumerable<ConversationSummary> Matches()
+    {
+        return _threads.Where(t => t.Title.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+            Workspace(t).Contains(_search, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void Back()
+    {
+        _source = null;
+        _error = null;
+        _turn = null;
+        _selection = null;
+    }
+
+    private void Switch(bool answer)
+    {
+        _answer = answer;
+        Read();
+    }
+
+    private void Open(ConversationSummary thread)
+    {
+        _source = thread;
+        Read(initial: true);
+    }
+
+    private void Read()
+    {
+        Read(initial: false);
+    }
+
+    private void Read(bool initial)
+    {
+        _selection = null;
+        _error = null;
+        _turn = null;
+        try
+        {
+            var id = _source!.Id;
+            var store = Desk.Options.Home.Store;
+            if (initial)
+            {
+                _last = store.Recent(id).First().Sequence;
+                _number = store.Recent(id).FirstOrDefault(t => t.Answer is not null && !t.NeedsReview)?.Sequence ?? _last;
+            }
+            if (_number < 1 || _number > _last)
+                throw new InvalidDataException("请核对轮次。");
+            var turn = store.At(id, _number);
+            _text = ConversationQuote.Body(turn, _answer);
+            _turn = turn;
+        }
+        catch (InvalidDataException e) { _error = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            _error = "无法读取来源对话，请重新选择。";
+        }
+    }
+
+    private void PreviewWhole()
+    {
+        _error = null;
+        try { _selection = ConversationQuote.Select(_turn!, _answer); }
+        catch (InvalidDataException e) { _error = e.Message; }
+    }
+
+    private async Task Preview()
+    {
+        var turn = _turn;
+        var answer = _answer;
+        var selection = await Browser.SelectionAsync(_body);
+        if (turn is null || turn != _turn || answer != _answer || selection is not [var start, var end])
+            return;
+        _error = null;
+        _selection = null;
+        try { _selection = ConversationQuote.Select(turn, answer, start, end); }
+        catch (InvalidDataException e) { _error = e.Message; }
+    }
+
+    private async Task Attach()
+    {
+        if (_selection is { } selection && await _panel.ExitAsync())
+            await Selected.InvokeAsync(selection);
+    }
+}

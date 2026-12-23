@@ -1,0 +1,91 @@
+@inject AgentDesk Desk
+
+<DeskPanel Title="手动记忆" Css="memory-panel" Closed="Closed">
+    <p>来源 · @Record.Location</p>
+    <details>
+        <summary>核对本轮问答</summary>
+        <div class="memory-evidence"><strong>@Record.Prompt</strong><p>@Record.Answer</p></div>
+    </details>
+    <label>要记住的事实或偏好
+        <textarea rows="3" maxlength="512" placeholder="例如，文档示例优先用 PowerShell。" @bind="_text" @bind:event="oninput"></textarea>
+    </label>
+    <div class="scope-options">
+        <button aria-pressed="@(!_workspace ? "true" : "false")" @onclick="() => _workspace = false">仅此对话</button>
+        @if (Record.Target.DirectoryId is not null)
+        {
+            <button aria-pressed="@(_workspace ? "true" : "false")" @onclick="() => _workspace = true">当前工作区</button>
+        }
+    </div>
+    <p>@(_workspace ? "此目录下的其他对话也可使用，包括其他分支。" : "其他对话和分叉不会继承。") 从下一轮起按预算发送给模型。删除来源对话时一并移除。请勿保存密钥。</p>
+    @if (_error is not null) { <p role="alert">@_error</p> }
+    <footer><small>@_text.Length / 512</small>
+        <button class="primary" disabled="@(string.IsNullOrWhiteSpace(_text))" @onclick="Save">保存记忆</button>
+    </footer>
+    @if (_notes.Length > 0)
+    {
+        <h3>此处可用的记忆</h3>
+        @foreach (var item in _notes)
+        {
+            <div class="saved-memory" @key="item.Id">
+                <div>@item.Text<small>@item.Label</small></div>
+                @if (item.Source.ConversationId == Record.ConversationId)
+                {
+                    <button class="forget" @onclick="() => Forget(item)">@(_deleting == item.Id ? "确认移除" : "移除")</button>
+                }
+                else
+                {
+                    <a href="/@item.Source.ConversationId">来源</a>
+                }
+            </div>
+        }
+    }
+</DeskPanel>
+
+@code {
+    [Parameter, EditorRequired] public TurnRecord Record { get; set; } = default!;
+    [Parameter, EditorRequired] public EventCallback Closed { get; set; }
+    private ConversationStore Store => Desk.Options.Home.Store;
+    private SavedMemory[] _notes = [];
+    private string _text = "";
+    private string? _error;
+    private bool _workspace;
+    private Guid? _deleting;
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+    }
+
+    private void Save()
+    {
+        Refresh(() =>
+        {
+            Store.Remember(Record.Location, _workspace ? MemoryScope.Workspace : MemoryScope.Conversation, _text);
+            _text = "";
+        });
+    }
+
+    private void Forget(SavedMemory item)
+    {
+        if (_deleting != item.Id)
+            _deleting = item.Id;
+        else
+            Refresh(() => Store.Forget(Record.ConversationId, item.Id));
+    }
+
+    private void Refresh(Action? change = null)
+    {
+        _deleting = null;
+        _error = null;
+        try
+        {
+            change?.Invoke();
+            _notes = Store.Memories(Record.ConversationId, Record.Target);
+        }
+        catch (InvalidDataException e) { _error = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _error = "无法读写记忆，请检查原对话和历史目录。";
+        }
+    }
+}

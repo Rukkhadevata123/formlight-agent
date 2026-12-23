@@ -166,20 +166,4 @@ internal static class ModelChecks
             return desk.Read(id, 1).Single();
         }
     }
-
-    private static string UsageAnswer(object usage)
-    {
-        var message = new
-        {
-            type = "message",
-            id = "reply",
-            role = "assistant",
-            content = new[] { new { type = "output_text", text = "OK", annotations = Array.Empty<object>() } }
-        };
-        return Event(new { type = "response.output_text.delta", delta = "OK" }) + Event(new
-        {
-            type = "response.completed",
-            response = new { status = "completed", output = new[] { message }, usage }
-        });
-    }
 }

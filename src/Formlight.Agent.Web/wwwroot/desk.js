@@ -46,7 +46,7 @@ document.addEventListener('beforeinput', event => {
     if (event.isComposing || event.data !== '@' || !text.matches('.composer textarea') ||
         /[a-z0-9_.-]$/i.test(text.value.slice(0, text.selectionStart))) return;
     const picker = text.closest('.composer').querySelector('.attach-file');
-    if (picker) {
+    if (picker && !text.closest('.composer').querySelector('.attach').disabled) {
         event.preventDefault();
         picker.click();
     }
@@ -76,7 +76,7 @@ document.addEventListener('click', event => {
         page.dataset.theme = dark ? 'light' : 'dark';
         try { localStorage.setItem('formlight.theme', page.dataset.theme); } catch {}
     }
-    if (button.matches('.suggestions button, .withdraw, .restore'))
+    if (button.matches('.suggestions button, .withdraw, .restore, .start-aside'))
         document.querySelector('.composer textarea')?.focus();
     if (button.matches('.copy-code, .copy-answer')) copyText(button);
     if (button.dataset.reveal) showEvidence(button.dataset.reveal);
@@ -133,7 +133,7 @@ document.addEventListener('keydown', event => {
     }
     const panel = document.querySelector('.panel');
     if (panel && event.key === 'Tab') {
-        const controls = Array.from(panel.querySelectorAll('button:enabled,input:enabled,a[href]')).filter(el => el.offsetWidth);
+        const controls = Array.from(panel.querySelectorAll('button:enabled,input:enabled,textarea:enabled,summary,a[href]')).filter(el => el.offsetWidth);
         if (event.shiftKey && (event.target === controls[0] || event.target === panel) ||
             !event.shiftKey && event.target === controls.at(-1)) {
             event.preventDefault();

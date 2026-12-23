@@ -53,21 +53,52 @@ public sealed record TurnInputs
     public ImmutableArray<SourceSelection> Files { get; init; } = [];
     /// <summary>Explicit non-interactive CLI selections resolved once at admission.</summary>
     public ImmutableArray<SourceReference> References { get; init; } = [];
+    /// <summary>Explicit cross-conversation excerpts, rechecked before submitting.</summary>
+    public ImmutableArray<ConversationQuote> Quotes { get; init; } = [];
     /// <summary>In-memory images in their supplied order.</summary>
     public ImmutableArray<PngInput> Images { get; init; } = [];
 
-    internal async Task<ImmutableArray<TurnAttachment>> ResolveAsync(TurnRequest request, IWorkspaceSession session,
+    // Keep whole notes, in newest-first order. A small window must still have room for the actual question.
+    internal static ImmutableArray<TurnAttachment.Memory> Recall(ConversationStore store, TurnRequest request,
+        WorkspaceBinding target, OutputRedactor redact, CancellationToken token)
+    {
+        if (ContextCheckpoint.Focus(request.Prompt) is not null)
+            return [];
+        var notes = ImmutableArray.CreateBuilder<TurnAttachment.Memory>();
+        var remaining = Math.Min(1024, request.Provider.MaxInputTokens / 8);
+        foreach (var note in store.Memories(request.ConversationId, target))
+        {
+            var text = redact.Text(note.Text);
+            var cost = InputTokenEstimate.CountText(text, remaining, token) + 40;
+            if (cost > remaining)
+                continue;
+            notes.Add(new(note.Label, text));
+            remaining -= cost;
+            if (notes.Count == 8)
+                break;
+        }
+        return notes.ToImmutable();
+    }
+
+    internal async Task<ImmutableArray<TurnAttachment>> ResolveAsync(ConversationStore store, TurnRequest request, IWorkspaceSession session,
         OutputRedactor redact, CancellationToken token)
     {
-        if (Files.IsEmpty && References.IsEmpty && Images.IsEmpty)
+        if (Files.IsEmpty && References.IsEmpty && Images.IsEmpty && Quotes.IsEmpty)
             return [];
         if (request.FromQueue || ContextCheckpoint.Focus(request.Prompt) is not null)
             throw new InvalidDataException("请在普通消息中发送附件。");
         if (Files.Length + References.Length > FileLimit || Images.Length > ImageLimit)
             throw new InvalidDataException($"每轮最多引用 {FileLimit} 段文件和 {ImageLimit} 张图片。");
+        if (Quotes.Length > 3)
+            throw new InvalidDataException("每轮最多引用 3 段对话。");
         if (!Images.IsEmpty && !request.Provider.Capabilities.AcceptsImages)
             throw new InvalidDataException("模型未声明图片输入，请切换模型或在模型设置中确认输入类型。");
         var items = ImmutableArray.CreateBuilder<TurnAttachment>();
+        foreach (var quote in Quotes)
+        {
+            store.VerifyQuote(quote, request.ConversationId);
+            items.Add(new TurnAttachment.Quote(quote.Label, redact.Text(quote.Text)));
+        }
         foreach (var file in Files)
             items.Add(await file.ResolveAsync(session, redact, token));
         foreach (var reference in References)

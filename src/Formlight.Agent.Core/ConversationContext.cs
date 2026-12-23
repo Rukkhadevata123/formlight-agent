@@ -67,12 +67,11 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
 
     private static string LastExchange(TurnRecord turn, int limit)
     {
-        if (turn.Result.Status != TurnStatus.Completed || turn.Result.Steps.IsEmpty)
+        if (turn.Answer is not { } answer)
             return "";
-        var answer = turn.Result.Steps[^1];
-        if (answer.Compaction is { } checkpoint)
+        if (turn.Result.Steps.LastOrDefault()?.Compaction is { } checkpoint)
             return checkpoint.RecentExchange.Length <= limit ? checkpoint.RecentExchange : "";
-        var text = $"Recent user: {turn.Prompt}\nAssistant: {answer.Text}\n";
+        var text = $"Recent user: {turn.Prompt}\nAssistant: {answer}\n";
         return text.Length > limit ? "" : text;
     }
 
@@ -91,8 +90,8 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, string Ear
                 text.Append("User: ").AppendLine(Excerpt(turn.Prompt, room));
         }
         text.Append(facts);
-        if (result.Status == TurnStatus.Completed && result.Steps[^1].Compaction is null)
-            text.Append("Answer: ").AppendLine(Excerpt(result.Steps[^1].Text, 4096));
+        if (turn.Answer is { } answer && result.Steps.LastOrDefault()?.Compaction is null)
+            text.Append("Answer: ").AppendLine(Excerpt(answer, 4096));
         if (result.Partial is { Text.Length: > 0 } partial)
             text.Append("Incomplete draft, verify before continuing: ").AppendLine(Excerpt(partial.Text, 512));
         if (checkpoint?.Compaction is { } boundary &&

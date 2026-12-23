@@ -1,3 +1,5 @@
+using Formlight.Agent.Core;
+using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
 using Formlight.Agent.Web.Hosting;
 using Formlight.Execution;
@@ -18,6 +20,7 @@ public partial class Home
     private ConversationSummary? _thread;
     private ActiveView? _active;
     private ProviderChoice[] _providers = [];
+    private SideReply _aside = default!;
     private string? _selected, _error, _citation;
     private string _project = "";
     private TurnDetails[] _history = [];
@@ -170,6 +173,20 @@ public partial class Home
             _selected = _providers.SingleOrDefault(p => p.Id == id && p.Primary)?.Label;
     }
 
+    private void Fork(TurnLocation source)
+    {
+        try
+        {
+            var id = Desk.Fork(source);
+            Navigation.NavigateTo($"/{id}");
+        }
+        catch (InvalidDataException error) { _error = error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _error = "无法创建分支，请核对原对话和历史目录。";
+        }
+    }
+
     private void Delete(ConversationSummary item)
     {
         CloseDrawer();
@@ -226,6 +243,15 @@ public partial class Home
         var key = (_project, ConversationId);
         try
         {
+            if (SideQuestion.Parse(message.Prompt) is { } aside)
+            {
+                var selected = message.RunningTurn is null ? _selected : _active?.Turn.Model;
+                var model = _providers.SingleOrDefault(p => p.Label == selected)
+                    ?? throw new InvalidDataException("模型已失效，请重新选择。");
+                _aside.Start(ConversationId, message.RunningTurn ?? _thread?.LastTurn, model, aside, message.Effort);
+                Drafts[key] = "";
+                return;
+            }
             if (message.RunningTurn is { } current)
             {
                 if (ConversationId is not { } conversation)

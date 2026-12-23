@@ -18,6 +18,9 @@ public sealed class AgentLoop
     /// <summary>Guidance selected before the first request. Never imported from conversation history.</summary>
     public ImmutableArray<GuidanceItem> Guidance { get; init; } = [];
 
+    /// <summary>Request one tool-free answer without taking a conversation lease.</summary>
+    public bool Aside { get; init; }
+
     /// <summary>Validated at admission and discarded with this loop.</summary>
     public ImmutableArray<TurnAttachment> Attachments { get; init; } = [];
 
@@ -104,7 +107,7 @@ public sealed class AgentLoop
         var turnStarted = _clock.GetTimestamp();
         var history = ImmutableArray<AgentStep>.Empty;
         var turnId = turn?.Snapshot.TurnId ?? Guid.NewGuid();
-        var manual = ContextCheckpoint.Focus(prompt) is not null;
+        var manual = !Aside && ContextCheckpoint.Focus(prompt) is not null;
         ModelContinuation? continuation = null;
         for (var number = 1; number <= _maxRequests; number++)
         {
@@ -119,6 +122,7 @@ public sealed class AgentLoop
             var remaining = evidence.Stalled ? 0 : _maxRequests - number;
             var request = new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
             {
+                Aside = Aside,
                 Context = turn?.Context ?? ConversationContext.Empty,
                 Policy = turn?.Policy ?? HarnessPolicy.Default,
                 Guidance = Guidance,

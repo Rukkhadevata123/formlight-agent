@@ -70,9 +70,19 @@ internal static class JobChecks
         File.WriteAllText(Path.Combine(files.Second, "continue"), "");
         var options = await DeskFixture.ConfigureAsync(Path.Combine(files.Home, "settings.json"), token,
             "--workspace", "first", files.First, "--workspace", "second", files.Second);
-        var responses = new ResponseFixture(StartJob(), Answer("accepted"),
+        var pendingAside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var responses = new ResponseFixture(StartJob(), Answer("accepted"), Answer("aside"), Answer("cancelled"),
             StartJob("touch should-not-run", null), Answer("waiting"),
-            StartJob(), Answer("second"), ToolStream("status", "job_status", "{}"), Answer("done"));
+            StartJob(), Answer("second"), ToolStream("status", "job_status", "{}"), Answer("done"))
+        {
+            BeforeResponse = (index, cancellation) =>
+            {
+                if (index != 3)
+                    return Task.CompletedTask;
+                pendingAside.SetResult();
+                return Task.Delay(Timeout.Infinite, cancellation);
+            }
+        };
         JobRecord first;
         await using (var desk = DeskFixture.Open(options, responses))
         {
@@ -89,6 +99,19 @@ internal static class JobChecks
             Expect(live is { Active: true, RunId: not null, CallId: not null, SessionNumber: > 0 }, "Missing live call.");
             Console.WriteLine($"RUN {first.JobId} blocked in CoreCompile after turn {first.TurnId}");
             DeskFixture.RejectDelete(() => desk.Delete(desk.Threads().Single()));
+            var model = desk.Providers.Choices().Single();
+            var source = desk.Read(first.ConversationId, 1).Single();
+            var branch = desk.Fork(source.Location);
+            Expect(!desk.Jobs.HasActive(branch) && desk.Jobs.Read(branch, first.OperationId) is null, "Fork copied a job.");
+            var aside = await desk.AskAsideAsync(first.ConversationId, first.TurnId, model, "explain", null, token);
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var interrupted = desk.AskAsideAsync(first.ConversationId, first.TurnId, model, "stop", null, cancel.Token);
+            await pendingAside.Task.WaitAsync(token);
+            await cancel.CancelAsync();
+            Expect(aside.Status == TurnStatus.Completed && (await interrupted).Status == TurnStatus.Cancelled &&
+                Read(first).Active && desk.Read(first.ConversationId, 2) is [var original] && original.TurnId == first.TurnId,
+                "Side requests affected the compiler or main history.");
+            Console.WriteLine("PASS independent answer, cancellation and text-only fork during CoreCompile");
             var queued = await SubmittedAsync(desk, "first", token);
             await DeskFixture.WaitAsync(desk, () => Read(queued).Phase == "Queued", token);
             Expect(!desk.Jobs.Cancel(first.ConversationId, queued.OperationId, queued.JobId) &&
@@ -115,7 +138,7 @@ internal static class JobChecks
             var follow = await desk.StartAsync(new("Check status", "first", desk.Providers.Choices().Single(),
                 false, first.ConversationId, first.TurnId, false));
             await DeskFixture.FinishedAsync(desk, follow, token);
-            Expect(responses.Requests.Count == 8 && responses.Requests.Last().GetRawText().Contains("BUILD_RELEASED",
+            Expect(responses.Requests.Count == 10 && responses.Requests.Last().GetRawText().Contains("BUILD_RELEASED",
                 StringComparison.Ordinal), "Next turn did not receive the job result.");
         }
 

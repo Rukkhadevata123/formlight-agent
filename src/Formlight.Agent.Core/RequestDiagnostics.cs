@@ -31,7 +31,11 @@ public enum InputSource
     /// <summary>User-selected source text.</summary>
     Source,
     /// <summary>Image input, accounted for by dimensions.</summary>
-    Image
+    Image,
+    /// <summary>Explicit conversation excerpt or temporary question context.</summary>
+    Quote,
+    /// <summary>Explicitly saved user preference or fact.</summary>
+    Memory
 }
 
 /// <summary>One measured input item, including its envelope and any known omissions.</summary>

@@ -26,9 +26,13 @@ public sealed class AgentRun : IDisposable
         Func<TurnRecord, OutputRedactor, JobTools>? bindJobs = null)
     {
         token.ThrowIfCancellationRequested();
-        var attachments = request.Inputs is null ? [] : await request.Inputs.ResolveAsync(request, session, provider.Redact, token);
+        if (SideQuestion.Parse(request.Prompt) is not null)
+            throw new InvalidDataException("临时追问应单独发送。");
+        var attachments = request.Inputs is null ? [] :
+            await request.Inputs.ResolveAsync(home.Store, request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
             .Resolve(request.Provider, request.Editing, request.Effort);
+        var memory = TurnInputs.Recall(home.Store, request, session.Target, provider.Redact, token);
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
             request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
             request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)]);
@@ -43,7 +47,7 @@ public sealed class AgentRun : IDisposable
             var loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, request.Provider.Timeouts, record: request.Record)
             {
                 Guidance = [.. guidance.Items],
-                Attachments = attachments
+                Attachments = [.. memory, .. attachments]
             };
             return new AgentRun(turn, loop);
         }

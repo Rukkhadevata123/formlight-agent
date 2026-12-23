@@ -18,6 +18,8 @@ internal sealed record CompactionPlan(ContextCheckpoint Boundary, string? Focus)
 
     internal static CompactionPlan? Select(ModelRequest request, RequestPrepared? projected, int inputLimit)
     {
+        if (request.Aside)
+            return null;
         var manual = ContextCheckpoint.Focus(request.Prompt);
         var focus = manual ?? request.Instructions
             .Where(i => i.RequestNumber == request.Number).Select(i => ContextCheckpoint.Focus(i.Text)).LastOrDefault(f => f is not null);

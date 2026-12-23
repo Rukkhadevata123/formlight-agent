@@ -64,6 +64,10 @@ if (args.Length != 0)
 (string Name, Func<Task> Run)[] checks =
 [
     (nameof(MarkdownChecks.Markdown), MarkdownChecks.Markdown),
+    (nameof(ConversationFeatureChecks.AsideIsolation), ConversationFeatureChecks.AsideIsolation),
+    (nameof(ConversationFeatureChecks.BranchAndQuote), ConversationFeatureChecks.BranchAndQuote),
+    (nameof(ConversationFeatureChecks.ConversationCli), ConversationFeatureChecks.ConversationCli),
+    (nameof(ConversationFeatureChecks.ExplicitMemory), ConversationFeatureChecks.ExplicitMemory),
     (nameof(AttachmentChecks.SourceBoundaries), AttachmentChecks.SourceBoundaries),
     (nameof(AttachmentChecks.AttachmentAdmission), AttachmentChecks.AttachmentAdmission),
     (nameof(AttachmentChecks.AttachmentRequests), AttachmentChecks.AttachmentRequests),

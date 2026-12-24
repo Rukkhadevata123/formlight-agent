@@ -93,11 +93,13 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(PlanChecks.PlanRejectsWrites),
         new(PlanChecks.PlanRecovery),
         new(PlanChecks.PlanInterruptedAfterWrite),
+        new(PlanChecks.PlanAdmissionFailure),
         new(InteractionChecks.QuestionLifecycle),
         new(InteractionChecks.QuestionAndQueue),
         new(InteractionChecks.JobContinuation),
         new(InteractionChecks.JobEventActiveAndBudget),
         new(InteractionChecks.QuestionAndJobOrder),
+        new(InteractionChecks.CompactionDelivery),
         new(ConversationChecks.Steering),
         new(ConversationChecks.FinalRequestSteering),
         new(ConversationChecks.CancelledDraft),
@@ -116,7 +118,8 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(DeskChecks.QueuedMessages),
         new(DeskChecks.PausedQueue),
         new(WorkbenchChecks.RestoreRecordedPatch),
-        new(WorkbenchChecks.DiagnosticNavigation)
+        new(WorkbenchChecks.DiagnosticNavigation),
+        new(WorkbenchChecks.SourceBrowserCoordination)
     ]),
     ("models", [
         new(ProviderChecks.SharedCatalog),

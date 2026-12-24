@@ -3,15 +3,16 @@
 <section class="role-settings">
     <h3>模型角色</h3>
     <p>角色可选择提供方、模型、预设和思考档位。摘要仅发送文本历史及证据，跨提供方需本轮确认。</p>
+    @{ var choices = Choices; }
     @foreach (var role in ProviderCatalog.RoleNames)
     {
         var saved = Desk.Providers.Role(role);
-        var selected = Choices.SingleOrDefault(p => saved is not null && p.Id == saved.Provider && p.Model == saved.Model && p.Preset == saved.Preset);
-        <div @key="role" class="role-row">
-            <label>@role
+        var selected = choices.SingleOrDefault(p => saved is not null && p.Id == saved.Provider && p.Model == saved.Model && p.Preset == saved.Preset);
+        <div @key="role" class="role-row" data-role="@role">
+            <label>@RoleLabel(role) · @role
                 <select value="@(selected?.Label ?? "")" @onchange="e => Change(role, saved, e.Value?.ToString())">
                     <option value="">继承当前模型</option>
-                    @foreach (var choice in Choices)
+                    @foreach (var choice in choices)
                     {
                         <option value="@choice.Label">@choice.DisplayName · @choice.Id</option>
                     }
@@ -39,6 +40,18 @@
 @code {
     private string? _error;
     private ProviderChoice[] Choices => Desk.Providers.Choices().Where(c => c.Problem is null).ToArray();
+
+    private static string RoleLabel(string role)
+    {
+        return role switch
+        {
+            "ordinary" => "普通",
+            "review" => "审查",
+            "plan" => "计划",
+            "summary" => "摘要",
+            _ => role
+        };
+    }
 
     private void Change(string role, RoleModel? expected, string? label)
     {

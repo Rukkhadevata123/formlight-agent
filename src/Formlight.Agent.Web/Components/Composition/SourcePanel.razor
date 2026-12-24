@@ -3,83 +3,123 @@
 @inject DeskInterop Browser
 @implements IDisposable
 
-<DeskPanel @ref="_panel" Title="@(Picking ? "引用项目文件" : "查看源码")" Css="source-panel" Closed="Closed">
+<DeskPanel @ref="_panel" Title="@(Picking ? "引用项目文件" : "查看源码")" Css="@(Browse ? "source-panel browsing" : "source-panel")" Closed="Closed">
     <p class="source-root"><Icon Name="folder" />@Project.Name · @(Picking ? "当前工作区" : "磁盘上的当前版本")</p>
     @if (Picking || Browse)
     {
         @if (Picking)
         {
             <div class="scope-options">
-            <button aria-pressed="true" disabled>项目文件</button>
-            <button class="switch-quote" @onclick="ChooseQuote">其他对话</button>
+            <button type="button" aria-pressed="true" disabled>项目文件</button>
+            <button type="button" class="switch-quote" @onclick="ChooseQuote">其他对话</button>
             </div>
         }
         <div class="source-query">
             <input class="source-path" placeholder="搜索文件，或输入 src/main.cs:12-20" aria-label="文件路径和行范围"
-                   autocomplete="off" spellcheck="false" maxlength="1048" @bind="Query" @bind:event="oninput"
+                   autocomplete="off" spellcheck="false" maxlength="1048" @bind="_state.Query" @bind:event="oninput"
                    @bind:after="FilterAsync" @onkeydown="KeyDown" />
-            <button class="preview-path" disabled="@(_busy || Query.Length == 0)" @onclick="() => Preview(Query)">预览</button>
+            <button type="button" class="preview-path" disabled="@(_state.Busy || _state.Query.Length == 0)" @onclick="() => PreviewAsync(_state.Query)">预览</button>
         </div>
-        @if (Browse && Query.Length == 0)
+    }
+
+    @if (Browse)
+    {
+        <nav class="source-location" aria-label="当前目录位置">
+            @{ var crumbs = _state.Breadcrumbs(Project.Name); }
+            @for (var i = 0; i < crumbs.Length; i++)
+            {
+                var (name, path) = crumbs[i];
+                var current = i == crumbs.Length - 1;
+                if (i > 0)
+                {
+                    <span class="source-sep" aria-hidden="true">/</span>
+                }
+                <button type="button" class="source-crumb" data-path="@path" title="@(path == "." ? Project.Name : path)"
+                        aria-current="@(current ? "location" : null)" disabled="@(current && _state.Query.Length == 0 && _state.Preview is null)"
+                        @onclick="() => JumpDirectoryAsync(path)">@name</button>
+            }
+            @if (_state.Directory != ".")
+            {
+                <button type="button" class="source-parent" @onclick="ParentAsync"><Icon Name="up" />上一级</button>
+            }
+        </nav>
+        @if (_state.Query.Length == 0 && _state.ShowTruncationNotice)
         {
-            <div class="source-tree" aria-label="项目文件树">
-                <small>目录：@_directory</small>
-                @if (_directory != ".")
-                {
-                    <button class="source-parent" disabled="@_busy" @onclick="Parent"><Icon Name="up"/>上一级</button>
-                }
-                @foreach (var folder in Folders())
-                {
-                    <button class="source-folder" @key="folder" disabled="@_busy" @onclick="() => BrowseDirectory(folder)"><Icon Name="folder"/>@folder</button>
-                }
-                @foreach (var path in DirectFiles())
-                {
-                    <button class="tree-file" @key="path" disabled="@_busy" @onclick="() => Preview(path)"><Icon Name="file"/>@path</button>
-                }
-                <small>仅列出可搜索文件及其目录；隐藏、受保护、空目录和超限项可能省略。@TreeStatus</small>
-            </div>
+            <p class="source-truncated" role="status">仅显示部分目录，可搜索文件或输入路径。</p>
         }
-        else if (!_busy && _preview is null)
+        <div class="source-browser @(_state.Preview is not null ? "has-preview" : null)">
+            <div class="source-pane-list">
+                @if (_state.Query.Length == 0)
+                {
+                    var folders = _state.Folders().ToArray();
+                    var directFiles = _state.DirectFiles().ToArray();
+                    <div class="source-tree" aria-label="项目文件树">
+                        @foreach (var folder in folders)
+                        {
+                            <button type="button" class="source-entry source-folder" @key="folder" data-path="@folder" title="@folder"
+                                    @onclick="() => BrowseDirectoryAsync(folder)">
+                                <Icon Name="folder" /><span class="entry-name">@SourceBrowserState.LeafName(folder)</span><Icon Name="chevron" />
+                            </button>
+                        }
+                        @foreach (var path in directFiles)
+                        {
+                            var active = string.Equals(_state.Preview?.File.Path, path, StringComparison.Ordinal);
+                            <button type="button" class="source-entry tree-file @(active ? "active" : null)" @key="path"
+                                    data-path="@path" title="@path" aria-current="@(active ? "true" : null)"
+                                    @onclick="() => PreviewAsync(path)">
+                                <Icon Name="file" /><span class="entry-name">@SourceBrowserState.LeafName(path)</span>
+                            </button>
+                        }
+                        @if (!_state.Busy && folders.Length == 0 && directFiles.Length == 0)
+                        {
+                            <small class="source-empty">当前目录没有可显示的文件。</small>
+                        }
+                        <small class="source-footnote">隐藏、受保护与空目录不列出。</small>
+                    </div>
+                }
+                else
+                {
+                    <div class="source-list" aria-label="搜索结果">
+                        @foreach (var path in _state.Matches())
+                        {
+                            var active = string.Equals(_state.Preview?.File.Path, path, StringComparison.Ordinal);
+                            <button type="button" class="source-entry @(active ? "active" : null)" @key="path"
+                                    data-path="@path" title="@path" aria-current="@(active ? "true" : null)"
+                                    @onclick="() => ChooseAsync(path)">
+                                <Icon Name="file" /><span class="entry-name">@path</span>
+                            </button>
+                        }
+                    </div>
+                    <small role="status">@_state.SearchStatus</small>
+                }
+            </div>
+            @if (_state.Preview is not null || _state.Error is not null || _state.Busy)
+            {
+                <div class="source-pane-preview">
+                    @if (_state.Preview is not null)
+                    {
+                        <button type="button" class="source-back" @onclick="BackToList"><Icon Name="up" />返回列表</button>
+                    }
+                    @PreviewBody
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        @if (Picking && !_state.Busy && _state.Preview is null)
         {
             <div class="source-list">
-                @foreach (var path in Matches())
+                @foreach (var path in _state.Matches())
                 {
-                    <button @key="path" @onclick="() => Choose(path)"><Icon Name="file"/><span>@path</span></button>
+                    <button type="button" @key="path" data-path="@path" title="@path" @onclick="() => ChooseAsync(path)">
+                        <Icon Name="file" /><span>@path</span>
+                    </button>
                 }
             </div>
-            <small role="status">@SearchStatus</small>
+            <small role="status">@_state.SearchStatus</small>
         }
-    }
-    @if (_error is not null) { <p role="alert">@_error</p> }
-    @if (_busy) { <p role="status">正在读取…</p> }
-    @if (_preview is { } preview)
-    {
-        var file = preview.File;
-        <div class="source-heading">
-            <strong>@file.Path</strong><small>第 @preview.Location.Start–@(preview.Location.End ?? file.EndLine) 行 · 共 @file.TotalLines 行</small>
-        </div>
-        @if (Picking)
-        {
-            <textarea class="source-text" @ref="_text" readonly spellcheck="false" wrap="off" aria-label="文件预览">@preview.Text</textarea>
-            <small>可在路径末尾加 :起始行-结束行，或直接选中预览中的文字。</small>
-        }
-        else
-        {
-            <pre class="source-lines">@foreach (var (index, line) in (preview.Text.EndsWith('\n') ? preview.Text[..^1] : preview.Text).Split('\n').Index())
-                {
-                    var number = file.StartLine + index;
-                    var cited = preview.Location.End is { } end && number >= preview.Location.Start && number <= end;
-                    <span data-line="@number" class="@(cited ? "cited" : null)">@line</span>
-                }</pre>
-        }
-        @if (file.Truncated) { <p class="accent">只显示前 16,000 个字符以内的内容。@(Picking ? "请缩小行范围或选取片段。" : "")</p> }
-        @if (Picking)
-        {
-            <footer>
-                <button class="source-selection" @onclick="() => Attach(true)">仅引用选中文字</button>
-                <button class="primary" disabled="@file.Truncated" @onclick="() => Attach(false)">引用@(preview.Location.End is null ? "全文" : "所选行")</button>
-            </footer>
-        }
+        @PreviewBody
     }
 </DeskPanel>
 
@@ -92,168 +132,114 @@
     [Parameter] public EventCallback<SourceSelection> Selected { get; set; }
     [Parameter, EditorRequired] public EventCallback Closed { get; set; }
 
-    private readonly CancellationTokenSource _stop = new();
     private DeskPanel _panel = default!;
     private ElementReference _text;
     private Checkout Project { get; set; } = default!;
+    private SourceBrowserState _state = default!;
     private bool Picking => Citation is null && !Browse;
-    private bool _busy;
-    private CancellationTokenSource? _search;
-    private FileMatches? _files;
-    private string _filter = "";
-    private string _directory = ".";
-    private FileMatches? _tree;
-    private string TreeStatus => _tree is { Truncated: true } or { ScanLimited: true } ? "目录结果有省略，可直接输入路径。" : "";
-    private SourcePreview? _preview;
-    private string? _error;
-    private string Query { get; set; } = "";
-    private string SearchStatus => _search is not null ? "正在查找…" : _files switch
-    {
-        { ScanLimited: true } => "已达到扫描上限，可直接输入相对路径。",
-        { Truncated: true } or { Paths.Length: > 30 } => "只显示部分结果，继续输入以缩小范围。",
-        { Paths.Length: 0 } => "未找到匹配文件，可直接输入相对路径。",
-        _ => "找不到文件时，可直接输入相对路径。"
-    };
+
+    private RenderFragment PreviewBody => @<text>
+        @if (_state.Error is not null) { <p role="alert">@_state.Error</p> }
+        @if (_state.Busy) { <p role="status">正在读取…</p> }
+        @if (_state.Preview is { } preview)
+        {
+            var file = preview.File;
+            <div class="source-heading">
+                <strong title="@file.Path">@file.Path</strong><small>第 @preview.Location.Start–@(preview.Location.End ?? file.EndLine) 行 · 共 @file.TotalLines 行</small>
+            </div>
+            @if (Picking)
+            {
+                <textarea class="source-text" @ref="_text" readonly spellcheck="false" wrap="off" aria-label="文件预览">@preview.Text</textarea>
+                <small>可在路径末尾加 :起始行-结束行，或直接选中预览中的文字。</small>
+            }
+            else
+            {
+                <pre class="source-lines">@foreach (var (index, line) in (preview.Text.EndsWith('\n') ? preview.Text[..^1] : preview.Text).Split('\n').Index())
+                    {
+                        var number = file.StartLine + index;
+                        var cited = preview.Location.End is { } end && number >= preview.Location.Start && number <= end;
+                        <span data-line="@number" class="@(cited ? "cited" : null)">@line</span>
+                    }</pre>
+            }
+            @if (file.Truncated) { <p class="accent">只显示前 16,000 个字符以内的内容。@(Picking ? "请缩小行范围或选取片段。" : "")</p> }
+            @if (Picking)
+            {
+                <footer>
+                    <button type="button" class="source-selection" @onclick="() => AttachAsync(true)">仅引用选中文字</button>
+                    <button type="button" class="primary" disabled="@file.Truncated" @onclick="() => AttachAsync(false)">引用@(preview.Location.End is null ? "全文" : "所选行")</button>
+                </footer>
+            }
+        }
+    </text>;
 
     protected override async Task OnInitializedAsync()
     {
         Project = Desk.Options.Workspaces.Find(ProjectId)!;
+        _state = new SourceBrowserState(
+            Picking,
+            (directory, token) => WorkspaceFiles.BrowseAsync(Project, directory, token),
+            (name, token) => WorkspaceFiles.DiscoverAsync(Project, name, token),
+            (path, token) => WorkspaceFiles.ReadAsync(Project, SourceReference.Parse(path), token, showContext: !Picking, expected: Expected));
         if (Citation is not null)
         {
-            await Preview(Citation);
+            await _state.PreviewAsync(Citation);
             return;
         }
         if (Browse)
         {
-            await BrowseDirectory(".");
+            await _state.BrowseDirectoryAsync(".");
             return;
         }
-        await SearchAsync("", false);
+        await _state.SearchAsync("", 0);
     }
 
-    private IEnumerable<string> Folders()
+    private Task JumpDirectoryAsync(string directory)
     {
-        var prefix = _directory == "." ? "" : _directory + "/";
-        return (_tree?.Paths ?? []).Where(p => p.StartsWith(prefix, StringComparison.Ordinal) && p[prefix.Length..].Contains('/'))
-            .Select(p => prefix + p[prefix.Length..].Split('/', 2)[0]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        _state.Query = "";
+        return _state.BrowseDirectoryAsync(directory);
     }
 
-    private IEnumerable<string> DirectFiles()
+    private Task ParentAsync()
     {
-        var prefix = _directory == "." ? "" : _directory + "/";
-        return (_tree?.Paths ?? []).Where(p => p.StartsWith(prefix, StringComparison.Ordinal) && !p[prefix.Length..].Contains('/')).Order(StringComparer.Ordinal);
+        _state.Query = "";
+        return _state.ParentAsync();
     }
 
-    private Task Parent()
+    private Task BrowseDirectoryAsync(string directory)
     {
-        var index = _directory.LastIndexOf('/');
-        return BrowseDirectory(index < 0 ? "." : _directory[..index]);
-    }
-
-    private async Task BrowseDirectory(string directory)
-    {
-        _search?.Cancel();
-        _busy = true;
-        _error = null;
-        _preview = null;
-        _tree = null;
-        _directory = directory;
-        try
-        {
-            _tree = await WorkspaceFiles.BrowseAsync(Project, directory, _stop.Token);
-        }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
-        catch (Exception error) when (error is WorkspaceException or IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            _error = "无法列出目录，请核对工作区。";
-        }
-        finally { _busy = false; }
+        return _state.BrowseDirectoryAsync(directory);
     }
 
     private Task FilterAsync()
     {
-        _preview = null;
-        _error = null;
-        if (Browse && Query.Length == 0)
-            return BrowseDirectory(_directory);
-        var name = Query.Split(':', 2)[0].Trim();
-        return name == _filter && (_search is not null || _files is not null)
-            ? Task.CompletedTask : SearchAsync(name, true);
-    }
-
-    private async Task SearchAsync(string name, bool debounce)
-    {
-        _search?.Cancel();
-        using var search = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-        _search = search;
-        _filter = name;
-        _files = null;
-        var token = search.Token;
-        try
-        {
-            if (debounce)
-                await Task.Delay(180, token);
-            var files = await WorkspaceFiles.DiscoverAsync(Project, name, token);
-            token.ThrowIfCancellationRequested();
-            _files = files;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception e) when (e is WorkspaceException or IOException or UnauthorizedAccessException or InvalidDataException or WorkspaceBusyException)
-        {
-            if (!token.IsCancellationRequested)
-                _error = "无法列出项目文件，请核对当前工作区。";
-        }
-        finally
-        {
-            if (_search == search)
-                _search = null;
-        }
-    }
-
-    private IEnumerable<string> Matches()
-    {
-        return (_files?.Paths ?? [])
-            .OrderByDescending(p => Path.GetFileName(p).StartsWith(_filter, StringComparison.OrdinalIgnoreCase))
-            .ThenBy(p => p.Length).Take(30);
+        return _state.FilterAsync(Browse);
     }
 
     private Task KeyDown(KeyboardEventArgs args)
     {
-        return args.Key == "Enter" && !_busy && Query.Length > 0 ? Preview(Query) : Task.CompletedTask;
+        return args.Key == "Enter" && !_state.Busy && _state.Query.Length > 0 ? _state.PreviewAsync(_state.Query) : Task.CompletedTask;
     }
 
-    private Task Choose(string path)
+    private Task ChooseAsync(string path)
     {
-        var colon = Query.IndexOf(':');
-        Query = colon < 0 ? path : path + Query[colon..];
-        return Preview(Query);
+        var colon = _state.Query.IndexOf(':');
+        _state.Query = colon < 0 ? path : path + _state.Query[colon..];
+        return _state.PreviewAsync(_state.Query);
     }
 
-    private async Task Preview(string path)
+    private Task PreviewAsync(string path)
     {
-        _search?.Cancel();
-        _busy = true;
-        _error = null;
-        _preview = null;
-        var token = _stop.Token;
-        try
-        {
-            var file = await WorkspaceFiles.ReadAsync(Project, SourceReference.Parse(path.Trim()), token, showContext: !Picking, expected: Expected);
-            if (!Picking || path == Query)
-                _preview = file;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (InvalidDataException e) { _error = e.Message; }
-        catch (Exception e) when (e is WorkspaceException or IOException or UnauthorizedAccessException or WorkspaceBusyException)
-        {
-            _error = "暂时无法打开文件，请检查工作区是否可用。";
-        }
-        finally { _busy = false; }
+        return _state.PreviewAsync(path);
     }
 
-    private async Task Attach(bool snippet)
+    private void BackToList()
     {
-        if (_preview is not { } current)
+        _state.BackToList();
+    }
+
+    private async Task AttachAsync(bool snippet)
+    {
+        if (_state.Preview is not { } current)
             return;
         try
         {
@@ -261,15 +247,14 @@
             if (snippet && range is not [_, _])
                 return;
             var selection = snippet ? current.Select(range![0], range[1]) : current.Select();
-            if (current == _preview && await _panel.ExitAsync())
+            if (current == _state.Preview && await _panel.ExitAsync())
                 await Selected.InvokeAsync(selection);
         }
-        catch (InvalidDataException e) { _error = e.Message; }
+        catch (InvalidDataException e) { _state.SetError(e.Message); }
     }
 
     public void Dispose()
     {
-        _stop.Cancel();
-        _stop.Dispose();
+        _state?.Dispose();
     }
 }

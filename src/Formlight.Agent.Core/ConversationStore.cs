@@ -250,10 +250,14 @@ public sealed partial class ConversationStore(string directory)
             if (last?.NeedsReview != true && reviewedTurn.HasValue)
                 throw new InvalidDataException("Unexpected or stale reviewed turn ID.");
 
+            static bool Undelivered(TurnRecord previous, int? delivered)
+            {
+                return delivered is null || previous.Result.StepFor(delivered.Value) is not { Compaction: null };
+            }
             ImmutableArray<HumanQuestion> questions = last is null ? [] : [.. last.Questions.Where(q => q.Pending ||
-                q.DeliveredRequest is null || last.Result.StepFor(q.DeliveredRequest.Value) is null).Select(q => q with { DeliveredRequest = null })];
+                Undelivered(last, q.DeliveredRequest)).Select(q => q with { DeliveredRequest = null })];
             ImmutableArray<BackgroundCompletion> jobEvents = last is null ? [] : [.. last.JobEvents.Where(e =>
-                e.DeliveredRequest is null || last.Result.StepFor(e.DeliveredRequest.Value) is null).Select(e => e with { DeliveredRequest = null })];
+                Undelivered(last, e.DeliveredRequest)).Select(e => e with { DeliveredRequest = null })];
             if (autoJobContinue && !editing)
                 throw new InvalidDataException("Automatic job continuation requires an editing turn.");
             if (automaticJob is { } job)
@@ -340,7 +344,7 @@ public sealed partial class ConversationStore(string directory)
             };
             var file = FileFor(path, entry.Sequence);
             Save(file, entry, replace: false);
-            return new ConversationTurn(lease, entry, context, policy, next => Save(file, next, replace: true));
+            return new ConversationTurn(lease, entry, context, policy, next => Save(file, next, replace: true), last?.Plan);
         }
         catch
         {

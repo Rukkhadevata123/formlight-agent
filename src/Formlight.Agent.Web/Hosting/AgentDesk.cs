@@ -761,16 +761,24 @@ internal sealed class AgentDesk : IAsyncDisposable
             {
                 throw new InvalidDataException("工作区已移除、失效或分支已改变，请重新选择。");
             }
-            var role = input.Inputs?.Review is not null || !input.Editing && !input.Planning &&
-                previous?.Summary.Review is not null && ConversationContext.IsContinuation(input.Prompt)
-                ? "review" : input.Planning ? "plan" : "ordinary";
-            var routes = Providers.ResolveRoutes(role, input.Provider, input.Effort, !input.UseRole || predecessor is not null || input.AutomaticJob.HasValue);
+            var request = new TurnRequest(input.Prompt, input.Editing, input.Provider, input.ConversationId,
+                input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
+                Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs)
+            {
+                PreviousReview = previous?.Summary.Review,
+                Planning = input.Planning,
+                PlanApproval = input.PlanApproval,
+                AutoJobContinue = input.AutoJobContinue,
+                AutomaticJob = input.AutomaticJob
+            };
+            var explicitModel = !input.UseRole || request.FromQueue || request.AutomaticJob.HasValue;
+            var routes = request.ResolveRoutes(Providers, explicitModel);
             if (input.ExpectedRoutes is { } expectedRoutes && routes != expectedRoutes)
                 throw new InvalidDataException("角色模型已变化，请重新核对本轮和摘要的目标提供方。");
-            var resolved = routes.Primary;
-            Providers.VerifyHistoryTransfer(previous?.Summary.Model, resolved.Choice, input.AllowHistoryTransfer);
+            Providers.VerifyHistoryTransfer(previous?.Summary.Model, routes.Primary.Choice, input.AllowHistoryTransfer);
             var provider = await Providers.ConnectRoleAsync(routes, _http, input.Editing, input.AllowHistoryTransfer, token);
-            input = input with { Provider = resolved.Choice, Effort = resolved.Effort };
+            request = request.WithRoutes(routes);
+
             var lease = await workspace.Slot.AcquireAsync(token);
             IWorkspaceSession? session = null;
             AgentRun? agent = null;
@@ -781,25 +789,12 @@ internal sealed class AgentDesk : IAsyncDisposable
                 var head = session.Target.Branch is { } branch ? "refs/heads/" + branch : session.Target.Commit;
                 if (session.Target.DirectoryId != workspace.Identity || head != workspace.Head)
                     throw new InvalidDataException("目录或 Git 状态已改变，请重新选择工作区。");
-                var request = new TurnRequest(input.Prompt, input.Editing, input.Provider, input.ConversationId,
-                    input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
-                    Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs)
-                {
-                    PreviousReview = previous?.Summary.Review,
-                    Planning = input.Planning,
-                    PlanApproval = input.PlanApproval,
-                    AutoJobContinue = input.AutoJobContinue,
-                    AutomaticJob = input.AutomaticJob,
-                    ModelSource = resolved.Source,
-                    EffortSource = resolved.EffortSource,
-                    SummaryRole = routes.Summary
-                };
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
                     (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn, _gitReport, webHttp: _http);
                 if (await workspace.Slot.Workspace.CurrentHeadAsync(token) != workspace.Head)
                     throw new InvalidDataException("准备期间 Git 分支已改变，请重新选择工作区。");
                 var entry = Describe(agent.Turn.Snapshot, previous?.Summary);
-                var run = new ActiveTurn(agent, input.Provider, workspace);
+                var run = new ActiveTurn(agent, request.Provider, workspace);
                 lock (_gate)
                 {
                     token.ThrowIfCancellationRequested();
@@ -817,7 +812,12 @@ internal sealed class AgentDesk : IAsyncDisposable
             }
             catch
             {
-                agent?.Dispose();
+                if (agent is not null)
+                {
+                    try { published = agent.AbortAdmission(); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { }
+                    agent.Dispose();
+                }
                 try
                 {
                     await using (lease)
@@ -847,13 +847,22 @@ internal sealed class AgentDesk : IAsyncDisposable
 
     private void RecoverAdmission(TurnRecord record)
     {
-        // Begin already advanced the durable sequence. Even a queued successor can fail before RunAsync.
+        // Begin already advanced the durable sequence. Always recover Web from the final persisted snapshot.
         var id = record.ConversationId;
         lock (_history)
         {
+            var durable = record;
+            try { durable = _store.At(id, record.Sequence); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
             lock (_gate)
             {
-                _threads[id] = new(Describe(record) with { Error = "初始化未完成，请检查配置后重新发送。" });
+                var previous = _threads.GetValueOrDefault(id)?.Summary;
+                var summary = Describe(durable, previous);
+                _threads[id] = new(summary with
+                {
+                    Error = "初始化未完成，请检查配置后重新发送。",
+                    Revision = summary.Revision + 1
+                });
             }
         }
         Updates.Signal();

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
+using Formlight.Agent.Hosting;
 using Formlight.Agent.Models;
 using static Formlight.Agent.Checks.Fixtures.DeskFixture;
 using static Formlight.Agent.Checks.Fixtures.ResponseFixture;
@@ -79,6 +80,7 @@ internal static class PersonalizationChecks
         catalog.SetRole("ordinary", null, new(primary.Id, primary.Model));
         catalog.SetRole("plan", null, new(secondary.Id, secondary.Model, Effort: "high"));
         catalog.SetRole("review", null, new(secondary.Id, secondary.Model, Effort: "low"));
+        CheckContinuationRoutes(catalog, primary, secondary);
         var main = new ResponseFixture(Answer("Initial private-state-free prose."), Answer("Explicit model."), Answer("After checkpoint."));
         var alternate = new ResponseFixture(Answer("Planning only."), Answer("""{"findings":[],"limitations":"static review"}"""),
             Answer("Summary on secondary."), Answer("Consented new provider."))
@@ -132,6 +134,76 @@ internal static class PersonalizationChecks
         Expect(allowed.Status == 0 && alternate.Requests.Count == 4, allowed.Trace);
         var reopened = new ProviderCatalog(files.Settings);
         Expect(reopened.Role("plan")?.Effort == "high" && reopened.Role("summary")?.Provider == secondary.Id, "Role settings did not persist.");
+        await CheckSummaryOutputBudgets(token);
+    }
+
+    private static async Task CheckSummaryOutputBudgets(CancellationToken token)
+    {
+        var cases = new (int MainOutput, int? SummaryOutput, int Preference, int Expected, bool Adjusted)[]
+        {
+            (256, 2048, 2048, 2048, false),
+            (2048, 256, 2048, 256, true),
+            (256, 2048, 512, 512, false),
+            (256, null, 2048, 256, true)
+        };
+        foreach (var (mainOutput, summaryOutput, preference, expected, adjusted) in cases)
+        {
+            using var files = new WorkspaceFixture();
+            var options = await ConfigureLocalAsync(files, token);
+            var catalog = options.Providers;
+            var initial = catalog.Choices().Single();
+            catalog.SetLimits(initial, 8192, mainOutput, initial.Timeouts, 8, null);
+            catalog.SetHarness(catalog.Harness(), user: new(SummaryTokens: preference));
+            if (summaryOutput is { } limit)
+            {
+                catalog.Save("summary-role", "https://provider.invalid/api", "summary-model", "dummy-fixture",
+                    replace: false, allowPrivateFile: true);
+                var sum = catalog.Choices().Single(c => c.Id == "summary-role");
+                catalog.SetLimits(sum, 8192, limit, sum.Timeouts, 8, null);
+                catalog.SetRole("summary", null, new(sum.Id, sum.Model));
+            }
+            var mainChoice = catalog.Choices().Single(c => c.Id == initial.Id);
+            var transport = new ResponseFixture(Answer("Seed."), Answer("Compacted."));
+            await using var desk = Open(options, transport, token);
+            var id = await desk.StartAsync(new("Start", "local", mainChoice, false, null, null, false, AllowHistoryTransfer: true));
+            await FinishedAsync(desk, id, token);
+            var origin = options.Home.Store.Recent(id).First();
+            Expect(transport.Requests[0].GetProperty("max_output_tokens").GetInt32() == mainOutput,
+                $"Ordinary turn output changed unexpectedly for ({mainOutput}, {summaryOutput}, {preference}).");
+
+            await desk.StartAsync(new("/compact", "local", mainChoice, false, id, origin.TurnId, false, AllowHistoryTransfer: true));
+            await FinishedAsync(desk, id, token);
+            var compacted = options.Home.Store.Recent(id).First();
+            var body = transport.Requests[1];
+            var expectedModel = summaryOutput.HasValue ? "summary-model" : mainChoice.Model;
+            var setting = compacted.Settings.Single(s => s.Name == "summaryTokens");
+            Expect(body.GetProperty("model").ValueEquals(expectedModel) &&
+                body.GetProperty("max_output_tokens").GetInt32() == expected &&
+                setting.Value == expected.ToString() &&
+                (setting.Adjustment is not null) == adjusted,
+                $"Summary budget mismatch for ({mainOutput}, {summaryOutput?.ToString() ?? "none"}, {preference}): model={body.GetProperty("model")}, wire={body.GetProperty("max_output_tokens")}, setting={setting.Value} ({setting.Adjustment})");
+        }
+    }
+
+    private static void CheckContinuationRoutes(ProviderCatalog catalog, ProviderChoice primary, ProviderChoice secondary)
+    {
+        var resume = new TurnRequest(" 继续 ", false, primary, Guid.NewGuid(), Guid.NewGuid(), null)
+        {
+            PreviousReview = new ReviewTarget(Branch: "main")
+        };
+        var routes = resume.ResolveRoutes(catalog, explicitModel: false);
+        var bound = resume.WithRoutes(routes);
+        Expect(bound.Provider == secondary && bound.ModelSource == "role:review" &&
+            bound.Effort == "low" && bound.EffortSource == "role:review", "Review continuation lost its role or effort.");
+
+        Expect((resume with { Planning = true }).ResolveRoutes(catalog, false).Primary.Source == "role:plan",
+            "Planning inherited a review.");
+        Expect((resume with { Editing = true }).ResolveRoutes(catalog, false).Primary.Source == "role:ordinary",
+            "Editing inherited a review.");
+        Expect((resume with { Prompt = "Continue normally." }).ResolveRoutes(catalog, false).Primary.Source == "role:ordinary",
+            "A new question inherited a review.");
+        Expect(resume.ResolveRoutes(catalog, explicitModel: true).Primary.Choice == primary,
+            "The inherited role overrode an explicit model.");
     }
 
     internal static async Task RetryClassification(CancellationToken token)

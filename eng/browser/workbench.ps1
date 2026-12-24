@@ -1,20 +1,35 @@
-# Exercise source browsing, real tool receipts, full per-turn diff and two-tab recovery.
+﻿# Exercise source browsing, real tool receipts, full per-turn diff and two-tab recovery.
 $null = Invoke-BrowserCommand $a Page.bringToFront
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
 $null = Invoke-BrowserCommand $b Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
 $folder = [IO.Directory]::CreateDirectory((Join-Path $root 'workbench'))
 $target = Join-Path $folder.FullName 'target.txt'
+$longName = 'very-long-component-filename-for-ellipsis-truncation-check-example.cs'
 [IO.File]::WriteAllText($target,"before`n")
+[IO.File]::WriteAllText((Join-Path $folder.FullName $longName), "public class LongFileNameSample {}`n")
 $null = Invoke-Page $a "document.querySelector('.new').click()"
 Wait-PageState $a "!!document.querySelector('.welcome textarea')"
 Select-Workspace $a $root -Recent
 $null = Invoke-Page $a "document.querySelector('.browse-source').click()"
-Wait-PageState $a "Array.from(document.querySelectorAll('.source-folder')).some(b=>b.textContent.trim()==='workbench')"
-$null = Invoke-Page $a "Array.from(document.querySelectorAll('.source-folder')).find(b=>b.textContent.trim()==='workbench').click()"
-Wait-PageState $a "document.querySelector('.tree-file')?.innerText.includes('workbench/target.txt')"
-$null = Invoke-Page $a "document.querySelector('.tree-file').click()"
-Wait-PageState $a "document.querySelector('.source-lines')?.innerText.includes('before') && !document.querySelector('.source-selection')"
+Wait-PageState $a "Array.from(document.querySelectorAll('.source-folder')).some(b=>b.dataset.path==='workbench' && b.querySelector('.entry-name')?.textContent.trim()==='workbench')"
+Wait-PageState $a "(() => { const row = document.querySelector('.source-folder'); if (!row) return false; const r = row.getBoundingClientRect(); const icon = row.querySelector('.icon:first-child')?.getBoundingClientRect(); const name = row.querySelector('.entry-name')?.getBoundingClientRect(); const chev = row.querySelector('.icon:last-child')?.getBoundingClientRect(); return getComputedStyle(row).justifyContent !== 'center' && icon && name && chev && icon.left - r.left <= 16 && name.left >= icon.right && r.right - chev.right <= 16 && document.querySelector('.source-location .source-crumb')?.textContent.trim() === 'demo-project'; })()"
+Save-View $a 'source-tree-root'
+$null = Invoke-Page $a "document.querySelector('.source-folder[data-path=workbench]').focus()"
+Wait-PageState $a "document.activeElement?.dataset.path==='workbench'"
+$null = Invoke-Page $a "document.querySelector('.source-folder[data-path=workbench]').click()"
+Wait-PageState $a "!!document.querySelector('.tree-file[data-path=`"workbench/target.txt`"]') && document.querySelector('.tree-file[data-path=`"workbench/target.txt`"] .entry-name')?.textContent.trim()==='target.txt' && !!document.querySelector('.tree-file[data-path=`"workbench/$longName`"]') && document.querySelector('.source-location')?.textContent.includes('workbench')"
+$null = Invoke-Page $a "document.querySelector('.tree-file[data-path=`"workbench/target.txt`"]').click()"
+Wait-PageState $a "(() => { const panel = document.querySelector('.source-panel'); const list = document.querySelector('.source-pane-list')?.getBoundingClientRect(); const preview = document.querySelector('.source-pane-preview')?.getBoundingClientRect(); return document.querySelector('.source-lines')?.innerText.includes('before') && !document.querySelector('.source-selection') && document.querySelector('.tree-file[data-path=`"workbench/target.txt`"]')?.getAttribute('aria-current')==='true' && panel.scrollWidth<=panel.clientWidth && list && preview && list.right <= preview.left + 1; })()"
 Save-View $a 'source-tree'
+# Narrow viewport toggles between file preview and directory list while preserving subdirectory position.
+$null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=360;height=780;deviceScaleFactor=1;mobile=$true}
+Wait-PageState $a "document.documentElement.scrollWidth<=innerWidth && getComputedStyle(document.querySelector('.source-back')).display!=='none' && getComputedStyle(document.querySelector('.source-pane-list')).display==='none'"
+Save-View $a 'source-tree-mobile'
+$null = Invoke-Page $a "document.querySelector('.source-back').click()"
+Wait-PageState $a "!document.querySelector('.source-lines') && !!document.querySelector('.tree-file[data-path=`"workbench/target.txt`"]')"
+$null = Invoke-Page $a "document.querySelector('.source-parent').click()"
+Wait-PageState $a "!!document.querySelector('.source-folder[data-path=workbench]')"
+$null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
 $null = Invoke-Page $a "document.querySelector('.source-panel header button').click()"
 Wait-PageState $a "!document.querySelector('.panel')"
 $null = Invoke-Page $a "document.querySelector('.modes button:last-child').click()"

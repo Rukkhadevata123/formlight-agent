@@ -27,7 +27,7 @@ public sealed record HarnessPolicy(
     public ImmutableArray<EffectiveSetting> Report { get; init; } = [];
 
     /// <summary>Apply model limits even for standalone calls outside the Web and CLI hosts.</summary>
-    public HarnessPolicy ForWindow(int input, int output)
+    public HarnessPolicy ForWindow(int input, int output, int? summaryOutput = null)
     {
         var batch = Math.Min(ToolBatchTokens, input / 3);
         return this with
@@ -35,7 +35,7 @@ public sealed record HarnessPolicy(
             ToolBatchTokens = batch,
             ToolItemTokens = Math.Min(ToolItemTokens, batch),
             PriorityToolTokens = Math.Min(PriorityToolTokens, batch),
-            SummaryTokens = Math.Min(SummaryTokens, output),
+            SummaryTokens = Math.Min(SummaryTokens, summaryOutput ?? output),
             InstructionTokens = Math.Min(InstructionTokens, input / 8),
             SkillIndexTokens = Math.Min(SkillIndexTokens, input / 10),
             SkillDescriptionTokens = OmitSkillDescriptions ? 0 : SkillDescriptionTokens

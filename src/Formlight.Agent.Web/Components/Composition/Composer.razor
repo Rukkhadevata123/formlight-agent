@@ -387,7 +387,7 @@ else
     private string? _commandInvocation;
     private (string Project, Guid? Conversation) _personalizationKey;
     private string? _commandError;
-    private string RoleName => Reviewing ? "review" : Planning ? "plan" : "ordinary";
+    private string RoleName => TurnRequest.ModelRole(Reviewing, Planning);
     private RoleSelection? RolePreview => Routes?.Primary;
     private RoleSelection? SummaryPreview => Routes?.Summary;
     private RoleRoutes? Routes

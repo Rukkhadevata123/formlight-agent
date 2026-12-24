@@ -122,13 +122,25 @@ public sealed class AskCommand(HttpClient modelHttp)
             }
             await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
-            var role = input.Review is not null || !input.Editing && !input.Planning && previous?.Review is not null &&
-                ConversationContext.IsContinuation(input.Question) ? "review" : input.Planning ? "plan" : "ordinary";
-            var routes = providers.ResolveRoutes(role, settings, input.Effort, input.Provider is not null || input.Model is not null || input.Preset is not null);
-            var resolved = routes.Primary;
-            providers.VerifyHistoryTransfer(previous?.Model, resolved.Choice, input.AllowHistoryTransfer);
-            settings = resolved.Choice;
+            var inputs = new TurnInputs
+            {
+                WebProvider = input.WebProvider,
+                Review = input.Review,
+                RulePaths = [.. input.RulePaths],
+                Skills = [.. input.Skills]
+            };
+            var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
+                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record, Inputs: inputs)
+            {
+                PreviousReview = previous?.Review?.Target,
+                Planning = input.Planning,
+                PlanApproval = input.PlanApproval
+            };
+            var explicitModel = input.Provider is not null || input.Model is not null || input.Preset is not null;
+            var routes = request.ResolveRoutes(providers, explicitModel);
+            providers.VerifyHistoryTransfer(previous?.Model, routes.Primary.Choice, input.AllowHistoryTransfer);
             var provider = await providers.ConnectRoleAsync(routes, modelHttp, input.Editing, input.AllowHistoryTransfer, token);
+
             var images = new List<PngInput>();
             foreach (var path in input.Images)
             {
@@ -139,32 +151,19 @@ public sealed class AskCommand(HttpClient modelHttp)
                 await stream.ReadExactlyAsync(bytes, token);
                 images.Add(new PngInput(bytes));
             }
-            var inputs = new TurnInputs
+            var attachments = inputs with
             {
-                WebProvider = input.WebProvider,
-                Review = input.Review,
                 References = [.. input.Files.Select(SourceReference.Parse)],
-                RulePaths = [.. input.RulePaths],
-                Skills = [.. input.Skills],
                 Quotes = [.. input.Quotes.Select(q => ConversationCommands.Quote(home.Store, q))],
                 Images = [.. images]
             };
-            var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
-                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, resolved.Effort, Record: input.Record, Inputs: inputs)
-            {
-                PreviousReview = previous?.Review?.Target,
-                Planning = input.Planning,
-                PlanApproval = input.PlanApproval,
-                ModelSource = resolved.Source,
-                EffortSource = resolved.EffortSource,
-                SummaryRole = routes.Summary
-            };
+            request = request.WithRoutes(routes) with { Inputs = attachments };
             using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token, webHttp: modelHttp);
             if (input.WebProvider is { } web)
                 error.WriteLine($"Web enabled for this turn: {web}. DeepSeek receives search keywords and public URLs.");
             var current = run.Turn.Snapshot;
             error.WriteLine($"Conversation {current.ConversationId:N} | Turn {current.TurnId:N}");
-            error.WriteLine($"Model {settings.DisplayName} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
+            error.WriteLine($"Model {request.Provider.DisplayName} | Workspace {input.Project}/{input.Workspace} | Request limit {provider.MaxRequests}");
             if (current.Review is { } review)
             {
                 error.WriteLine($"Review {review.Description}");

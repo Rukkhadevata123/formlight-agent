@@ -10,8 +10,9 @@
     <small>留空时沿用@(_project ? "全局设置" : "程序默认值")。保存后从下一轮生效。</small>
     @{
         var global = _draft with { Project = new() };
-        var inherited = _project ? global.Preview(PreviewModel) : HarnessPolicy.Default;
-        var preview = (_project ? _draft : global).Preview(PreviewModel);
+        var summaryModel = PreviewSummaryModel;
+        var inherited = _project ? global.Preview(PreviewModel, summaryModel) : HarnessPolicy.Default;
+        var preview = (_project ? _draft : global).Preview(PreviewModel, summaryModel);
     }
     <form @key="_project" @onsubmit="Save" @onsubmit:preventDefault>
         @Toggle("autoCompact", "自动压缩", Draft.AutoCompact, value => Draft = Draft with { AutoCompact = value })
@@ -76,6 +77,16 @@
     private bool _project;
     private string? _error;
     private ProviderChoice? PreviewModel => Model is { Problem: null } ? Model : null;
+    private ProviderChoice? PreviewSummaryModel
+    {
+        get
+        {
+            if (PreviewModel is not { } model || Desk.Providers.Role("summary") is null)
+                return null;
+            try { return Desk.Providers.ResolveRoutes("ordinary", model, null, false).Summary?.Choice; }
+            catch (InvalidDataException) { return null; }
+        }
+    }
     private HarnessOverrides Draft
     {
         get => _project ? _draft.Project : _draft.User;

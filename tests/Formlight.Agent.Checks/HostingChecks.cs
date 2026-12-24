@@ -51,6 +51,39 @@ internal static class HostingChecks
         File.WriteAllText(Path.Combine(files.First, "probe"), "still open");
         Expect((await session.ReadFileAsync("probe", cancellationToken: token)).Data?.Content == "still open", "The turn closed a borrowed session.");
 
+        // CLI callers have no Web publication callback. Admission must still restore their reservation.
+        TurnRecord draft;
+        using (var planning = home.Store.Begin(session.Target, "Plan", planning: true, requestLimit: 2))
+        {
+            planning.UpdatePlan(planning.Snapshot.TurnId, "Inspect", "Verify", [new("read", "Read source", PlanStepStatus.Pending)]);
+            draft = planning.Snapshot;
+        }
+        var edit = new TurnRequest("Edit", true, choice, draft.ConversationId, draft.TurnId, null)
+        {
+            PlanApproval = draft.Plan!.Version
+        };
+        try
+        {
+            using var rejected = await AgentRun.CreateAsync(home, providers, session, edit, provider, token,
+                (_, _) => throw new IOException("Rejected edit."));
+            throw new InvalidOperationException("Expected edit binding to fail.");
+        }
+        catch (IOException error) when (error.Message == "Rejected edit.") { }
+        var restored = home.Store.Recent(draft.ConversationId).First();
+        var retry = edit with { ExpectedTurn = restored.TurnId, PlanApproval = restored.Plan!.Version };
+        using (var aborted = await AgentRun.CreateAsync(home, providers, session, retry, provider, token))
+        {
+            aborted.AbortAdmission();
+            var rejected = false;
+            try { await aborted.RunAsync(token); }
+            catch (InvalidOperationException) { rejected = true; }
+            Expect(rejected && model.Requests.Count == 1 && aborted.Turn.Snapshot.Result.RequestNumber == 0,
+                "An aborted admission started a model request.");
+        }
+        Expect(restored.PlanReservation == 0 && restored.Plan?.Status == PlanStatus.Draft &&
+            restored.Plan.RemainingRequests == draft.Plan.RemainingRequests,
+            "Admission without a publication callback consumed plan budget.");
+
         // History remains accessible while the provider registry needs repair.
         File.WriteAllText(settings, "invalid");
         using var http = new HttpClient(new ResponseFixture());

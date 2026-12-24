@@ -52,7 +52,7 @@ public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, 
     {
         RequestPhase.Cancelling => Label(RequestPhase.Cancelling),
         _ when Cancelling && !Inspecting => "正在停止",
-        RequestPhase.RetryWait when Turn.Result.Diagnostics?.Retry is { } wait => $"已限流 · 等待 {wait.DelaySeconds} 秒后重试",
+        RequestPhase.RetryWait when Turn.Result.Diagnostics?.Retry is { } wait => $"{RetryReason(wait)} · 等待 {wait.DelaySeconds} 秒后重试",
         RequestPhase.Writing when Turn.Result.Diagnostics?.Requests.LastOrDefault()?.Input?.Compaction is not null
             => "正在压缩上下文",
         var phase => Label(phase)
@@ -80,12 +80,17 @@ public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, 
         }
     }
 
+    internal static string RetryReason(RateLimitWait wait)
+    {
+        return wait.Kind == "before-send" ? "发送前失败" : "服务限流";
+    }
+
     internal static string Label(RequestPhase? phase)
     {
         return phase switch
         {
             RequestPhase.Waiting => "等待模型首次响应",
-            RequestPhase.RetryWait => "限流后等待重试",
+            RequestPhase.RetryWait => "等待重试",
             RequestPhase.Reasoning => "模型推理中",
             RequestPhase.Writing => "正在回答",
             RequestPhase.Arguments => "接收工具参数",

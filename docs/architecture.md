@@ -28,6 +28,8 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 两个入口共用 [AgentHome](../src/Formlight.Agent.Hosting/AgentHome.cs)，从同一配置目录读取模型选择、对话和恢复路径。宿主先打开工作会话，再构造 [AgentRun](../src/Formlight.Agent.Hosting/AgentRun.cs)。它借用工作会话，自己持有对话的写入权，避免两个请求同时推进同一段对话。会话由外层宿主负责关闭。
 
+Web 和 CLI 通过 `TurnRequest.EffectiveReview` 判断审查目标，模型角色选择与实际采集差异使用同一个判断。`ResolveRoutes` 交给 [ProviderCatalog](../src/Formlight.Agent.Models/ProviderCatalog.Roles.cs) 一起解析主模型和可选摘要模型，宿主核对历史传输并连接后，`WithRoutes` 把选择与诊断来源写回请求。角色不授予工具权限。附件路径供记忆排序和规则加载共用，显式规则路径与 Git 范围只参与后者。
+
 [WorkspaceRegistry](../src/Formlight.Agent.Web/Hosting/WorkspaceRegistry.cs) 维护最近目录、物理目录身份和 Git 引用。选中时复核，续接时再对照原对话的绑定。[WorkspaceSlot](../src/Formlight.Agent.Web/Hosting/WorkspaceSlot.cs) 让同一目录中的活动轮次共用一个执行宿主。后台任务在确认接收前独立持有该宿主，最后一个使用者完成清理后释放写入权。配置目录中保存的工作区列表本身不持有锁。
 
 [AgentDesk](../src/Formlight.Agent.Web/Hosting/AgentDesk.cs) 在短锁内核对上一轮并预留对话。模型连接、Git 采集、附件读取和规则加载都在锁外完成。其他工作区可以同时开始请求，重复提交同一对话会被拒绝。发布前再核对目录身份、Git 引用、工作区绑定和原对话。准备失败时释放预留与工作会话。若历史已经写入新轮次，侧栏同步到该轮。关闭服务时先取消并等待准备中的请求退出，再等待活动轮次和后台任务。

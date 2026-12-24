@@ -177,13 +177,13 @@ dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --loc
 [CI](../.github/workflows/ci.yml) 按提交固定 MiniMcp 和 Execution。[联调脚本](../eng/check-minimcp.sh) 从同级的 MiniMcp 源码构建 CLI，产物放在 Agent 的 `artifacts/` 下。已有检出时核对版本，跳过克隆。
 
 ```sh
-git clone --branch v2.4.1 --depth 1 https://github.com/Rukkhadevata123/formlight-minimcp.git ../formlight-minimcp
+git clone --branch v2.4.2 --depth 1 https://github.com/Rukkhadevata123/formlight-minimcp.git ../formlight-minimcp
 bash eng/check-minimcp.sh
 ```
 
 [本机与 MiniMcp 共用的样例](../tests/Formlight.Agent.Checks/Integration/WorkspaceChecks.cs)核对中文和空格路径、相对目录、glob、正则上下文、字面无命中、跳过与返回上限、取消和按行预览。
 
-也可以直接指定 [MiniMcp 2.4.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.1) 发布包中的 DLL，跳过源码构建。自包含版用 `app/minimcp.dll`，框架依赖版用 `cli/minimcp.dll`。
+也可以直接指定 [MiniMcp 2.4.2](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.2) 发布包中的 DLL，跳过源码构建。自包含版用 `app/minimcp.dll`，框架依赖版用 `cli/minimcp.dll`。
 
 ```sh
 dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --minimcp /path/to/cli/minimcp.dll
@@ -242,7 +242,14 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 
 [请求回放](../tests/Formlight.Agent.Checks/ResponsesChecks.cs)覆盖 SDK 请求参数与回报不同、公开摘要、私有续接项、缓存、缺失用量和中断。浏览器回放还覆盖菜单定位、弹窗关闭动画、字段排序、保存后重载以及窄屏下的请求明细。
 
-`PersonalizationChecks` 用两个模拟端点检验角色优先级、独立摘要预算、实际请求模型、凭据隔离、跨提供方拒绝发送和确认后续接，并验证目录规则、同名技能、手动资料读取、模板参数与分类重试。[浏览器个性化场景](../eng/browser/personalization.ps1)检查角色设置、仅本机预览、显式使用展开文本及规则/技能的实际请求内容。
+排查计划额度、压缩和源码浏览问题时，可在 Release 构建后运行以下检查。
+
+```sh
+dotnet run --project tests/Formlight.Agent.Checks -c Release --no-build -- --check TurnOwnership PlanAdmissionFailure CompactionDelivery RoleRouting ScopedRulesAndCommands RetryClassification SourceBrowserCoordination
+pwsh -NoProfile -File ./eng/check-browser.ps1 -Screenshots artifacts/screens
+```
+
+第一条检查初始化失败后的额度归还、撤销后拒绝启动、压缩前后的问题与作业送达、独立摘要的请求上限、规则和技能、重试分类及源码预览竞态。第二条运行完整浏览器流程。[工作台场景](../eng/browser/workbench.ps1)核对目录对齐、键盘焦点、窄屏返回和诊断跳转。[个性化场景](../eng/browser/personalization.ps1)等待普通角色保存后出现思考等级选择器，再检查命令预览、展开文本及规则和技能的实际发送内容。
 
 浏览器还在 Bash 执行时发送临时追问，核对费用和主线状态。在窄屏中保存两种范围的记忆，检查另一标签页的列表同步与过期删除确认。从选中轮次分叉后，切换引用来源并连续重选 `guide.txt:1`，确认预览和发送的都是这 11 个字符。
 
@@ -258,7 +265,7 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 
 在 Windows x64 或 Linux x64 上使用 PowerShell 7.3 及以上版本。首次打包从仓库根目录运行 `pwsh -NoProfile -File eng/package.ps1`。再次打包时用 `-OutputDirectory` 指定新目录。使用 `-CheckDirectory` 指向已解压的发布包根目录，可以跳过构建，仅验收安装结果。
 
-[打包脚本](../eng/package.ps1)核对 Web 与 CLI 的同名文件，合并运行时，解压后检查版本、离线回放、空配置登录和静态资源。主分支 CI 上传通过验收的包。发布时先确认该提交在两个平台都通过，再推送匹配 `Directory.Build.props` 版本号的标签（例如 `v0.1.0`）。标签工作流重新验证并发布两份自包含包和 `SHA256SUMS`。
+[打包脚本](../eng/package.ps1)核对 Web 与 CLI 的同名文件，合并运行时，解压后检查版本、离线回放、空配置登录和静态资源。主分支 CI 上传通过验收的包。发布时先确认该提交在两个平台都通过，再推送匹配 `Directory.Build.props` 版本号的标签（例如 `v0.2.0`）。标签工作流重新验证并发布两份自包含包和 `SHA256SUMS`。
 
 ## 何时需要真实模型
 

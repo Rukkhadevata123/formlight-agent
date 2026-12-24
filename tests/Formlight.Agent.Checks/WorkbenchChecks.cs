@@ -148,6 +148,87 @@ internal static class WorkbenchChecks
             "Fixed source did not compile.");
     }
 
+    internal static async Task SourceBrowserCoordination(CancellationToken token)
+    {
+        // 1. Overlapping slow preview vs fast preview / directory switch / back-to-list discards stale results and errors.
+        var target = new Formlight.Agent.Core.WorkspaceBinding("local", "main", "main", null, "local", "dir");
+        SourcePreview MakePreview(string path, string content)
+        {
+            return new(target, new(path), new(path, 1, 1, 1, false, content), null);
+        }
+
+        var slowGate = new TaskCompletionSource<SourcePreview>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowErrorGate = new TaskCompletionSource<SourcePreview>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowCancelled = false;
+        var slowErrorCancelled = false;
+        using var browser = new Formlight.Agent.Web.Components.Composition.SourceBrowserState(
+            picking: false,
+            browse: (dir, _) => Task.FromResult(new FileMatches([dir == "." ? "a/first.cs" : $"{dir}/leaf.cs"], 0, false, false)),
+            discover: (name, _) => Task.FromResult(new FileMatches(name.Length == 0 ? [] : [$"src/{name}"], 0, false, false)),
+            read: (path, ct) =>
+            {
+                if (path == "slow.cs")
+                {
+                    ct.Register(() => slowCancelled = true);
+                    return slowGate.Task;
+                }
+                if (path == "slow-fail.cs")
+                {
+                    ct.Register(() => slowErrorCancelled = true);
+                    return slowErrorGate.Task;
+                }
+                return Task.FromResult(MakePreview(path, "fast content"));
+            });
+
+        var slowRead = browser.PreviewAsync("slow.cs");
+        var fastRead = browser.PreviewAsync("fast.cs");
+        await fastRead;
+        Expect(slowCancelled && browser.Preview?.File.Path == "fast.cs" && !browser.Busy,
+            "Newer preview did not cancel older read or finish cleanly.");
+        slowGate.SetResult(MakePreview("slow.cs", "stale content"));
+        await slowRead;
+        Expect(browser.Preview?.File.Path == "fast.cs" && browser.Error is null,
+            "Stale preview result overwrote newer preview.");
+
+        // Slow failing read followed by BackToList / BrowseDirectory must not surface stale error.
+        var failingRead = browser.PreviewAsync("slow-fail.cs");
+        browser.BackToList();
+        Expect(slowErrorCancelled && browser.Preview is null && !browser.Busy, "BackToList did not cancel pending read.");
+        slowErrorGate.SetException(new InvalidDataException("stale failure"));
+        await failingRead;
+        Expect(browser.Error is null && browser.Preview is null && !browser.Busy,
+            "Stale preview error surfaced after returning to list.");
+
+        // Breadcrumbs and leaf display names preserve full relative paths.
+        await browser.BrowseDirectoryAsync("src/deep");
+        Expect(browser.Breadcrumbs("demo").SequenceEqual([("demo", "."), ("src", "src"), ("deep", "src/deep")]) &&
+            Formlight.Agent.Web.Components.Composition.SourceBrowserState.LeafName("src/deep/Entry.cs") == "Entry.cs" &&
+            browser.DirectFiles().SequenceEqual(["src/deep/leaf.cs"]),
+            "Breadcrumbs or direct file extraction mismatch.");
+
+        // 2. Truncated 205-artifact browse surfaces truncation notice while named search still finds src/module/Entry.cs.
+        using var files = new WorkspaceFixture();
+        var root = files.First;
+        Directory.CreateDirectory(Path.Combine(root, "artifacts"));
+        Directory.CreateDirectory(Path.Combine(root, "src", "module"));
+        for (var i = 0; i < 205; i++)
+            File.WriteAllText(Path.Combine(root, "artifacts", $"{i}.txt"), "data");
+        File.WriteAllText(Path.Combine(root, "src", "module", "Entry.cs"), "class Entry {}\n");
+        var options = await ConfigureLocalAsync(files, token);
+        var checkout = options.Workspaces.Find("local")!;
+        using var real = new Formlight.Agent.Web.Components.Composition.SourceBrowserState(
+            picking: false,
+            browse: (dir, ct) => WorkspaceFiles.BrowseAsync(checkout, dir, ct),
+            discover: (name, ct) => WorkspaceFiles.DiscoverAsync(checkout, name, ct),
+            read: (path, ct) => WorkspaceFiles.ReadAsync(checkout, SourceReference.Parse(path), ct, showContext: true));
+        await real.BrowseDirectoryAsync(".");
+        Expect(real.ShowTruncationNotice && real.Folders().Contains("artifacts", StringComparer.Ordinal),
+            "Truncated browse did not expose truncation notice.");
+        await real.SearchAsync("Entry.cs", 0);
+        Expect(real.Matches().Contains("src/module/Entry.cs", StringComparer.Ordinal),
+            "Named search failed to find Entry.cs under truncated browse.");
+    }
+
     private static async Task RejectAsync(Func<Task> action)
     {
         try { await action(); }

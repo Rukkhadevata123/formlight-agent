@@ -122,7 +122,7 @@
                     <label>限流等待上限（秒）<input type="number" name="rate-limit-wait" min="0" max="300" required @bind="_rateLimitWait" /></label>
                 </div>
                 <small>整轮包含工具耗时。收到正文、推理或工具调用进展后，重新计算等待时间。</small>
-                <small>限流等待填 0 关闭重试。启用后，生成前遇到 HTTP 429 可重试一次，计入本轮请求上限。需等待更久时直接停止。</small>
+                <small>填 0 关闭重试。启用后，生成前遇到 HTTP 429 或确认发送前失败（等待 1 秒）时，每轮最多重试一次，计入请求上限。</small>
                 <footer>
                     <button type="button" class="defaults" @onclick="ResetLimits">恢复默认</button>
                     <button type="button" @onclick="() => _limitFor = null">取消</button>

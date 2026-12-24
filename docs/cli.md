@@ -172,7 +172,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording 
 
 ## 已经在运行 MiniMcp
 
-默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.4.1](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.1) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
+默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.4.2](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.2) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
 
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --project sample --workspace main --minimcp-config /path/to/minimcp/settings.json "测试在哪里注册？"
@@ -191,7 +191,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --pro
 
 `ask`、`review` 和 `edit` 的标准输出只写成功轮次的最终回答，诊断、用量和 ID 写入标准错误。退出码 `0` 表示本轮完成，`1` 表示失败、中断或超时，`2` 表示用法错误，`130` 表示用户取消。自动化判断测试是否通过时，还要检查命令本身的退出码和实际产物。
 
-CLI 与 Web 共用[时间预算和限流设置](configuration.md#时间预算)。标准错误显示请求编号、上限、阶段和已知的停止原因。遇到 HTTP 429 时，若启用了限流等待，可查看实际等待毫秒数和是否启动重试。录制回放按请求列出 `httpStatus`、`retry`、用量、传输和批次状态。已保存的未完成回答可用 `history` 查看，自动化脚本仍只在标准输出中收到完整回答。
+CLI 与 Web 共用[时间预算和重试设置](configuration.md#时间预算)。标准错误显示请求编号、上限、阶段和已知的停止原因。重试记录区分 `HTTP 429` 和 `before send`（确认尚未交给传输层），列出实际等待毫秒数和是否启动重试。录制回放按请求列出 `httpStatus`、`retry`、用量、传输和批次状态。已保存的未完成回答可用 `history` 查看，自动化脚本仍只在标准输出中收到完整回答。
 
 排查异常时先看 `result.stopReason`。限流为 `RateLimited`，服务报告失败为 `ProviderFailure`，服务主动提前结束为 `IncompleteResponse`，缺少结束事件为 `IncompleteStream`，连接中断为 `TransportFailure`。每项工具的执行状态、退出码和清理结果仍从该项回执读取。
 

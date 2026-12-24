@@ -123,7 +123,7 @@
             }
             else if (Active is not null)
             {
-                <small>@(Active.Activity?.Phase == RequestPhase.RetryWait ? "限流后随下一次请求发送" : $"已纳入第 {note.RequestNumber} 次请求，等待确认")</small>
+                <small>@(Active.Activity?.Phase == RequestPhase.RetryWait ? "随重试请求发送" : $"已纳入第 {note.RequestNumber} 次请求，等待确认")</small>
             }
             else
             {
@@ -209,7 +209,7 @@
             {
                 @if (Record.Result.Diagnostics?.Retry is { } wait && Record.Result.RequestNumber > wait.AfterRequest)
                 {
-                    <span>· 限流后重试 1 次</span>
+                    <span>· @(ActiveView.RetryReason(wait))后重试 1 次</span>
                 }
                 @if (evidence.Checks > 0)
                 {

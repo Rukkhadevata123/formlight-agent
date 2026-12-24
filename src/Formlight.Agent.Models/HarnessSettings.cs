@@ -77,9 +77,10 @@ internal sealed record ProjectHarness(string Root, HarnessOverrides Settings);
 public sealed record HarnessSettings(string? Root, string? DirectoryId, HarnessOverrides User, HarnessOverrides Project)
 {
     /// <summary>Resolve before building history, loading instructions or opening the first model stream.</summary>
-    public HarnessPolicy Resolve(ProviderChoice model, bool editing, string? effort, bool reviewing = false)
+    public HarnessPolicy Resolve(ProviderChoice model, bool editing, string? effort, bool reviewing = false,
+        ProviderChoice? summaryModel = null)
     {
-        var policy = Preview(model);
+        var policy = Preview(model, summaryModel);
         List<EffectiveSetting> report = [.. policy.Report];
         if (reviewing && policy.ProposeMemories)
         {
@@ -97,7 +98,7 @@ public sealed record HarnessSettings(string? Root, string? DirectoryId, HarnessO
     }
 
     /// <summary>Preview only harness values, without assuming a mode or a one-off reasoning override.</summary>
-    public HarnessPolicy Preview(ProviderChoice? model)
+    public HarnessPolicy Preview(ProviderChoice? model, ProviderChoice? summaryModel = null)
     {
         var defaults = HarnessPolicy.Default;
         var selected = new HarnessPolicy(
@@ -119,12 +120,14 @@ public sealed record HarnessSettings(string? Root, string? DirectoryId, HarnessO
         {
             CompactPrompt = User.CompactPrompt
         };
+        var summaryLimit = summaryModel?.MaxOutputTokens ?? model?.MaxOutputTokens ?? TokenLimits.MaxOutput;
         var policy = selected.ForWindow(model?.MaxInputTokens ?? TokenLimits.DefaultInput,
-            model?.MaxOutputTokens ?? TokenLimits.MaxOutput);
+            model?.MaxOutputTokens ?? TokenLimits.MaxOutput, summaryLimit);
         List<EffectiveSetting> report = [];
         Add("autoCompact", Project.AutoCompact, User.AutoCompact, policy.AutoCompact);
         Add("compactAtPercent", Project.CompactAtPercent, User.CompactAtPercent, policy.CompactAtPercent);
-        Add("summaryTokens", Project.SummaryTokens, User.SummaryTokens, policy.SummaryTokens, selected.SummaryTokens, "模型输出上限");
+        Add("summaryTokens", Project.SummaryTokens, User.SummaryTokens, policy.SummaryTokens, selected.SummaryTokens,
+            summaryModel is not null ? "摘要模型输出上限" : "模型输出上限");
         Add("recentExchangeChars", Project.RecentExchangeChars, User.RecentExchangeChars, policy.RecentExchangeChars);
         Add("factChars", Project.FactChars, User.FactChars, policy.FactChars);
         Add("toolBatchTokens", Project.ToolBatchTokens, User.ToolBatchTokens, policy.ToolBatchTokens, selected.ToolBatchTokens, "输入上限的 1/3");

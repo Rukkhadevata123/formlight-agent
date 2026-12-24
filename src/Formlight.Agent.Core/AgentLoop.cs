@@ -163,7 +163,7 @@ public sealed class AgentLoop
                     var summary = Summary(response);
                     var compacted = history.Add(summary);
                     activity.Move(RequestPhase.Saving);
-                    if (turn is not null && !turn.TryCompact(compacted))
+                    if (turn is not null && !turn.TryCompact(number, compacted))
                         return new(TurnStatus.Cancelled, number, history);
                     history = compacted;
                     measurements.ObserveResults(summary);

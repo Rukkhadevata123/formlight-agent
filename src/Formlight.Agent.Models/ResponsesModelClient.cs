@@ -115,6 +115,9 @@ public sealed class ResponsesModelClient : IModelClient
             input = Fit(trimmed);
             plan = CompactionPlan.Select(request, input.Measurement, _maxInputTokens);
         }
+        // An independent summary client fits its own input against its own window in ReadAsync.
+        if (plan is not null && _summary is not null)
+            return input;
         if (plan is not null)
             input = Fit(request, plan);
         if (input.Measurement is null && (!request.History.IsEmpty || plan is not null))

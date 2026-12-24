@@ -162,7 +162,7 @@
                 state.ResponseReceived || state.Usage is not null ? "已收到回报" : state.TransportStarted ? "已交给传输层" : "无发送记录")</span></div>
             @if (Result.Diagnostics?.Retry is { } wait && wait.AfterRequest == Number)
             {
-                <div class="kv"><span>@(wait.Kind == "before-send" ? "发送前重试" : "限流等待")</span><span>@TurnDetails.Time(wait.WaitedMs) / @wait.DelaySeconds 秒</span></div>
+                <div class="kv"><span>@ActiveView.RetryReason(wait) · 等待</span><span>@TurnDetails.Time(wait.WaitedMs) / @wait.DelaySeconds 秒</span></div>
                 <small>@(Result.RequestNumber > Number ? $"已使用第 {Number + 1} 次请求重试。" : "尚未发起重试。")</small>
             }
             @if (state.Interrupted is { } interrupted)

@@ -68,6 +68,11 @@ public sealed record TurnInputs
     public ImmutableArray<SourceSelection> Files { get; init; } = [];
     /// <summary>Explicit non-interactive CLI selections resolved once at admission.</summary>
     public ImmutableArray<SourceReference> References { get; init; } = [];
+
+    // Only attached files influence memory ranking. Rule-only paths and Git scope are added separately.
+    internal IEnumerable<string> ReferencedPaths => Files.Select(file => file.Preview.Location.Path)
+        .Concat(References.Select(reference => reference.Path));
+
     /// <summary>Explicit cross-conversation excerpts, rechecked before submitting.</summary>
     public ImmutableArray<ConversationQuote> Quotes { get; init; } = [];
     /// <summary>In-memory images in their supplied order.</summary>
@@ -86,15 +91,8 @@ public sealed record TurnInputs
             return [];
 
         var assessments = await MemoryEvaluator.EvaluateAllAsync(saved, session.Target, session.LocalWorkspace, token);
-        var referencedPaths = ImmutableArray.CreateBuilder<string>();
-        if (request.Inputs is { } inputs)
-        {
-            foreach (var file in inputs.Files)
-                referencedPaths.Add(file.Preview.Location.Path);
-            foreach (var reference in inputs.References)
-                referencedPaths.Add(reference.Path);
-        }
-        var ranked = MemorySelection.Rank(assessments, new(request.Prompt, referencedPaths.ToImmutable(), request.ConversationId));
+        var referencedPaths = request.Inputs?.ReferencedPaths.ToImmutableArray() ?? [];
+        var ranked = MemorySelection.Rank(assessments, new(request.Prompt, referencedPaths, request.ConversationId));
         var notes = ImmutableArray.CreateBuilder<TurnAttachment.Memory>();
         var remaining = Math.Min(1024, request.Provider.MaxInputTokens / 8);
         foreach (var item in ranked)

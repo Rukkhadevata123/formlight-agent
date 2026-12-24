@@ -27,6 +27,35 @@ public sealed record TurnRequest(string Prompt, bool Editing, ProviderChoice Pro
     public string? EffortSource { get; init; }
     /// <summary>Configured independent summary route for diagnostics.</summary>
     public RoleSelection? SummaryRole { get; init; }
+
+    // A bare continuation can inherit the comparison, never the previous evidence or editing grants.
+    internal ReviewTarget? EffectiveReview => Inputs?.Review ??
+        (!Editing && !Planning && ExpectedTurn.HasValue && ConversationContext.IsContinuation(Prompt) ? PreviousReview : null);
+
+    /// <summary>Choose the primary role independently of the tools granted by the host.</summary>
+    public static string ModelRole(bool reviewing, bool planning)
+    {
+        return reviewing ? "review" : planning ? "plan" : "ordinary";
+    }
+
+    /// <summary>Resolve the requested destinations against the same comparison used at admission.</summary>
+    public RoleRoutes ResolveRoutes(ProviderCatalog providers, bool explicitModel)
+    {
+        return providers.ResolveRoutes(ModelRole(EffectiveReview is not null, Planning), Provider, Effort, explicitModel);
+    }
+
+    /// <summary>Bind the connected model and its diagnostic sources together.</summary>
+    public TurnRequest WithRoutes(RoleRoutes routes)
+    {
+        return this with
+        {
+            Provider = routes.Primary.Choice,
+            Effort = routes.Primary.Effort,
+            ModelSource = routes.Primary.Source,
+            EffortSource = routes.Primary.EffortSource,
+            SummaryRole = routes.Summary
+        };
+    }
 }
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
@@ -49,9 +78,7 @@ public sealed class AgentRun : IDisposable
         token.ThrowIfCancellationRequested();
         if (SideQuestion.Parse(request.Prompt) is not null)
             throw new InvalidDataException("临时追问应单独发送。");
-        var selection = request.Inputs?.Review;
-        if (selection is null && !request.Editing && !request.Planning && request.ExpectedTurn.HasValue && ConversationContext.IsContinuation(request.Prompt))
-            selection = request.PreviousReview;
+        var selection = request.EffectiveReview;
         var compact = ContextCheckpoint.Focus(request.Prompt) is not null;
         WebTools? web = null;
         if (request.Inputs?.WebProvider is { } search)
@@ -73,7 +100,9 @@ public sealed class AgentRun : IDisposable
         var attachments = request.Inputs is null ? [] :
             await request.Inputs.ResolveAsync(home.Store, request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
-            .Resolve(request.Provider, request.Editing, request.Effort, reviewing: selection is not null || request.Planning || request.AutomaticJob.HasValue);
+            .Resolve(request.Provider, request.Editing, request.Effort,
+                reviewing: selection is not null || request.Planning || request.AutomaticJob.HasValue,
+                summaryModel: request.SummaryRole?.Choice);
         policy = policy with { Report = policy.Report.Add(new("model", request.ModelSource, request.Provider.Label)) };
         if (request.EffortSource is { } effortSource)
         {
@@ -90,6 +119,13 @@ public sealed class AgentRun : IDisposable
         if (request.Inputs?.WebProvider is { } webProvider)
             policy = policy with { Report = policy.Report.Add(new("webProvider", "turn", webProvider)) };
         var memory = await TurnInputs.RecallAsync(home.Store, request, session, policy, provider.Redact, token);
+        var guidance = new TurnGuidance(providers, session, provider.Redact, policy);
+        if (!compact)
+        {
+            var paths = request.Inputs is { } inputs ? inputs.RulePaths.Concat(inputs.ReferencedPaths) : [];
+            await guidance.LoadAsync(token, paths.Concat(review?.Scope.Included ?? []), request.Inputs?.Skills);
+        }
+        token.ThrowIfCancellationRequested();
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
             request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
             request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)], review?.Scope,
@@ -97,14 +133,6 @@ public sealed class AgentRun : IDisposable
         try
         {
             published?.Invoke(turn.Snapshot);
-            var guidance = new TurnGuidance(providers, session, provider.Redact, policy);
-            if (!compact)
-            {
-                var paths = request.Inputs is { } inputs
-                    ? inputs.RulePaths.Concat(inputs.Files.Select(f => f.Preview.Location.Path)).Concat(inputs.References.Select(r => r.Path))
-                    : [];
-                await guidance.LoadAsync(token, paths.Concat(review?.Scope.Included ?? []), request.Inputs?.Skills);
-            }
             token.ThrowIfCancellationRequested();
             var readOnlyGoal = !request.Editing && turn.Snapshot.Plan is { Status: not PlanStatus.Cleared };
             var automatic = request.AutomaticJob.HasValue;
@@ -132,13 +160,25 @@ public sealed class AgentRun : IDisposable
         }
         catch
         {
-            turn.Dispose();
+            try
+            {
+                var restored = turn.AbortBeforeStart();
+                published?.Invoke(restored);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { }
+            finally { turn.Dispose(); }
             throw;
         }
     }
 
     /// <summary>The host can inspect, steer or cancel the active turn.</summary>
     public ConversationTurn Turn { get; }
+
+    /// <summary>Undo a known-not-started reservation before disposing a rejected admission.</summary>
+    public TurnRecord AbortAdmission()
+    {
+        return Turn.AbortBeforeStart();
+    }
 
     /// <summary>Run once. Only the Web host supplies a streaming observer.</summary>
     public async Task<TurnResult> RunAsync(CancellationToken token, Action<int, string?>? progress = null,

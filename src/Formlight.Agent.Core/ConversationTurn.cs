@@ -8,6 +8,7 @@ public sealed class ConversationTurn : IDisposable
     private readonly Lock _gate = new();
     private readonly IDisposable _lease;
     private readonly Action<TurnRecord> _save;
+    private readonly TaskPlan? _priorPlan;
     private readonly CancellationTokenSource _stop = new();
     private TurnRecord _record;
     private ImmutableArray<AgentStep> _reading;
@@ -20,10 +21,11 @@ public sealed class ConversationTurn : IDisposable
     private StopReason? _cancellation;
 
     internal ConversationTurn(IDisposable lease, TurnRecord record, ConversationContext context,
-        HarnessPolicy policy, Action<TurnRecord> save)
+        HarnessPolicy policy, Action<TurnRecord> save, TaskPlan? priorPlan = null)
     {
         _lease = lease;
         _save = save;
+        _priorPlan = priorPlan;
         _record = record;
         Context = context;
         Policy = policy;
@@ -207,8 +209,8 @@ public sealed class ConversationTurn : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_started)
-                throw new InvalidOperationException("A turn can only run once.");
+            if (_started || _finished)
+                throw new InvalidOperationException("Cannot start a turn that has already started or ended.");
             _started = true;
             return _stop.Token;
         }
@@ -291,13 +293,19 @@ public sealed class ConversationTurn : IDisposable
     }
 
     // Corrections accepted during summarization stay queued for the next request under this same lock.
-    internal bool TryCompact(ImmutableArray<AgentStep> steps)
+    // Compaction requests omit structured guidance, so undo delivery marks stamped only for this compaction request.
+    internal bool TryCompact(int number, ImmutableArray<AgentStep> steps)
     {
         lock (_gate)
         {
             if (_stop.IsCancellationRequested)
                 return false;
-            Save(_record with { Result = _record.Result with { Steps = steps } });
+            Save(_record with
+            {
+                Questions = [.. _record.Questions.Select(q => q.DeliveredRequest == number ? q with { DeliveredRequest = null } : q)],
+                JobEvents = [.. _record.JobEvents.Select(e => e.DeliveredRequest == number ? e with { DeliveredRequest = null } : e)],
+                Result = _record.Result with { Steps = steps }
+            });
             return true;
         }
     }
@@ -309,6 +317,24 @@ public sealed class ConversationTurn : IDisposable
         {
             _finalizing = _sealed = true;
             return _cancellation;
+        }
+    }
+
+    /// <summary>Explicitly release a plan reservation once when admission fails before the loop starts.</summary>
+    public TurnRecord AbortBeforeStart()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _started || _finished)
+                return _record;
+            _finished = _sealed = true;
+            _reading = default;
+            if (_record.PlanReservation > 0)
+            {
+                var restored = _priorPlan is null ? null : _priorPlan with { Version = Guid.NewGuid() };
+                Save(_record with { Plan = restored, PlanReservation = 0 });
+            }
+            return _record;
         }
     }
 

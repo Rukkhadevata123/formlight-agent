@@ -236,7 +236,7 @@ public static class ToolReceiptText
             }
 
             var truncated = GetBool(data, "truncated") || GetBool(data, "outputTruncated") ||
-                GetBool(data, "captureIncomplete");
+                GetBool(data, "captureIncomplete") || GetBool(data, "sourceTruncated");
 
             if (data.TryGetProperty("stdout", out _) || data.TryGetProperty("stderr", out _))
             {

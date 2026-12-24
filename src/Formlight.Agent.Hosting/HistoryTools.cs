@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Formlight.Agent.Core;
 using Formlight.Agent.Models;
@@ -11,6 +12,7 @@ internal sealed class HistoryTools(ConversationStore store, TurnRecord current, 
     private readonly Lock _hitsGate = new();
     private readonly Dictionary<Guid, HistorySegmentKey> _hits = [];
     private const int PageSize = 5;
+    private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     internal IAgentTool[] Create()
     {
@@ -118,6 +120,15 @@ internal sealed class HistoryTools(ConversationStore store, TurnRecord current, 
 
     private static ToolResult Result(object data, string note)
     {
-        return new(ToolStatus.Completed, JsonSerializer.Serialize(data)) { RetrievalNote = note };
+        return new(ToolStatus.Completed, JsonSerializer.Serialize(new
+        {
+            callId = Guid.NewGuid(),
+            outcome = "Completed",
+            cleanup = "NotStarted",
+            data
+        }, Json))
+        {
+            RetrievalNote = note
+        };
     }
 }

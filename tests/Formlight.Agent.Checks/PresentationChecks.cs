@@ -8,6 +8,33 @@ namespace Formlight.Agent.Checks;
 
 internal static class PresentationChecks
 {
+    internal static Task HistoryReceiptDisplay()
+    {
+        const string hits = """{"hits":[{"id":"example","excerpt":"needle"}],"nextOffset":null}""";
+        const string page = """{"source":"prior:1","start":0,"end":6,"total":6,"content":"needle"}""";
+        var exchanges = new List<ToolExchange>();
+        foreach (var (name, args, body) in new[]
+        {
+            ("search_history", """{"query":"needle"}""", hits),
+            ("read_history", """{"id":"example"}""", page)
+        })
+        {
+            exchanges.Add(new(new("legacy", name, args), new(ToolStatus.Completed, body)));
+            var wrapped = $$"""{"callId":"11111111-1111-1111-1111-111111111111","outcome":"Completed","cleanup":"NotStarted","data":{{body}}}""";
+            exchanges.Add(new(new("new", name, args), new(ToolStatus.Completed, wrapped)));
+        }
+        var record = Record(new(TurnStatus.Completed, 1, [new("", [.. exchanges])]));
+        var calls = new TurnDetails(record).Calls;
+        Expect(calls.Length == 4 && calls.All(c => !c.Attention && c.Output?.Contains("needle", StringComparison.Ordinal) == true),
+            "History display lost a legacy or current receipt.");
+        Expect(calls[0].CallId is null && calls[1].CallId.HasValue &&
+            calls[2].Output == "needle" && calls[3].Output == "needle" &&
+            ToolReceiptText.ExtractReceipt(exchanges[2], 2).Text == page &&
+            ToolReceiptText.ExtractReceipt(exchanges[3], 3).Text == "needle",
+            "History page text or receipt identity was lost.");
+        return Task.CompletedTask;
+    }
+
     internal static Task UsageCoverage()
     {
         var first = new TokenUsage(5, 7);

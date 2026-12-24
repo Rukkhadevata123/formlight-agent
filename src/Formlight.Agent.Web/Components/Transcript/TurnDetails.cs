@@ -216,36 +216,39 @@ public sealed class ToolDisplay
             Attention = true;
             return;
         }
-        var args = JsonElement.Parse(call.Arguments);
-        Verification = Name == "bash" && args.TryGetProperty("verify", out var verify) && verify.ValueKind == JsonValueKind.True;
-        if (Name is "bash" or "start_job" && args.TryGetProperty("workdir", out var directory) && directory.ValueKind == JsonValueKind.String)
-            Workdir = directory.GetString()!;
-        if (Name == "commit_patch")
-            PreviewId = args.GetProperty("preview_id").GetGuid();
+        var args = ParseObject(call.Arguments);
+        Verification = Name == "bash" && Property(args, "verify").ValueKind == JsonValueKind.True;
+        if (Name is "bash" or "start_job" && String(args, "workdir") is { } directory)
+            Workdir = directory;
+        if (Name == "commit_patch" && Property(args, "preview_id") is { ValueKind: JsonValueKind.String } preview &&
+            preview.TryGetGuid(out var previewId))
+        {
+            PreviewId = previewId;
+        }
         Argument = Name switch
         {
-            "bash" or "start_job" => args.GetProperty("command").GetString()!,
-            "read_file" => args.GetProperty("path").GetString()!,
-            "web_search" => args.GetProperty("query").GetString()!,
-            "web_fetch" => args.GetProperty("url").GetString()!,
+            "bash" or "start_job" => String(args, "command") ?? call.Arguments,
+            "read_file" => String(args, "path") ?? call.Arguments,
+            "web_search" => String(args, "query") ?? call.Arguments,
+            "web_fetch" => String(args, "url") ?? call.Arguments,
             "read_skill" => result.SkillSource ?? call.Arguments,
-            "apply_patch" => args.GetProperty("patch").GetString()!,
+            "apply_patch" => String(args, "patch") ?? call.Arguments,
             "commit_patch" => $"预演编号 {PreviewId}",
             _ => call.Arguments
         };
         Summary = Utf16Text.Shorten(Argument, 180);
-        if (Name is "find_files" or "search_text")
+        if (Name is "find_files" or "search_text" && args.ValueKind == JsonValueKind.Object)
         {
             var filters = args.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String &&
                 p.Name is "query" or "directory" or "glob" or "name").Select(p => p.Value.GetString());
             var label = string.Join(" · ", filters);
             Summary = label.Length == 0 ? "当前工作区" : Utf16Text.Shorten(label, 180);
         }
-        if (Name == "read_output" && args.TryGetProperty("output_id", out var input) &&
-            input.ValueKind == JsonValueKind.String && input.TryGetGuid(out var source))
+        if (Name == "read_output" && Property(args, "output_id") is { ValueKind: JsonValueKind.String } input &&
+            input.TryGetGuid(out var source))
         {
             PageSource = source;
-            Summary = args.TryGetProperty("offset", out var offset) ? $"偏移 {offset}" : "工具输出";
+            Summary = Property(args, "offset") is { ValueKind: JsonValueKind.Number } offset ? $"偏移 {offset}" : "工具输出";
         }
 
         // Dispatch checkpoints mark the remaining calls as skipped in case the host dies.
@@ -261,48 +264,72 @@ public sealed class ToolDisplay
             return;
         }
 
-        var root = JsonElement.Parse(result.Content);
-        var outcome = root.GetProperty("outcome").GetString();
-        var cleanup = root.GetProperty("cleanup").GetString();
-        if (root.GetProperty("callId") is { ValueKind: JsonValueKind.String } identity && identity.TryGetGuid(out var id))
+        var root = ParseObject(result.Content);
+        var outcome = String(root, "outcome");
+        var cleanup = String(root, "cleanup");
+        if (Property(root, "callId") is { ValueKind: JsonValueKind.String } identity && identity.TryGetGuid(out var id))
             CallId = id;
-        Receipt = $"{outcome} · {cleanup} · {root.GetProperty("callId")}";
-        if (cleanup is not ("Complete" or "NotStarted") && outcome != "Accepted")
+        var metadata = new[] { outcome, cleanup, String(root, "callId") }.Where(value => !string.IsNullOrEmpty(value));
+        Receipt = string.Join(" · ", metadata);
+        if (cleanup is not (null or "Complete" or "NotStarted") && outcome != "Accepted")
             Attention = true;
 
-        var data = root.GetProperty("data");
+        var data = Property(root, "data");
+        // Version 0.2.0 saved history lookups as bare JSON. Do not rewrite the saved receipt.
+        if (Name is "search_history" or "read_history" && data.ValueKind == JsonValueKind.Undefined &&
+            outcome is null && root.ValueKind == JsonValueKind.Object)
+        {
+            data = root;
+        }
         if (data.ValueKind != JsonValueKind.Object)
         {
-            Error = root.TryGetProperty("error", out var error) ? error.GetString() : result.Content;
+            if (String(root, "error") is { } error)
+                Error = error;
+            else
+                Output = result.Content;
             return;
         }
-        if (data.TryGetProperty("exitCode", out var exit))
+        if (Name is "search_history" or "read_history")
+        {
+            Output = String(data, "content") ?? data.GetRawText();
+            if (String(data, "source") is { } location)
+            {
+                var range = $"{location} · {Property(data, "kind")} [{Property(data, "start")}..{Property(data, "end")}) / {Property(data, "total")}";
+                Receipt = string.IsNullOrEmpty(Receipt) ? range : $"{Receipt} · {range}";
+            }
+            if (Property(data, "sourceTruncated").ValueKind == JsonValueKind.True)
+                Status += " · 原始回执已截断";
+            return;
+        }
+        if (Property(data, "exitCode") is { ValueKind: not JsonValueKind.Undefined } exit)
         {
             Status = exit.ValueKind == JsonValueKind.Number ? $"exit {exit}" : outcome ?? Status;
-            Output = data.GetProperty("stdout").GetString();
-            Error = data.GetProperty("stderr").GetString();
-            if (data.TryGetProperty("jobId", out var job))
-                Output = $"{job} · {data.GetProperty("phase")}\n{Output}";
+            Output = String(data, "stdout");
+            Error = String(data, "stderr");
+            if (String(data, "jobId") is { } job)
+                Output = $"{job} · {String(data, "phase")}\n{Output}";
             Attention |= Status is not ("exit 0" or "Accepted");
         }
-        else if (data.TryGetProperty("content", out var content))
+        else if (String(data, "content") is { } content)
         {
-            Output = content.GetString();
+            Output = content;
             if (result.Web is { } web)
             {
                 Status = web.ReusedFrom.HasValue ? "已复用" : Name == "web_fetch" ? "已读正文" : $"{web.Sources.Length} 条摘要";
                 if (web.ReusedFrom is { } original)
                     Receipt += $" · 原回执 {original}";
-                if (data.GetProperty("truncated").GetBoolean())
+                if (Property(data, "truncated").ValueKind == JsonValueKind.True)
                     Status += Name == "web_fetch" ? " · 正文截断" : " · 结果有省略";
                 return;
             }
             if (Name is "find_files" or "search_text")
             {
-                Status = $"{data.GetProperty("count")} 项";
-                var limited = data.GetProperty("scanLimited").GetBoolean();
-                var skipped = data.GetProperty("skipped").GetInt32();
-                var truncated = data.GetProperty("truncated").GetBoolean();
+                if (Property(data, "count") is { ValueKind: JsonValueKind.Number } count)
+                    Status = $"{count} 项";
+                var limited = Property(data, "scanLimited").ValueKind == JsonValueKind.True;
+                var skipped = Property(data, "skipped") is { ValueKind: JsonValueKind.Number } skippedValue &&
+                    skippedValue.TryGetInt32(out var skippedCount) ? skippedCount : 0;
+                var truncated = Property(data, "truncated").ValueKind == JsonValueKind.True;
                 PartialSearch = limited || skipped > 0 || truncated;
                 if (limited)
                     Status += " · 扫描受限";
@@ -314,27 +341,67 @@ public sealed class ToolDisplay
             }
             else if (Name == "read_output")
             {
-                PageSource = data.GetProperty("outputId").GetGuid();
-                Summary = $"{data.GetProperty("field")} [{data.GetProperty("start")}, {data.GetProperty("end")})";
+                if (Property(data, "outputId") is { ValueKind: JsonValueKind.String } output && output.TryGetGuid(out var outputId))
+                    PageSource = outputId;
+                if (String(data, "field") is { } field && Property(data, "start") is { ValueKind: JsonValueKind.Number } start &&
+                    Property(data, "end") is { ValueKind: JsonValueKind.Number } end)
+                {
+                    Summary = $"{field} [{start}, {end})";
+                }
             }
         }
-        else if (Name is "apply_patch" or "commit_patch" && data.TryGetProperty("diff", out _))
+        else if (Name is "apply_patch" or "commit_patch" && String(data, "diff") is not null)
         {
-            Patch = data.Deserialize<PatchApplyResult>(JsonSerializerOptions.Web)!;
-            Status = Patch.DryRun ? "预演" : Patch.Commit?.State ?? "待核实";
-            Attention |= !Patch.DryRun && Patch.Commit is not { State: "Committed", CleanupIncomplete: false };
+            try
+            {
+                var patch = data.Deserialize<PatchApplyResult>(JsonSerializerOptions.Web);
+                if (patch is { Statistics: not null, Changes.IsDefault: false })
+                {
+                    Patch = patch;
+                    Status = patch.DryRun ? "预演" : patch.Commit?.State ?? "待核实";
+                    Attention |= !patch.DryRun && patch.Commit is not { State: "Committed", CleanupIncomplete: false };
+                }
+                else
+                {
+                    Output = result.Content;
+                }
+            }
+            catch (JsonException)
+            {
+                Output = result.Content;
+            }
         }
         else
         {
             Output = result.Content;
         }
 
-        if (data.TryGetProperty("outputTruncated", out var cut) && cut.GetBoolean()
-            || data.TryGetProperty("truncated", out cut) && cut.GetBoolean())
+        if (Property(data, "outputTruncated").ValueKind == JsonValueKind.True ||
+            Property(data, "truncated").ValueKind == JsonValueKind.True)
         {
-            var complete = data.TryGetProperty("captureIncomplete", out var missing) && !missing.GetBoolean();
+            var complete = Property(data, "captureIncomplete").ValueKind == JsonValueKind.False;
             Status += complete ? " · 本机已补全" : " · 截断";
             Attention |= !complete;
         }
+    }
+
+    private static JsonElement ParseObject(string text)
+    {
+        try
+        {
+            var value = JsonElement.Parse(text);
+            return value.ValueKind == JsonValueKind.Object ? value : default;
+        }
+        catch (JsonException) { return default; }
+    }
+
+    private static JsonElement Property(JsonElement element, string name)
+    {
+        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
+    }
+
+    private static string? String(JsonElement element, string name)
+    {
+        return Property(element, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
     }
 }

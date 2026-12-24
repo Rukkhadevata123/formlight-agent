@@ -407,32 +407,66 @@ public sealed class AskCommand(HttpClient modelHttp)
     {
         if (!result.Content.StartsWith('{'))
             return "";
-        var data = JsonElement.Parse(result.Content);
-        var info = data.GetProperty("outcome").GetString();
-        if (data.TryGetProperty("callId", out var id))
-            info += $" call={id}";
-        if (data.TryGetProperty("patch", out var receipt) && receipt.ValueKind == JsonValueKind.Object)
-            info += $" change={receipt.GetProperty("changeId")}";
-        var body = data.GetProperty("data");
+        JsonElement data;
+        try { data = JsonElement.Parse(result.Content); }
+        catch (JsonException) { return ""; }
+        List<string> info = [];
+        if (Property(data, "outcome") is { ValueKind: JsonValueKind.String } outcome)
+            info.Add(outcome.GetString()!);
+        Add(data, "callId", "call");
+        Add(Property(data, "patch"), "changeId", "change");
+        var body = Property(data, "data");
         if (body.ValueKind == JsonValueKind.Object)
         {
-            if (body.TryGetProperty("dryRun", out var preview))
+            if (Property(body, "dryRun") is { ValueKind: JsonValueKind.True or JsonValueKind.False } preview)
             {
-                info += preview.GetBoolean() ? " preview" : " commit";
-                if (body.GetProperty("commit") is { ValueKind: JsonValueKind.Object } commit)
-                    info += $" {commit.GetProperty("state")} run={commit.GetProperty("runId")} change={commit.GetProperty("changeId")}";
+                info.Add(preview.GetBoolean() ? "preview" : "commit");
+                var commit = Property(body, "commit");
+                if (Property(commit, "state") is { ValueKind: JsonValueKind.String } state)
+                    info.Add(state.GetString()!);
+                Add(commit, "runId", "run");
+                Add(commit, "changeId", "change");
             }
-            if (body.TryGetProperty("path", out var path))
-                info += $" {path.GetRawText()} lines {body.GetProperty("startLine")}-{body.GetProperty("endLine")}";
-            if (body.TryGetProperty("exitCode", out var exit))
-                info += $" exit={exit}";
-            if (body.TryGetProperty("truncated", out var truncated) || body.TryGetProperty("outputTruncated", out truncated))
-                info += $" truncated={truncated.GetBoolean()}";
-            if (body.TryGetProperty("captureIncomplete", out var incomplete))
-                info += $" captureIncomplete={incomplete.GetBoolean()}";
-            if (body.TryGetProperty("outputId", out var source))
-                info += $" source={source} {body.GetProperty("field")} [{body.GetProperty("start")},{body.GetProperty("end")})";
+            if (Property(body, "path") is { ValueKind: JsonValueKind.String } path)
+            {
+                info.Add(path.GetRawText());
+                if (Property(body, "startLine") is { ValueKind: JsonValueKind.Number } start &&
+                    Property(body, "endLine") is { ValueKind: JsonValueKind.Number } end)
+                {
+                    info.Add($"lines {start}-{end}");
+                }
+            }
+            Add(body, "exitCode", "exit");
+            var truncated = Property(body, "truncated");
+            if (truncated.ValueKind == JsonValueKind.Undefined)
+                truncated = Property(body, "outputTruncated");
+            if (truncated.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                info.Add($"truncated={truncated.GetBoolean()}");
+            if (Property(body, "captureIncomplete") is { ValueKind: JsonValueKind.True or JsonValueKind.False } incomplete)
+                info.Add($"captureIncomplete={incomplete.GetBoolean()}");
+            if (Property(body, "outputId") is { ValueKind: JsonValueKind.String } source)
+            {
+                info.Add($"source={source}");
+                if (Property(body, "field") is { ValueKind: JsonValueKind.String } field &&
+                    Property(body, "start") is { ValueKind: JsonValueKind.Number } start &&
+                    Property(body, "end") is { ValueKind: JsonValueKind.Number } end)
+                {
+                    info.Add($"{field} [{start},{end})");
+                }
+            }
         }
-        return $" | {info}";
+        return info.Count == 0 ? "" : " | " + string.Join(' ', info);
+
+        void Add(JsonElement element, string name, string label)
+        {
+            var value = Property(element, name);
+            if (value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object or JsonValueKind.Array))
+                info.Add($"{label}={value}");
+        }
+
+        static JsonElement Property(JsonElement element, string name)
+        {
+            return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
+        }
     }
 }

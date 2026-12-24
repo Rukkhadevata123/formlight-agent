@@ -85,6 +85,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(ConversationFeatureChecks.BranchAndQuote),
         new(ConversationFeatureChecks.ManageAndSearch),
         new(ConversationFeatureChecks.ModelHistory),
+        new(ConversationFeatureChecks.HistoryReceiptCli),
         new(ConversationFeatureChecks.ExportSafety),
         new(ConversationFeatureChecks.ConversationCli),
         new(ConversationFeatureChecks.ExplicitMemory),
@@ -113,6 +114,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
     ("web", [
         new(MarkdownChecks.Markdown),
         new(PresentationChecks.UsageCoverage),
+        new(PresentationChecks.HistoryReceiptDisplay),
         new(PresentationChecks.DraftDelivery),
         new(PresentationChecks.EarlierHistory),
         new(DeskChecks.QueuedMessages),

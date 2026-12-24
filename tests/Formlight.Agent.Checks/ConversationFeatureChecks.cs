@@ -575,6 +575,53 @@ internal static class ConversationFeatureChecks
             $"Unknown CLI command should exit 2 with Usage, got {badCode}: {badErr}");
     }
 
+    internal static async Task HistoryReceiptCli(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        var options = await ConfigureLocalAsync(files, token);
+        const string evidence = "历史证据 needle";
+        var step = 0;
+        var transport = new ResponseFixture
+        {
+            Respond = body => step++ switch
+            {
+                0 => Answer(evidence),
+                1 => ToolStream("find", "search_history", """{"query":"needle"}"""),
+                2 => ReadHit(body),
+                3 => Answer("Recovered history."),
+                _ => throw new InvalidOperationException("Unexpected request.")
+            }
+        };
+
+        static string ReadHit(JsonElement body)
+        {
+            var root = JsonElement.Parse(LastOutput(body.GetProperty("input")));
+            var data = root.TryGetProperty("data", out var wrapped) ? wrapped : root;
+            var hit = data.GetProperty("hits").EnumerateArray().Single();
+            return ToolStream("read", "read_history", JsonSerializer.Serialize(new { id = hit.GetProperty("id") }));
+        }
+
+        using var http = new HttpClient(transport);
+        var cli = new AskCommand(http);
+        using var output = new StringWriter();
+        using var trace = new StringWriter();
+        string[] args = ["ask", "--settings", files.Settings, "--root", files.First];
+        Expect(await cli.RunAsync([.. args, "seed"], output, trace, token) == 0, "Could not seed history.");
+        output.GetStringBuilder().Clear();
+        var code = await cli.RunAsync([.. args, "recover"], output, trace, token);
+        Expect(code == 0 && output.ToString().Contains("Recovered history.", StringComparison.Ordinal),
+            $"CLI history retrieval failed: {trace}");
+        var turn = options.Home.Store.Latest().Single(t => t.ConversationId != options.Home.Store.Latest()
+            .Single(s => s.Prompt == "seed").ConversationId);
+        var receipts = options.Home.Store.Recent(turn.ConversationId).Single().Result.Steps
+            .SelectMany(s => s.Exchanges).ToArray();
+        Expect(receipts.Length == 2 && receipts.All(r => r.Result.Status == ToolStatus.Completed &&
+            r.Result.OutputId is null && JsonElement.Parse(r.Result.Content).TryGetProperty("data", out _)),
+            "History retrieval must return a standard receipt without registering a pageable output.");
+        Expect(ToolReceiptText.ExtractReceipt(receipts[1], 1).Text == evidence,
+            "Saved history receipt did not expose its original text.");
+    }
+
     internal static async Task ModelHistory(CancellationToken token)
     {
         using var files = new WorkspaceFixture();
@@ -603,7 +650,7 @@ internal static class ConversationFeatureChecks
         static string ReadHit(JsonElement body)
         {
             var output = LastOutput(body.GetProperty("input"));
-            var hit = JsonElement.Parse(output).GetProperty("hits").EnumerateArray().Single();
+            var hit = JsonElement.Parse(output).GetProperty("data").GetProperty("hits").EnumerateArray().Single();
             Expect(hit.GetProperty("excerpt").GetString()!.Contains("SOURCE", StringComparison.Ordinal),
                 "Wrong hit returned from model history.");
             return ToolStream("read", "read_history", JsonSerializer.Serialize(new { id = hit.GetProperty("id") }));

@@ -2,7 +2,35 @@ $null = Invoke-BrowserCommand $a Page.bringToFront
 Select-Workspace $a $second -Recent
 Wait-PageState $a "document.querySelector('textarea').value==='另一个目录的草稿'"
 $null = Invoke-Page $a "document.querySelector('.manage').click()"
-Wait-PageState $a "!!document.querySelector('.manage-models')"
+Wait-PageState $a "!!document.querySelector('.manage-models') && getComputedStyle(document.querySelector('.shade')).backdropFilter==='none'"
+$null = Invoke-Page $a "document.querySelector('.test-connection').click()"
+Wait-PageState $a "!!document.querySelector('.probe-panel') && document.querySelector('.probe-plan').innerText.includes('https://provider.invalid/api') && document.querySelector('.probe-plan').innerText.includes('2 次模型请求') && !document.querySelector('.probe-result')"
+$null = Invoke-Page $a "document.querySelector('.run-probe').click()"
+Wait-PageState $a "document.querySelectorAll('.probe-stage[data-state=confirmed]').length===4 && document.querySelector('.probe-meta').innerText.includes('2 / 2')"
+Save-View $a 'probe'
+$null = Invoke-Page $a "document.querySelector('.probe-panel footer button').click()"
+Wait-PageState $a "!document.querySelector('.probe-panel')"
+$null = Invoke-Page $a @'
+for (const [id,value] of Object.entries({'provider-id':'local-test',endpoint:'http://127.0.0.1:11434/v1',model:'local-demo'})) {
+   const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+'@
+Wait-PageState $a "!!document.querySelector('#local-placeholder')"
+$null = Invoke-Page $a "document.querySelector('#local-placeholder').click()"
+Wait-PageState $a "document.querySelector('#key').disabled"
+$null = Invoke-Page $a "document.querySelector('.panel input[type=checkbox]:not(#local-placeholder)')?.click();document.querySelector('.panel > form').requestSubmit()"
+Wait-PageState $a "!document.querySelector('.panel')"
+$localCheck = dotnet $cli providers --settings $config | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.id -eq 'local-test' }
+if (!$localCheck -or $localCheck.address -ne 'http://127.0.0.1:11434/v1' -or $localCheck.label -ne 'local-test · local-demo · http://127.0.0.1:11434/v1') {
+    throw 'Loopback HTTP provider or label mismatch'
+}
+$null = Invoke-Page $a "document.querySelector('.manage').click()"
+Wait-PageState $a "document.querySelectorAll('.provider-row').length===2 && document.querySelector('.panel').innerText.includes('本机回环')"
+$null = Invoke-Page $a "[...document.querySelectorAll('.provider-row')].find(r=>r.innerText.includes('local-test')).querySelector('.danger').click()"
+Wait-PageState $a "[...document.querySelectorAll('.provider-row')].find(r=>r.innerText.includes('local-test')).querySelector('.danger').innerText.includes('确认')"
+$null = Invoke-Page $a "[...document.querySelectorAll('.provider-row')].find(r=>r.innerText.includes('local-test')).querySelector('.danger').click()"
+Wait-PageState $a "document.querySelectorAll('.provider-row').length===1"
+'PASS opt-in connectivity probe and loopback HTTP provider with placeholder key'
 $null = Invoke-Page $a "document.querySelector('.manage-models').click()"
 Wait-PageState $a "!!document.querySelector('.new-model')"
 $null = Invoke-Page $a "document.querySelector('.refresh-models').click()"
@@ -136,8 +164,22 @@ $null = Invoke-BrowserCommand $b Input.dispatchKeyEvent @{type='keyDown';key='Es
 $null = Invoke-BrowserCommand $b Input.dispatchKeyEvent @{type='keyUp';key='Escape';code='Escape';windowsVirtualKeyCode=27}
 Wait-PageState $b "!document.querySelector('.choice-menu:popover-open')"
 $null = Invoke-Page $b "document.querySelector('[data-field=input]').click()"
-Wait-PageState $b "!!document.querySelector('.request-panel') && document.documentElement.scrollWidth<=innerWidth"
+Wait-PageState $b "!!document.querySelector('.request-panel') && getComputedStyle(document.querySelector('.shade')).backdropFilter==='none' && document.documentElement.scrollWidth<=innerWidth"
 Save-View $b 'diagnostics-mobile'
+$null = Invoke-Page $b "document.querySelector('.shade').click()"
+Wait-PageState $b "!document.querySelector('.panel')"
+$null = Invoke-Page $b "document.querySelector('.show-rail.mobile').click()"
+Wait-PageState $b "!!document.querySelector('.expanded .manage')"
+$null = Invoke-Page $b "document.querySelector('.manage').click()"
+Wait-PageState $b "!!document.querySelector('.test-connection') && getComputedStyle(document.querySelector('.shade')).backdropFilter==='none' && document.querySelector('.panel').scrollWidth<=document.querySelector('.panel').clientWidth && document.documentElement.scrollWidth<=innerWidth"
+$null = Invoke-Page $b "document.querySelector('.test-connection').click()"
+Wait-PageState $b "!!document.querySelector('.probe-panel') && document.querySelector('.panel').scrollWidth<=document.querySelector('.panel').clientWidth && document.documentElement.scrollWidth<=innerWidth"
+Save-View $b 'providers-mobile'
+$null = Invoke-Page $b "document.querySelector('.shade').click()"
+Wait-PageState $b "!document.querySelector('.panel')"
+$null = Invoke-Page $b "document.querySelector('.workspace-picker').click()"
+Wait-PageState $b "!!document.querySelector('.workspaces') && getComputedStyle(document.querySelector('.shade')).backdropFilter==='none' && document.querySelector('.workspaces').scrollWidth<=document.querySelector('.workspaces').clientWidth && document.documentElement.scrollWidth<=innerWidth"
+Save-View $b 'workspaces-mobile'
 $null = Invoke-Page $b "document.querySelector('.shade').click()"
 Wait-PageState $b "!document.querySelector('.panel')"
 'PASS same-name checkout, alternate model, per-turn effort, provider default and immutable history'

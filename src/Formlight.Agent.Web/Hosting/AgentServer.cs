@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using Formlight.Agent.Models;
 using Formlight.Agent.Web.Components;
 using Formlight.Agent.Web.Components.Composition;
 using Microsoft.AspNetCore.Authentication;
@@ -51,7 +52,7 @@ public static class AgentServer
         builder.Services.AddScoped<ComposerDrafts>();
         builder.Services.AddScoped<DeskInterop>();
         builder.Services.AddSingleton(services => new AgentDesk(options,
-            transport ?? new SocketsHttpHandler { AllowAutoRedirect = false },
+            transport ?? ModelEndpoint.CreateTransport(),
             services.GetRequiredService<IHostApplicationLifetime>(), services.GetRequiredService<ILogger<AgentDesk>>()));
 
         var app = builder.Build();

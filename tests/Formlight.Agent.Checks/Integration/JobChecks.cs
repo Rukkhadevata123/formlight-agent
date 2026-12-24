@@ -158,4 +158,74 @@ internal static class JobChecks
             File.ReadAllText(dll) == "newer build", "Conversation deletion affected workspace files.");
         Console.WriteLine("PASS follow-up, host restart, original DLL snapshot, one start and safe deletion");
     }
+
+    internal static async Task EnvironmentAsync(CancellationToken token)
+    {
+        const string probe = "FORMLIGHT_ENV_FILTER_PROBE";
+        string[] windowsKeys = ["SystemDrive", "ProgramData", "ALLUSERSPROFILE"];
+        var saved = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        using var files = new WorkspaceFixture();
+        Directory.CreateDirectory(files.First);
+        var options = await DeskFixture.ConfigureAsync(files.Settings, token, "--workspace", "env", files.First);
+        var responses = new ResponseFixture(StartJob(@"env -0 | tr '\n\0' ' \n'", null), Answer("accepted"));
+        try
+        {
+            saved[probe] = Environment.GetEnvironmentVariable(probe);
+            Environment.SetEnvironmentVariable(probe, "should-not-leak");
+            foreach (var key in windowsKeys)
+            {
+                var current = Environment.GetEnvironmentVariable(key);
+                saved[key] = current;
+                if (string.IsNullOrEmpty(current))
+                {
+                    current = key == "SystemDrive" ? "C:" : @"C:\ProgramData";
+                    Environment.SetEnvironmentVariable(key, current);
+                }
+                expected[key] = current;
+            }
+
+            await using var desk = DeskFixture.Open(options, responses, token);
+            var job = await SubmittedAsync(desk, "env", token);
+            await DeskFixture.WaitAsync(desk, () => !desk.Jobs.Read(job.ConversationId, job.OperationId)!.Active, token);
+            var complete = desk.Jobs.Read(job.ConversationId, job.OperationId)!;
+            var (stdout, gap) = complete.Stdout.Since(0);
+            Expect(complete is { Outcome: "Completed", ExitCode: 0, Cleanup: "Complete" } && !gap,
+                $"Background job environment probe failed: {complete}");
+            ExpectShellEnvironment(stdout, files.First, probe, expected);
+            Console.WriteLine("PASS background job preserves Windows system directories and filters probe");
+        }
+        finally
+        {
+            foreach (var (key, value) in saved)
+                Environment.SetEnvironmentVariable(key, value);
+        }
+    }
+
+    internal static void ExpectShellEnvironment(string stdout, string root, string probe,
+        IReadOnlyDictionary<string, string> expectedWindows)
+    {
+        var observed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var split = line.IndexOf('=');
+            if (split > 0)
+                observed[line[..split]] = line[(split + 1)..];
+        }
+        Expect(!observed.ContainsKey(probe), "Unlisted environment probe leaked into Bash.");
+        Expect(observed.ContainsKey("PATH"), "Existing allowlisted PATH variable was missing.");
+        Expect(!Directory.Exists(Path.Combine(root, "%SystemDrive%")), "Literal %SystemDrive% directory appeared in workspace.");
+        foreach (var (key, value) in expectedWindows)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                Expect(observed.TryGetValue(key, out var actual) && string.Equals(actual, value, StringComparison.Ordinal),
+                    $"Windows Bash missed or altered {key}: expected '{value}', actual '{actual ?? "<missing>"}'.");
+            }
+            else
+            {
+                Expect(!observed.ContainsKey(key), $"Windows-only variable {key} leaked on non-Windows.");
+            }
+        }
+    }
 }

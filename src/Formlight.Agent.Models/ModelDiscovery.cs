@@ -8,6 +8,7 @@ internal static class ModelDiscovery
     internal static async Task<ModelDirectory> FetchAsync(HttpClient http, Uri endpoint, string key,
         ModelDirectory? previous, CancellationToken token)
     {
+        ModelEndpoint.RequireValid(endpoint);
         var url = endpoint.AbsoluteUri.TrimEnd('/') + "/models";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -22,6 +23,11 @@ internal static class ModelDiscovery
                 using var message = new HttpRequestMessage(HttpMethod.Get, target);
                 message.Headers.Authorization = new("Bearer", key);
                 using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if ((int)response.StatusCode is >= 300 and <= 399 ||
+                    (response.RequestMessage?.RequestUri is { } finalUri && finalUri.AbsoluteUri != target))
+                {
+                    throw new InvalidDataException("服务端返回重定向，已拒绝跟随。上次结果已保留。");
+                }
                 response.EnsureSuccessStatusCode();
                 await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, timeout.Token);
                 using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
@@ -29,7 +35,7 @@ internal static class ModelDiscovery
                 foreach (var item in root.GetProperty("data").EnumerateArray())
                 {
                     var id = item.GetProperty("id").GetString();
-                    var capabilities = Parse(item, endpoint.Host);
+                    var capabilities = Parse(item, endpoint);
                     if (capabilities.InputModalities?.Contains(key, StringComparison.Ordinal) == true ||
                         capabilities.Efforts?.Contains(key, StringComparison.Ordinal) == true)
                     {
@@ -59,7 +65,7 @@ internal static class ModelDiscovery
         return new(endpoint.AbsoluteUri, DateTimeOffset.UtcNow, models, removed);
     }
 
-    private static ModelCapabilities Parse(JsonElement item, string host)
+    private static ModelCapabilities Parse(JsonElement item, Uri endpoint)
     {
         static int? Limit(JsonElement item, string name)
         {
@@ -82,8 +88,11 @@ internal static class ModelDiscovery
         var levels = item.TryGetProperty("effort", out var effort) && effort.ValueKind == JsonValueKind.Object
             ? List(effort, "supported_levels") : null;
         // DeepSeek lists only levels with thinking enabled. "none" is the separate off switch.
-        if (host == "api.deepseek.com" && levels is { Length: > 0 } && !levels.Split(',').Contains("none"))
+        if (endpoint.Scheme == Uri.UriSchemeHttps && endpoint.Host == "api.deepseek.com" &&
+            levels is { Length: > 0 } && !levels.Split(',').Contains("none"))
+        {
             levels = "none," + levels;
+        }
         var capabilities = new ModelCapabilities(Limit(item, "context_window"), Limit(item, "max_output_tokens"),
             List(item, "input_modalities"), Flag(item, "supports_tools"),
             Flag(item, "supports_reasoning") ?? (levels is null ? null : true), levels);

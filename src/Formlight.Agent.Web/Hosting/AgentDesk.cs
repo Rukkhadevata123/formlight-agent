@@ -47,6 +47,12 @@ internal sealed class AgentDesk : IAsyncDisposable
     {
         return Providers.RefreshAsync(provider, _http, _shutdown.Token);
     }
+
+    internal async Task<ConnectivityReport> TestConnectionAsync(ProviderChoice provider, CancellationToken token)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, token);
+        return await Providers.ProbeAsync(provider, _http, linked.Token);
+    }
     internal DeskUpdates Updates { get; } = new();
     internal BackgroundJobs Jobs { get; }
 

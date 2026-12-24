@@ -11,12 +11,14 @@ namespace Formlight.Agent.Checks.Integration;
 // Run the published CLI as a separate process. No user settings, tokens or registered roots.
 internal sealed class MiniMcpFixture(string cli, WorkspaceFixture files) : IAsyncDisposable
 {
+    internal const string EnvProbeKey = "FORMLIGHT_ENV_FILTER_PROBE";
     private readonly string _credential = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private Process? _server;
     private Task? _logs;
 
     internal string Settings => files.Settings;
     internal Uri Endpoint { get; private set; } = null!;
+    internal Dictionary<string, string> WindowsEnvironment { get; } = [with(StringComparer.OrdinalIgnoreCase)];
 
     internal HttpClient CreateHttp(DelegatingHandler probe)
     {
@@ -63,6 +65,17 @@ internal sealed class MiniMcpFixture(string cli, WorkspaceFixture files) : IAsyn
             InheritedHandles = [],
             RedirectStandardOutput = true
         };
+        start.Environment[EnvProbeKey] = "should-not-leak";
+        WindowsEnvironment.Clear();
+        foreach (var key in new[] { "SystemDrive", "ProgramData", "ALLUSERSPROFILE" })
+        {
+            if (!start.Environment.TryGetValue(key, out var value) || string.IsNullOrEmpty(value))
+            {
+                value = key == "SystemDrive" ? "C:" : @"C:\ProgramData";
+                start.Environment[key] = value;
+            }
+            WindowsEnvironment[key] = value;
+        }
         _server = Process.Start(start)!;
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _logs = DrainAsync(_server.StandardOutput, ready);

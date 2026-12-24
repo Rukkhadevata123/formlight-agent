@@ -44,6 +44,11 @@ internal static class MiniMcpChecks
             var actual = await PatchChecks.RunAsync(first, files.First, token);
             Expect(expected == actual, "Different patch, test output or file bytes across adapters.");
             Console.WriteLine("PASS identical local and MiniMcp version-checked edits, stale conflicts and test results");
+            var envResult = await first.BashAsync(@"env -0 | tr '\n\0' ' \n'", cancellationToken: token);
+            Expect(envResult is { Status: ToolStatus.Completed, Outcome: "Completed", Cleanup: "Complete", Data.ExitCode: 0 },
+                $"MiniMcp environment probe failed: {envResult}");
+            JobChecks.ExpectShellEnvironment(envResult.Data!.Stdout, files.First, MiniMcpFixture.EnvProbeKey, server.WindowsEnvironment);
+            Console.WriteLine("PASS MiniMcp Bash preserves Windows system directories and filters probe");
             await LostCloseAsync(client, files.First, probe, token);
             Console.WriteLine("PASS command cleanup survives a lost close_session reply");
             await CheckTransportAsync(first, probe, files.First, conversations, token);

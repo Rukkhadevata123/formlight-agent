@@ -40,6 +40,22 @@ internal static class BrowserFixture
     {
         var input = body.GetProperty("input");
         string stream;
+        if (body.GetProperty("instructions").GetString()!.Contains("Minimal connectivity check", StringComparison.Ordinal))
+        {
+            var outputs = input.EnumerateArray().Where(i => i.TryGetProperty("output", out _)).ToArray();
+            if (outputs.Length == 0)
+            {
+                Expect(body.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).SequenceEqual(["echo_probe"]),
+                    "Browser probe exposed unexpected tools.");
+                return ToolStream("browser-probe-1", "echo_probe", """{"token":"probe-ok"}""");
+            }
+            Expect(!body.TryGetProperty("tools", out var tools) || tools.GetArrayLength() == 0,
+                "Browser probe continuation exposed tools.");
+            Expect(outputs[0].GetProperty("call_id").ValueEquals("browser-probe-1") &&
+                outputs[0].GetProperty("output").GetString()!.Contains("probe-ok", StringComparison.Ordinal),
+                "Browser probe continuation lost call_id or echo output.");
+            return Answer("probe-ok");
+        }
         if (input.GetRawText().Contains("web-lookup-check", StringComparison.Ordinal))
         {
             var outputs = input.EnumerateArray().Count(i => i.TryGetProperty("output", out _));

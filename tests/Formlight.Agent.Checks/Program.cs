@@ -22,6 +22,7 @@ if (args is ["--jobs"] or ["--long-build"])
     await JobChecks.BuildAsync(args[0] == "--long-build", deadline.Token);
     if (args[0] == "--jobs")
     {
+        await JobChecks.EnvironmentAsync(deadline.Token);
         await JobFailureChecks.RunAsync(deadline.Token);
         await JobFailureChecks.RestartAsync(deadline.Token);
     }
@@ -104,6 +105,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
     ]),
     ("models", [
         new(ProviderChecks.SharedCatalog),
+        new(ProviderChecks.LoopbackEndpoints),
         new(HarnessChecks.HarnessLayers),
         new(HarnessChecks.HarnessAdmission),
         new(HarnessChecks.CompactionSettings),
@@ -111,6 +113,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(SelectionChecks.ModelSelection),
         new(ModelChecks.Discovery),
         new(ModelChecks.PresetsAndCosts),
+        new(ModelChecks.ConnectivityProbe),
         new(SelectionChecks.WorkspaceSelection)
     ]),
     ("loop", [

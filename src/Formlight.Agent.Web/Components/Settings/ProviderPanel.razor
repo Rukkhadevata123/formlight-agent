@@ -1,23 +1,91 @@
 @inject AgentDesk Desk
+@implements IDisposable
 
 <DeskPanel @ref="_panel" Title="模型提供方" Closed="Close">
-    <p>使用 Responses API。切换提供方后，下一轮会把当前对话的历史片段发送给所选服务。</p>
+    <p>使用 Responses API，支持 HTTPS 与本机回环 HTTP（127.0.0.1、[::1]、localhost）。切换提供方后，下一轮会把当前对话的历史片段发送给所选服务。</p>
     @foreach (var item in Providers.Where(p => p.Primary))
     {
         <div class="provider-row" @key="item.Label">
             <div><strong>@item.Id · @item.Model</strong><small>@item.Address</small>
-                <small>••••••••　@(item.Storage == "DPAPI" ? "已加密" : "密钥文件")</small>
+                <small>••••••••　@(item.Storage == "DPAPI" ? "已加密" : "密钥文件")@(ModelEndpoint.IsLoopbackHttp(item.Address) ? " · 本机回环" : "")</small>
             </div>
             @if (item.IsDefault) { <small class="accent">默认</small> }
             else { <button @onclick="() => Update(item, false)">设为默认</button> }
-            <button class="manage-models" @onclick="() => _models = _models == item.Id ? null : item.Id">模型与思考</button>
+            <button class="manage-models" @onclick="() => ToggleModels(item.Id)">模型与思考</button>
             <button class="budget" title="调整提供方默认预算和时限" @onclick="() => EditLimit(item)">输入 @item.ProviderInput · 输出 @item.ProviderOutput · 预算</button>
+            <button class="test-connection" @onclick="() => ToggleProbe(item)">测试连接</button>
             <button @onclick="() => Rotate(item)">换密钥</button>
             <button class="danger" @onclick="() => Update(item, true)">@(_deleting == item.Id ? "确认删除" : "删除")</button>
         </div>
         @if (_models == item.Id)
         {
             <ModelEditor @key="item.Id" Models="Providers.Where(p => p.Id == item.Id).ToArray()" />
+        }
+        @if (_probeFor == item.Id)
+        {
+            var baseModels = Providers.Where(p => p.Id == item.Id && p.Preset is null).ToArray();
+            var target = baseModels.FirstOrDefault(p => p.Model == _probeModel) ?? item;
+            var loopback = ModelEndpoint.IsLoopbackHttp(target.Address);
+            <section class="probe-panel" @key="@($"probe:{item.Id}")">
+                <h3>连通性测试</h3>
+                <p>点击「开始测试」后才发送请求。探测不加载仓库、历史、真实工具或日用提示词，仅发送固定短输入与无副作用模拟函数 <code>@ModelConnectivityProbe.ProbeToolName</code>。</p>
+                @if (baseModels.Length > 1)
+                {
+                    <div class="model-list">
+                        @foreach (var candidate in baseModels)
+                        {
+                            <button type="button" disabled="@_probing" aria-pressed="@(candidate.Model == target.Model ? "true" : "false")"
+                                    @onclick="() => SelectProbeModel(candidate.Model)">@candidate.Model</button>
+                        }
+                    </div>
+                }
+                <div class="probe-plan">
+                    <div class="kv"><span>目标端点</span><span>@target.Address@(loopback ? "（本机回环直连，不经代理）" : "")</span></div>
+                    <div class="kv"><span>目标模型</span><span>@target.Model</span></div>
+                    <div class="kv"><span>最多请求</span><span>1 次目录检查（GET /models）+ @ModelConnectivityProbe.MaxModelRequests 次模型请求</span></div>
+                    <div class="kv"><span>可能费用</span><span>@(loopback ? "本机回环服务通常不产生云端费用" : "会向远程服务发送少量 token，可能产生模型费用")</span></div>
+                </div>
+                @if (_probeError is not null) { <p role="alert">@_probeError</p> }
+                @if (_probeReport is { } report && report.ProviderId == target.Id && report.Model == target.Model)
+                {
+                    <div class="probe-result">
+                        <p class="probe-summary @(report.Error is not null ? "danger" : "success")">@report.Summary</p>
+                        <div class="probe-stages">
+                            @foreach (var stage in new[] { report.Directory, report.FirstEvent, report.FunctionCall, report.Continuation })
+                            {
+                                <div class="probe-stage" data-stage="@stage.Name" data-state="@stage.State.ToString().ToLowerInvariant()">
+                                    <span><strong>@stage.Name</strong><small>@stage.Detail</small></span>
+                                    <span class="probe-badge @BadgeClass(stage.State)">@BadgeLabel(stage.State)</span>
+                                </div>
+                            }
+                        </div>
+                        <small class="probe-meta">
+                            已发出模型请求 @report.ModelRequests / @report.MaxModelRequests 次
+                            @if (report.Usage is { } usage)
+                            {
+                                @($" · 输入 {usage.Input:N0} · 输出 {usage.Output:N0}")
+                                @if (usage.Cost is { } cost)
+                                {
+                                    @($" · {(cost.Reported ? "回报" : "估算")} {cost.Currency} {cost.Total:G29}")
+                                }
+                            }
+                        </small>
+                    </div>
+                }
+                <footer>
+                    @if (_probing)
+                    {
+                        <button type="button" class="cancel-probe" @onclick="CancelProbe">取消测试</button>
+                    }
+                    else
+                    {
+                        <button type="button" @onclick="CloseProbe">关闭</button>
+                    }
+                    <button type="button" class="primary run-probe" disabled="@_probing" @onclick="() => RunProbeAsync(target)">
+                        @(_probing ? "正在测试…" : "开始测试")
+                    </button>
+                </footer>
+            </section>
         }
         @if (_limitFor?.Id == item.Id)
         {
@@ -64,12 +132,25 @@
     }
     <form @onsubmit="Save" @onsubmit:preventDefault autocomplete="off">
         <h3>@(_replace ? "更新密钥" : "添加提供方")</h3>
-        <label>提供方 ID<input id="provider-id" @bind="_id" disabled="@_replace" maxlength="48" placeholder="如 openai" required /></label>
-        <label>API 基址<input type="url" id="endpoint" @bind="_address" disabled="@_replace"
-                placeholder="https://api.openai.com/v1" required /></label>
+        <label>提供方 ID<input id="provider-id" @bind="_id" disabled="@_replace" maxlength="48" placeholder="如 openai 或 local" required /></label>
+        <label>API 基址<input type="url" id="endpoint" value="@_address"
+                @oninput="e => OnAddressChanged(e.Value as string)"
+                @onchange="e => OnAddressChanged(e.Value as string)"
+                disabled="@_replace" placeholder="https://api.openai.com/v1 或 http://127.0.0.1:11434/v1" required /></label>
+        @if (IsLoopback)
+        {
+            <small>本机回环 HTTP 仅直连本机，不经过代理。无认证本机服务请使用独立占位值，禁止复用云端 API Key。</small>
+            <label class="local-placeholder">
+                <input type="checkbox" id="local-placeholder" @bind="_usePlaceholder" />
+                本机服务无需认证（生成独立占位 Key）
+            </label>
+        }
         <label>模型 ID<input id="model" @bind="_model" disabled="@_replace" maxlength="160" placeholder="填写服务商提供的模型 ID" required /></label>
         <label>API Key<input @key="_field" id="key" type="password" autocomplete="new-password" maxlength="4096"
-                placeholder="粘贴密钥" required @onchange="e => _key = e.Value as string ?? string.Empty" /></label>
+                placeholder="@(IsLoopback && _usePlaceholder ? "保存时自动生成独立占位值" : "粘贴密钥")"
+                disabled="@(IsLoopback && _usePlaceholder)"
+                required="@(!(IsLoopback && _usePlaceholder))"
+                @onchange="e => _key = e.Value as string ?? string.Empty" /></label>
         @if (OperatingSystem.IsWindows())
         {
             <small>密钥由当前 Windows 用户加密保存。网页和 CLI 共用配置。</small>
@@ -87,18 +168,35 @@
     [Parameter, EditorRequired] public IReadOnlyList<ProviderChoice> Providers { get; set; } = [];
     [Parameter] public EventCallback<string?> Closed { get; set; }
     private string _address = "", _model = "", _key = "";
-    private bool _replace, _allowFile;
+    private bool _replace, _allowFile, _usePlaceholder;
     private string _id = "";
     private string? _deleting;
     private string? _models;
     private int _field;
     private string? _error;
 
+    private string? _probeFor;
+    private string? _probeModel;
+    private bool _probing;
+    private int _probeVersion;
+    private CancellationTokenSource? _probeStop;
+    private ConnectivityReport? _probeReport;
+    private string? _probeError;
+
     private ProviderChoice? _limitFor;
     private int _input, _output;
     private int _requests;
     private int? _editRequests;
     private int _turnSeconds, _requestSeconds, _idleSeconds, _rateLimitWait;
+
+    private bool IsLoopback => ModelEndpoint.IsLoopbackHttp(_address);
+
+    private void OnAddressChanged(string? value)
+    {
+        _address = value ?? "";
+        if (!IsLoopback)
+            _usePlaceholder = false;
+    }
 
     private string RequestHint
     {
@@ -113,6 +211,106 @@
                 3 => "预演和提交后没有独立的验证批次。",
                 _ => "提高上限可能增加费用。"
             });
+        }
+    }
+
+    private static string BadgeLabel(ProbeCheckState state) => state switch
+    {
+        ProbeCheckState.Confirmed => "已确认",
+        ProbeCheckState.Failed => "失败",
+        _ => "未确认"
+    };
+
+    private static string BadgeClass(ProbeCheckState state) => state switch
+    {
+        ProbeCheckState.Confirmed => "success",
+        ProbeCheckState.Failed => "danger",
+        _ => "unconfirmed"
+    };
+
+    private void ToggleModels(string id)
+    {
+        _models = _models == id ? null : id;
+    }
+
+    private void ToggleProbe(ProviderChoice item)
+    {
+        if (_probeFor == item.Id)
+        {
+            CloseProbe();
+            return;
+        }
+        CancelProbe();
+        _probeFor = item.Id;
+        _probeModel = item.Model;
+        _probeReport = null;
+        _probeError = null;
+        _limitFor = null;
+    }
+
+    private void SelectProbeModel(string model)
+    {
+        _probeModel = model;
+        _probeReport = null;
+        _probeError = null;
+    }
+
+    private void CloseProbe()
+    {
+        CancelProbe();
+        _probeFor = null;
+        _probeModel = null;
+        _probeReport = null;
+        _probeError = null;
+    }
+
+    private void CancelProbe()
+    {
+        _probeVersion++;
+        _probeStop?.Cancel();
+        _probeStop?.Dispose();
+        _probeStop = null;
+        _probing = false;
+    }
+
+    private async Task RunProbeAsync(ProviderChoice target)
+    {
+        CancelProbe();
+        var version = ++_probeVersion;
+        _probing = true;
+        _probeReport = null;
+        _probeError = null;
+        var stop = new CancellationTokenSource();
+        _probeStop = stop;
+        try
+        {
+            var report = await Desk.TestConnectionAsync(target, stop.Token);
+            if (version == _probeVersion)
+                _probeReport = report;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            if (version == _probeVersion)
+                _probeError = "已取消连通性测试。";
+        }
+        catch (InvalidDataException error)
+        {
+            if (version == _probeVersion)
+                _probeError = error.Message;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException
+            or OperationCanceledException or FormatException)
+        {
+            if (version == _probeVersion)
+                _probeError = "无法启动连通性测试，请检查提供方配置与凭据。";
+        }
+        finally
+        {
+            if (version == _probeVersion)
+                _probing = false;
+            if (ReferenceEquals(_probeStop, stop))
+                _probeStop = null;
+            stop.Dispose();
         }
     }
 
@@ -159,6 +357,7 @@
 
     private Task Close()
     {
+        CancelProbe();
         _key = "";
         return Closed.InvokeAsync(null);
     }
@@ -173,6 +372,7 @@
     {
         _error = null;
         _key = "";
+        _usePlaceholder = false;
         _field++;
         _replace = true;
         _id = provider.Id;
@@ -191,9 +391,12 @@
         try
         {
             Desk.Providers.Update(item, remove);
+            if (remove && _probeFor == item.Id)
+                CloseProbe();
             if (remove && _id == item.Id)
             {
                 _replace = false;
+                _usePlaceholder = false;
                 _field++;
                 _id = _address = _model = _key = "";
             }
@@ -211,8 +414,10 @@
     {
         try
         {
-            Desk.Providers.Save(_id, _address, _model, _key, _replace, _allowFile);
+            var key = IsLoopback && _usePlaceholder ? ModelEndpoint.CreateLocalPlaceholderKey() : _key;
+            Desk.Providers.Save(_id, _address, _model, key, _replace, _allowFile);
             _key = "";
+            _usePlaceholder = false;
             _field++;
             if (await _panel.ExitAsync())
                 await Closed.InvokeAsync(_id);
@@ -227,5 +432,10 @@
             _key = "";
             _field++;
         }
+    }
+
+    public void Dispose()
+    {
+        CancelProbe();
     }
 }

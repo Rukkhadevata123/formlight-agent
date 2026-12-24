@@ -19,7 +19,7 @@ $null = Invoke-BrowserCommand $a Emulation.setEmulatedMedia @{features=@(@{name=
 Wait-PageState $a "matchMedia('(prefers-reduced-motion: no-preference)').matches"
 Save-View $a 'empty'
 $null = Invoke-Page $a "document.querySelector('.workspace-picker').click()"
-Wait-PageState $a "!!document.querySelector('.workspaces')"
+Wait-PageState $a "!!document.querySelector('.workspaces') && getComputedStyle(document.querySelector('.shade')).backdropFilter==='none'"
 # A slow exit must still finish before Blazor removes the panel.
 $null = Invoke-BrowserCommand $a Animation.enable
 $null = Invoke-BrowserCommand $a Animation.setPlaybackRate @{playbackRate=0.4}
@@ -48,7 +48,7 @@ Save-View $a 'welcome'
 $null = Invoke-Page $a "document.querySelector('.theme').click()"
 Save-View $a 'welcome-alt'
 $null = Invoke-Page $a "document.querySelector('.manage').click()"
-Wait-PageState $a "document.querySelectorAll('.provider-row').length === 1 && document.querySelector('#key').value === ''"
+Wait-PageState $a "document.querySelectorAll('.provider-row').length === 1 && document.querySelector('#key').value === '' && getComputedStyle(document.querySelector('.shade')).backdropFilter==='none'"
 Save-View $a 'providers'
 $null = Invoke-Page $a "window.panelClosed=false;document.querySelector('.panel').addEventListener('animationend',e=>{if(e.animationName==='panel-out')window.panelClosed=true});true"
 $null = Invoke-Page $a "document.querySelector('.panel header button').click()"

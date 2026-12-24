@@ -10,7 +10,7 @@ public sealed record ProviderChoice(string Id, string Address, string Model, boo
     int? MaxEditRequests, TimeLimits Timeouts)
 {
     /// <summary>Identify both the deployment and model in history.</summary>
-    public string Label => $"{Id} · {Model} · {Address["https://".Length..].TrimEnd('/')}" +
+    public string Label => $"{Id} · {Model} · {ModelEndpoint.FormatLabelAddress(Address)}" +
         (Preset is null ? "" : $" · {Preset}");
 
     /// <summary>Combined display name. Only Model is sent to the endpoint.</summary>
@@ -211,7 +211,7 @@ public sealed partial class ProviderCatalog
     /// <summary>Editable protocol presets. Individual models may support fewer levels.</summary>
     public static string SuggestedEfforts(string address)
     {
-        return (Uri.TryCreate(address, UriKind.Absolute, out var api) ? api.Host : null) switch
+        return (Uri.TryCreate(address, UriKind.Absolute, out var api) && api.Scheme == Uri.UriSchemeHttps ? api.Host : null) switch
         {
             "api.deepseek.com" => "none,low,high,max",
             "api.openai.com" => "none,minimal,low,medium,high,xhigh,max",
@@ -226,7 +226,7 @@ public sealed partial class ProviderCatalog
             .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var invalid = list.Length > 16 || list.Distinct().Count() != list.Length ||
             list.Any(v => v is "omit" || v.Length > 32 || v.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_'))) ||
-            endpoint.Host == "api.deepseek.com" && list.Any(v => !suggested.Split(',').Contains(v));
+            endpoint.Scheme == Uri.UriSchemeHttps && endpoint.Host == "api.deepseek.com" && list.Any(v => !suggested.Split(',').Contains(v));
         return invalid ? throw new InvalidDataException("请核对思考等级列表。使用逗号分隔，不要重复或包含不支持的档位。")
             : string.Join(',', list);
     }
@@ -347,6 +347,23 @@ public sealed partial class ProviderCatalog
         return (client, new OutputRedactor(key), selected.RequestLimit(editing));
     }
 
+    /// <summary>Run an isolated, opt-in connectivity check without loading any workspace, history or real tools.</summary>
+    public async Task<ConnectivityReport> ProbeAsync(ProviderChoice selected, HttpClient http,
+        CancellationToken token, string? effort = null)
+    {
+        Profile profile;
+        lock (_gate)
+        {
+            VerifySource();
+            profile = RequireCurrent(selected);
+        }
+        if (selected.Problem is { } problem)
+            throw new InvalidDataException(problem);
+        var resolved = selected.ResolveEffort(effort);
+        var key = await _credentials.ReadAsync(selected.Id, profile.Endpoint, profile.ApiKeyFile, profile.ProtectedKey, token);
+        return await ModelConnectivityProbe.RunAsync(http, profile.Endpoint, key, selected, resolved, token);
+    }
+
     /// <summary>Open a separate, explicitly selected search service without exposing its key to the host.</summary>
     public async Task<DeepSeekWebClient> OpenWebAsync(string id, HttpClient http, OutputRedactor chat, CancellationToken token)
     {
@@ -364,8 +381,7 @@ public sealed partial class ProviderCatalog
     /// <summary>Add a provider or rotate its key without changing its endpoint or budgets.</summary>
     public void Save(string id, string address, string model, string key, bool replace, bool allowPrivateFile = false)
     {
-        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var endpoint))
-            throw new InvalidDataException("请填写完整的 HTTPS API 基址。");
+        var endpoint = ModelEndpoint.Parse(address);
         Validate(id, endpoint, model);
         key = ProviderCredentials.Validate(key.Trim());
         lock (_gate)
@@ -517,8 +533,7 @@ public sealed partial class ProviderCatalog
     {
         if (id.Length is 0 or > 48 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
             throw new InvalidDataException("提供方 ID 限 1–48 个英文字母、数字、连字符或下划线。");
-        if (endpoint is not { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 })
-            throw new InvalidDataException("请填写 HTTPS API 基址，不含用户名、查询参数或片段。");
+        ModelEndpoint.RequireValid(endpoint);
         if (model.Length is 0 or > 160 || model.Any(char.IsWhiteSpace))
             throw new InvalidDataException("请检查模型 ID，不能包含空白。");
     }

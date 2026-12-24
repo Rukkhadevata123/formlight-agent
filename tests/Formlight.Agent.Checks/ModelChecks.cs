@@ -165,4 +165,194 @@ internal static class ModelChecks
             return desk.Read(id, 1).Single();
         }
     }
+
+    internal static async Task ConnectivityProbe(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        var path = files.Settings;
+        var catalog = (await ConfigureAsync(path, token)).Providers;
+        var model = catalog.Choices().Single();
+
+        // 1. Full happy path: /models + streaming + echo_probe function call + continuation.
+        var happy = new ResponseFixture(
+            ToolStream("probe-1", ModelConnectivityProbe.ProbeToolName, """{"token":"probe-ok"}"""),
+            Answer("probe-ok"))
+        {
+            DirectoryPage = _ => """{"data":[{"id":"test"},{"id":"other"}]}"""
+        };
+        using (var http = new HttpClient(happy))
+        {
+            var report = await catalog.ProbeAsync(model, http, token);
+            Expect(report.Ready && report.Error is null && report.ModelRequests == 2 && report.MaxModelRequests == 2,
+                $"Expected full probe success: {report}");
+            Expect(report.Directory.State == ProbeCheckState.Confirmed &&
+                report.FirstEvent.State == ProbeCheckState.Confirmed &&
+                report.FunctionCall.State == ProbeCheckState.Confirmed &&
+                report.Continuation.State == ProbeCheckState.Confirmed,
+                $"Not all stages confirmed: {report}");
+            Expect(report.Usage is { Input: 46, Output: 14 }, $"Usage not accumulated across 2 requests: {report.Usage}");
+            Expect(happy.Requests.Count == 2, "Expected exactly 2 model requests.");
+
+            var first = happy.Requests[0];
+            var second = happy.Requests[1];
+            Expect(!first.GetProperty("store").GetBoolean() && !second.GetProperty("store").GetBoolean(),
+                "Probe requests must be stateless.");
+            Expect(first.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).SequenceEqual([ModelConnectivityProbe.ProbeToolName]),
+                "First probe request exposed unexpected tools.");
+            Expect(!second.TryGetProperty("tools", out var secondTools) || secondTools.GetArrayLength() == 0,
+                "Second probe request must not expose tools.");
+            var secondRaw = second.GetRawText();
+            Expect(secondRaw.Contains("probe-1", StringComparison.Ordinal) &&
+                secondRaw.Contains("probe-ok", StringComparison.Ordinal) &&
+                !first.GetRawText().Contains("AGENTS.md", StringComparison.Ordinal) &&
+                !first.GetRawText().Contains("read_file", StringComparison.Ordinal),
+                "Continuation lost call_id/output or leaked daily prompts/tools.");
+        }
+
+        // 2. Direct text response (no function call) + missing /models (404): unobserved items stay Unconfirmed.
+        using (var http = new HttpClient(new ProbeHandler(
+            models: _ => new(System.Net.HttpStatusCode.NotFound),
+            responses: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(Answer("direct-reply"), System.Text.Encoding.UTF8, "text/event-stream")
+            })))
+        {
+            var report = await catalog.ProbeAsync(model, http, token);
+            Expect(report.Ready && report.Error is null && report.ModelRequests == 1 &&
+                report.Directory.State == ProbeCheckState.Unconfirmed &&
+                report.FirstEvent.State == ProbeCheckState.Confirmed &&
+                report.FunctionCall.State == ProbeCheckState.Unconfirmed &&
+                report.Continuation.State == ProbeCheckState.Unconfirmed,
+                $"Expected unconfirmed function call and directory: {report}");
+        }
+
+        // 3. Auth rejection on /models stops before sending model requests.
+        var modelHits = 0;
+        using (var http = new HttpClient(new ProbeHandler(
+            models: _ => new(System.Net.HttpStatusCode.Unauthorized),
+            responses: _ => { modelHits++; return new(System.Net.HttpStatusCode.Unauthorized); })))
+        {
+            var report = await catalog.ProbeAsync(model, http, token);
+            Expect(!report.Ready && report.Directory.State == ProbeCheckState.Failed &&
+                report.FirstEvent.State == ProbeCheckState.Unconfirmed &&
+                report.ModelRequests == 0 && modelHits == 0 &&
+                !report.Summary.Contains("dummy-fixture", StringComparison.Ordinal),
+                $"Auth rejection on /models did not stop cleanly: {report}");
+        }
+
+        // 4. Rejection on /responses (HTTP 403) after /models 200.
+        using (var http = new HttpClient(new ProbeHandler(
+            models: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"data":[{"id":"test"}]}""", System.Text.Encoding.UTF8, "application/json")
+            },
+            responses: _ => new(System.Net.HttpStatusCode.Forbidden)
+            {
+                Content = new StringContent("""{"error":{"message":"dummy-fixture forbidden"}}""", System.Text.Encoding.UTF8, "application/json")
+            })))
+        {
+            var report = await catalog.ProbeAsync(model, http, token);
+            Expect(!report.Ready && report.Directory.State == ProbeCheckState.Confirmed &&
+                report.FirstEvent.State == ProbeCheckState.Failed &&
+                report.FunctionCall.State == ProbeCheckState.Unconfirmed &&
+                report.Continuation.State == ProbeCheckState.Unconfirmed &&
+                report.ModelRequests == 1 &&
+                !report.FirstEvent.Detail.Contains("dummy-fixture", StringComparison.Ordinal),
+                $"403 rejection not reported cleanly: {report}");
+        }
+
+        // 5. Stream drop after first event on Request 1 (missing response.completed).
+        var truncatedStream = Event(new { type = "response.output_text.delta", delta = "partial" });
+        using (var http = new HttpClient(new ProbeHandler(
+            models: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"data":[{"id":"test"}]}""", System.Text.Encoding.UTF8, "application/json")
+            },
+            responses: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(truncatedStream, System.Text.Encoding.UTF8, "text/event-stream")
+            })))
+        {
+            var report = await catalog.ProbeAsync(model, http, token);
+            Expect(!report.Ready && report.Error is not null &&
+                report.FirstEvent.State == ProbeCheckState.Confirmed &&
+                report.FunctionCall.State == ProbeCheckState.Unconfirmed &&
+                report.Continuation.State == ProbeCheckState.Unconfirmed &&
+                report.ModelRequests == 1,
+                $"Stream drop on Request 1 was misclassified: {report}");
+        }
+
+        // 6. Stream drop on Request 2 after valid function call on Request 1.
+        var attempt = 0;
+        using (var http = new HttpClient(new ProbeHandler(
+            models: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"data":[{"id":"test"}]}""", System.Text.Encoding.UTF8, "application/json")
+            },
+            responses: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(++attempt == 1
+                    ? ToolStream("probe-2", ModelConnectivityProbe.ProbeToolName, """{"token":"probe-ok"}""")
+                    : truncatedStream, System.Text.Encoding.UTF8, "text/event-stream")
+            })))
+        {
+            var report = await catalog.ProbeAsync(model, http, token);
+            Expect(!report.Ready && report.Error is not null &&
+                report.FirstEvent.State == ProbeCheckState.Confirmed &&
+                report.FunctionCall.State == ProbeCheckState.Confirmed &&
+                report.Continuation.State == ProbeCheckState.Failed &&
+                report.ModelRequests == 2,
+                $"Stream drop on Request 2 was misclassified: {report}");
+        }
+
+        // 7. Redirect on /responses (HTTP 307) after /models 200.
+        using (var http = new HttpClient(new ProbeHandler(
+            models: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"data":[{"id":"test"}]}""", System.Text.Encoding.UTF8, "application/json")
+            },
+            responses: _ =>
+            {
+                var redirect = new HttpResponseMessage(System.Net.HttpStatusCode.TemporaryRedirect);
+                redirect.Headers.Location = new Uri("https://evil.invalid/v1/responses");
+                return redirect;
+            })))
+        {
+            var report = await catalog.ProbeAsync(model, http, token);
+            Expect(!report.Ready && report.Directory.State == ProbeCheckState.Confirmed &&
+                report.FirstEvent.State == ProbeCheckState.Failed &&
+                report.FirstEvent.Detail.Contains("重定向", StringComparison.Ordinal) &&
+                report.ModelRequests == 1,
+                $"Redirect on /responses was not refused cleanly: {report}");
+        }
+
+        // 8. Undeclared function call is rejected before Request 2.
+        using (var http = new HttpClient(new ProbeHandler(
+            models: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"data":[{"id":"test"}]}""", System.Text.Encoding.UTF8, "application/json")
+            },
+            responses: _ => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(ToolStream("bad-call", "bash", """{"command":"id"}"""),
+                    System.Text.Encoding.UTF8, "text/event-stream")
+            })))
+        {
+            var report = await catalog.ProbeAsync(model, http, token);
+            Expect(!report.Ready && report.FirstEvent.State == ProbeCheckState.Confirmed &&
+                report.FunctionCall.State == ProbeCheckState.Failed &&
+                report.Continuation.State == ProbeCheckState.Unconfirmed &&
+                report.ModelRequests == 1,
+                $"Undeclared tool call in probe was not rejected: {report}");
+        }
+    }
+
+    private sealed class ProbeHandler(Func<HttpRequestMessage, HttpResponseMessage> models,
+        Func<HttpRequestMessage, HttpResponseMessage> responses) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(request.Method == HttpMethod.Get ? models(request) : responses(request));
+        }
+    }
 }

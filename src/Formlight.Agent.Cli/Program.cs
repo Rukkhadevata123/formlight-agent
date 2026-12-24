@@ -1,4 +1,5 @@
 using Formlight.Agent.Cli;
+using Formlight.Agent.Models;
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += OnCancel;
@@ -6,7 +7,7 @@ try
 {
     if (args is ["ask" or "edit" or "review" or "history" or "providers" or "models" or "recording" or "fork" or "remember" or "memories" or "forget", ..])
     {
-        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromDays(1) };
+        using var http = new HttpClient(ModelEndpoint.CreateTransport()) { Timeout = TimeSpan.FromDays(1) };
         return await new AskCommand(http).RunAsync(args, Console.Out, Console.Error, stop.Token);
     }
     return await ReplayCommand.RunAsync(args, Console.Out, Console.Error, stop.Token);

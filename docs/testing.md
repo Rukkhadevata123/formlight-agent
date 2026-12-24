@@ -52,6 +52,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `ExpandedHistory` | 近期问答和执行事实均设为 8,192 个单元，核对重新载入摘要后仍能看到最新更正 |
 | `CompactionSettings` | 同一历史切换自动、关闭、手动压缩和输入溢出，检查阈值取整、提示词、摘要输出与录制隔离 |
 | `Discovery` | 只向配置端点请求模型目录，覆盖分页、缺字段、小窗口、按模型上限预留输出、离线回退及下线拒绝 |
+| `ConnectivityProbe` | 主动连通性测试，覆盖目录可用、流式事件、模拟函数调用与结果续接，以及缺目录、直返文本、认证拒绝、断流、重定向和非法函数调用 |
 | `PresetsAndCosts` | 核对 Web 和 CLI 生效的 48 次预设、模型 ID、思考等级与 1M 输入预算。检查预设删除、工具能力、混合币种、缺少计数和跨轮累计 |
 | `TurnOwnership` | 绑定失败后释放写入权，宿主仍可用原会话，读取历史不要求模型配置可用 |
 | [`ProjectGuidance`](../tests/Formlight.Agent.Checks/GuidanceChecks.cs) | 两个工作区使用不同构建约定和同名技能，核对 SDK 请求中的规则标题、技能名称、同轮前缀、工具授权、端点、凭据、续接刷新与压缩隔离 |
@@ -105,6 +106,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | [SourceBoundaries、AttachmentAdmission、AttachmentRequests、AttachmentCompaction](../tests/Formlight.Agent.Checks/AttachmentChecks.cs) | 中文与空格路径、重名筛选、越界、文件替换和错误工作区，图片大小与模型能力，Web 和 CLI 的实际 SDK 请求、压缩、录制与跨轮隔离 |
 | `Markdown` | 每个前缀均可渲染，原始 HTML、图片和危险链接不能成为活动内容 |
 | `SharedCatalog` | 在两个提供方之间切换，核对加密推理项、调用 ID、凭据轮换与默认项 |
+| `LoopbackEndpoints` | 核对回环 HTTP（`127.0.0.1`、`[::1]`、`localhost`）、非固定截取标签、独立占位 Key、拒绝近似域名/局域网明文/凭据/查询/片段/重定向、绕过 `HTTP_PROXY` 及拒绝污染解析 |
 
 以下两个示例在内存里运行，可用来对照工具失败和整轮完成。
 

@@ -37,18 +37,17 @@ public sealed class ResponsesModelClient : IModelClient
             capabilities?.MaxOutputTokens ?? TokenLimits.MaxOutput);
         _rates = rates;
         _rates?.Validate();
-        if (!endpoint.IsAbsoluteUri || endpoint.Scheme != Uri.UriSchemeHttps ||
-            endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
-        {
-            throw new ArgumentException("Expected an HTTPS API base URL.", nameof(endpoint));
-        }
-        _client = new ResponsesClient(new ApiKeyCredential(apiKey), new ResponsesClientOptions
+        if (!ModelEndpoint.IsAllowed(endpoint))
+            throw new ArgumentException("Expected an HTTPS or local loopback HTTP API base URL.", nameof(endpoint));
+        var options = new ResponsesClientOptions
         {
             Endpoint = endpoint,
             NetworkTimeout = TimeSpan.FromDays(1),
             Transport = new HttpClientPipelineTransport(http),
             RetryPolicy = new ClientRetryPolicy(0)
-        });
+        };
+        options.AddPolicy(ModelEndpoint.RejectRedirects, PipelinePosition.PerCall);
+        _client = new ResponsesClient(new ApiKeyCredential(apiKey), options);
         _model = model;
         _maxInputTokens = maxInputTokens;
         _maxOutputTokens = maxOutputTokens;
@@ -73,7 +72,7 @@ public sealed class ResponsesModelClient : IModelClient
         }
         catch (ClientResultException error)
         {
-            if (error.Status is < 400 or > 599)
+            if (error.Status is < 300 or > 599)
                 throw new IOException("Model connection interrupted.");
             TimeSpan? retryAfter = null;
             if (error.Status == 429 && error.GetRawResponse()?.Headers.TryGetValue("Retry-After", out var value) == true)
@@ -193,6 +192,11 @@ public sealed class ResponsesModelClient : IModelClient
 
     private TokenUsage? Usage(ResponseTokenUsage? usage)
     {
+        return ParseUsage(usage, _rates);
+    }
+
+    internal static TokenUsage? ParseUsage(ResponseTokenUsage? usage, TokenRates? rates)
+    {
         if (usage is null)
             return null;
         // The SDK initializes missing detail counters to zero. Do not report those as measured hits.
@@ -210,7 +214,7 @@ public sealed class ResponsesModelClient : IModelClient
         {
             cost = new(code.GetString()!, amount, true);
         }
-        return tokens with { Cost = cost ?? _rates?.Estimate(tokens) };
+        return tokens with { Cost = cost ?? rates?.Estimate(tokens) };
     }
 }
 #pragma warning restore OPENAI001

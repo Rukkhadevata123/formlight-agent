@@ -187,7 +187,6 @@
         </nav>
     }
 
-    @if (Selected.HasValue && string.IsNullOrWhiteSpace(_query)) { <img src="coast.svg" class="coast" alt="" /> }
     <div class="rail-actions">
         <button class="manage" @onclick="Manage"><Icon Name="key" />模型提供方</button>
         <button class="preferences icon-button" aria-label="运行偏好" title="运行偏好" @onclick="Preferences"><Icon Name="tune"/></button>

@@ -19,8 +19,16 @@ Wait-PageState $a "document.activeElement?.dataset.path==='workbench'"
 $null = Invoke-Page $a "document.querySelector('.source-folder[data-path=workbench]').click()"
 Wait-PageState $a "!!document.querySelector('.tree-file[data-path=`"workbench/target.txt`"]') && document.querySelector('.tree-file[data-path=`"workbench/target.txt`"] .entry-name')?.textContent.trim()==='target.txt' && !!document.querySelector('.tree-file[data-path=`"workbench/$longName`"]') && document.querySelector('.source-location')?.textContent.includes('workbench')"
 $null = Invoke-Page $a "document.querySelector('.tree-file[data-path=`"workbench/target.txt`"]').click()"
-Wait-PageState $a "(() => { const panel = document.querySelector('.source-panel'); const list = document.querySelector('.source-pane-list')?.getBoundingClientRect(); const preview = document.querySelector('.source-pane-preview')?.getBoundingClientRect(); return document.querySelector('.source-lines')?.innerText.includes('before') && !document.querySelector('.source-selection') && document.querySelector('.tree-file[data-path=`"workbench/target.txt`"]')?.getAttribute('aria-current')==='true' && panel.scrollWidth<=panel.clientWidth && list && preview && list.right <= preview.left + 1; })()"
+Wait-PageState $a "(() => { const panel = document.querySelector('.source-panel.docked'); const list = document.querySelector('.source-pane-list')?.getBoundingClientRect(); const preview = document.querySelector('.source-pane-preview')?.getBoundingClientRect(); const wb = document.querySelector('.workbench'); const srcBtn = document.querySelector('.browse-source'); const topH = srcBtn?.getBoundingClientRect().height ?? 99; return document.querySelector('.source-lines')?.innerText.includes('before') && !document.querySelector('.source-selection') && document.querySelector('.tree-file[data-path=`"workbench/target.txt`"]')?.getAttribute('aria-current')==='true' && panel && panel.scrollWidth<=panel.clientWidth && wb && wb.scrollWidth<=wb.clientWidth && srcBtn?.getAttribute('aria-pressed')==='true' && topH<=40 && list && preview && list.right <= preview.left + 1; })()"
 Save-View $a 'source-tree'
+$null = Invoke-Page $a "document.querySelector('.source-attach').click()"
+Wait-PageState $a "document.querySelector('.attachments')?.textContent.includes('workbench/target.txt')"
+$null = Invoke-Page $a "document.querySelector('.attachments button:last-child').click()"
+Wait-PageState $a "!document.querySelector('.attachments')"
+# Medium laptop viewport auto-collapses the rail into a drawer while keeping split workbench readable.
+$null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1280;height=800;deviceScaleFactor=1;mobile=$false}
+Wait-PageState $a "(() => { const wb = document.querySelector('.workbench'); const rail = document.querySelector('.rail'); const menu = document.querySelector('.show-rail.mobile'); return wb && wb.clientWidth>=560 && wb.scrollWidth<=wb.clientWidth && rail && rail.getBoundingClientRect().right<=1 && menu && getComputedStyle(menu).display!=='none'; })()"
+Save-View $a 'source-tree-1280'
 # Narrow viewport toggles between file preview and directory list while preserving subdirectory position.
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=360;height=780;deviceScaleFactor=1;mobile=$true}
 Wait-PageState $a "document.documentElement.scrollWidth<=innerWidth && getComputedStyle(document.querySelector('.source-back')).display!=='none' && getComputedStyle(document.querySelector('.source-pane-list')).display==='none'"
@@ -31,7 +39,7 @@ $null = Invoke-Page $a "document.querySelector('.source-parent').click()"
 Wait-PageState $a "!!document.querySelector('.source-folder[data-path=workbench]')"
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
 $null = Invoke-Page $a "document.querySelector('.source-panel header button').click()"
-Wait-PageState $a "!document.querySelector('.panel')"
+Wait-PageState $a "!document.querySelector('.source-panel')"
 $null = Invoke-Page $a "document.querySelector('.modes button:last-child').click()"
 Wait-PageState $a "document.querySelector('.modes button:last-child').ariaPressed==='true'"
 Send-Prompt $a 'workbench-browser'
@@ -42,7 +50,7 @@ $null = Invoke-Page $a "document.querySelector('.diagnostic-source').click()"
 Wait-PageState $a "document.querySelector('.source-lines .cited')?.innerText==='after'"
 Save-View $a 'diagnostic-source'
 $null = Invoke-Page $a "document.querySelector('.source-panel header button').click()"
-Wait-PageState $a "!document.querySelector('.panel')"
+Wait-PageState $a "!document.querySelector('.source-panel')"
 $null = Invoke-Page $a "document.querySelector('.request-link').click()"
 Wait-PageState $a "!!document.querySelector('.turn-patch')"
 $null = Invoke-Page $a "document.querySelector('.turn-patch summary').click()"

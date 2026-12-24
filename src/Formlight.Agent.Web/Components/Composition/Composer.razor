@@ -315,6 +315,8 @@ else
     [Parameter] public EventCallback RestoreThread { get; set; }
     [Parameter] public QuotePreset? QuoteRequest { get; set; }
     [Parameter] public EventCallback QuoteRequestHandled { get; set; }
+    [Parameter] public SourceSelection? SourceRequest { get; set; }
+    [Parameter] public EventCallback SourceRequestHandled { get; set; }
     [Parameter] public TurnRecord? Previous { get; set; }
     [Parameter, EditorRequired] public (string Project, Guid? Conversation) DraftKey { get; set; }
     [Parameter] public ActiveView? Active { get; set; }
@@ -511,6 +513,11 @@ else
             _quotePreset = preset;
             _quoting = true;
             await QuoteRequestHandled.InvokeAsync();
+        }
+        if (SourceRequest is { } source)
+        {
+            AddSource(source);
+            await SourceRequestHandled.InvokeAsync();
         }
     }
 

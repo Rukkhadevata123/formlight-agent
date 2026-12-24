@@ -6,7 +6,7 @@
 @inject DeskInterop Browser
 @inject NavigationManager Navigation
 
-<div class="shell @(_drawer ? "expanded" : "") @(_collapsed ? "collapsed" : "") @(_inspect ? "inspecting" : "") @(_hideDetails ? "hidden-details" : "")" data-version="@_version">
+<div class="shell @(_drawer ? "expanded" : "") @(_collapsed ? "collapsed" : "") @(_inspect ? "inspecting" : "") @(_hideDetails ? "hidden-details" : "") @(SourceOpen ? "source-docked" : "") @(SourceOpen && _sourceWide ? "source-wide" : "")" data-version="@_version">
     <button class="curtain" aria-label="关闭抽屉" @onclick="CloseDrawer"></button>
     <ConversationRail Threads="_threads" Selected="ConversationId" CurrentProject="@_project"
                       Delete="Delete" Jump="JumpTo" Export="OpenExport" Quote="StartQuote" Close="CloseDrawer"
@@ -23,7 +23,8 @@
                 <span class="branch" title="本轮开始时 · @reference"><Icon Name="branch" /><span>@reference</span></span>
             }
             <small class="local"><i class="dot success"></i>本机</small>
-            <button class="icon-button browse-source" title="浏览源码" aria-label="浏览源码" disabled="@(Checkout?.Slot is null)" @onclick="() => { _citation = null; _sourceTarget = null; _browseSource = true; }"><Icon Name="file"/></button>
+            <button class="source-trigger browse-source" title="浏览源码" aria-label="浏览源码" aria-pressed="@(SourceOpen ? "true" : "false")" disabled="@(Checkout?.Slot is null)" @onclick="ToggleSource"><Icon Name="file"/><span>源码</span></button>
+            <span class="top-divider" aria-hidden="true"></span>
             @if (_thread is { } activeThread)
             {
                 @if (activeThread.Archived)
@@ -37,8 +38,8 @@
             <button class="icon-button theme" title="切换明暗主题" aria-label="切换明暗主题"><Icon Name="moon"/><Icon Name="sun"/></button>
             @if (Latest is { Record.Inherited: null })
             {
-                <button class="icon-button toggle-details" title="会话详情" aria-label="切换会话详情" @onclick="() => _hideDetails = !_hideDetails"><Icon Name="right"/></button>
-                <button class="icon-button open-details" aria-label="打开会话详情" @onclick="() => _inspect = true"><Icon Name="right"/></button>
+                <button class="icon-button toggle-details" aria-pressed="@(!_hideDetails && !SourceOpen ? "true" : "false")" title="会话详情" aria-label="切换会话详情" @onclick="ToggleDetails"><Icon Name="right"/></button>
+                <button class="icon-button open-details" aria-label="打开会话详情" @onclick="OpenDetails"><Icon Name="right"/></button>
             }
         </header>
 
@@ -94,6 +95,7 @@
                     <Composer @key="(_project, ConversationId, _thread?.LastTurn)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
                               Archived="@(_thread?.Archived == true)" RestoreThread="RestoreCurrent"
                               QuoteRequest="_quoteRequest" QuoteRequestHandled="() => _quoteRequest = null"
+                              SourceRequest="_sourceRequest" SourceRequestHandled="() => _sourceRequest = null"
                               Previous="@(_active is null ? Latest?.Record : null)"
                               Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
                               Submitted="Submit" Stop="Stop" Finish="FinishEarly" Manage="Manage" Withdraw="Withdraw" ChangeGoal="ChangeGoal"
@@ -121,9 +123,11 @@
             <RequestPanel Details="shown" Jump="JumpTo" Closed="() => _inspected = null" />
         }
     }
-    @if ((_citation is not null || _browseSource) && Checkout is not null)
+    @if (SourceOpen)
     {
-        <SourcePanel @key="(_project, _citation, _browseSource, _sourceTarget)" ProjectId="@_project" Citation="@_citation" Browse="_browseSource" Expected="_sourceTarget" Closed="() => { _citation = null; _browseSource = false; _sourceTarget = null; }" />
+        <SourcePanel @key="(_project, _citation, _browseSource, _sourceTarget)" ProjectId="@_project" Citation="@_citation"
+                     Browse="_browseSource" Expected="_sourceTarget" Wide="_sourceWide" ToggleWide="() => _sourceWide = !_sourceWide"
+                     Attach="AttachSource" Closed="CloseSource" />
     }
     @if (_choosing)
     {

@@ -60,4 +60,24 @@
             });
         }
     });
+
+    customElements.define('formlight-source', class extends HTMLElement {
+        connectedCallback() {
+            queueMicrotask(() => {
+                const pre = this.querySelector('pre.source-lines[data-language]');
+                const language = pre?.dataset.language;
+                if (!language || !window.hljs?.getLanguage(language)) return;
+                for (const line of pre.querySelectorAll('span[data-line]')) {
+                    const text = line.textContent;
+                    if (!text || text.length > 4096) continue;
+                    try {
+                        line.innerHTML = hljs.highlight(text, { language, ignoreIllegals: true }).value;
+                        if (line.textContent !== text) line.textContent = text;
+                    } catch {
+                        line.textContent = text;
+                    }
+                }
+            });
+        }
+    });
 })();

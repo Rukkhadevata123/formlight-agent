@@ -29,7 +29,8 @@ public partial class Home
     private SideReply _aside = default!;
     private string? _selected, _error, _citation;
     private WorkspaceBinding? _sourceTarget;
-    private bool _browseSource;
+    private bool _browseSource, _sourceWide;
+    private bool SourceOpen => (_citation is not null || _browseSource) && Checkout is not null;
     private string _project = "";
     private TurnDetails[] _history = [];
     private TurnDetails? _running;
@@ -41,6 +42,7 @@ public partial class Home
     private Guid? _inspected, _exporting;
     private JumpTarget? _pendingJump, _pendingReveal;
     private QuotePreset? _quoteRequest;
+    private SourceSelection? _sourceRequest;
     private string[] _fields = StatusLayout.Daily;
     private int ActiveJobs => ConversationId is { } id ? Desk.Jobs.ActiveCount(id) : 0;
     private bool _drawer, _collapsed, _managing, _hideDetails, _inspect;
@@ -99,11 +101,60 @@ public partial class Home
             }
             _browseSource = false;
             _citation = path;
+            _inspect = false;
         }
         catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
         {
             _error = error.Message;
         }
+    }
+
+    private void ToggleSource()
+    {
+        if (SourceOpen && _browseSource)
+        {
+            CloseSource();
+            return;
+        }
+        _citation = null;
+        _sourceTarget = null;
+        _browseSource = true;
+        _inspect = false;
+    }
+
+    private void CloseSource()
+    {
+        _citation = null;
+        _sourceTarget = null;
+        _browseSource = false;
+        _sourceWide = false;
+    }
+
+    private void ToggleDetails()
+    {
+        if (SourceOpen)
+        {
+            CloseSource();
+            _hideDetails = false;
+            return;
+        }
+        _hideDetails = !_hideDetails;
+    }
+
+    private void OpenDetails()
+    {
+        CloseSource();
+        _inspect = true;
+    }
+
+    private void AttachSource(SourceSelection selection)
+    {
+        if (_thread?.Archived == true)
+        {
+            _error = "当前对话已归档，请先恢复对话或新建对话后再添加引用。";
+            return;
+        }
+        _sourceRequest = selection;
     }
 
     private void InspectTurn(Guid id)
@@ -168,6 +219,7 @@ public partial class Home
             _citation = null;
             _sourceTarget = null;
             _browseSource = false;
+            _sourceWide = false;
             _selected = _thread?.Model
                 ?? _providers.FirstOrDefault(p => p.IsDefault)?.Label;
         }

@@ -67,13 +67,13 @@ $null = Invoke-Page $a "document.querySelector('.prose code button').click()"
 Wait-PageState $a "document.querySelectorAll('.source-lines .cited').length===2 && document.querySelector('.source-lines .cited').dataset.line==='2' && document.querySelector('.source-lines').innerText.includes('项目入口') && document.documentElement.scrollWidth<=innerWidth"
 Save-View $a 'citation-mobile'
 $null = Invoke-Page $a "document.querySelector('.shade').click()"
-Wait-PageState $a "!document.querySelector('.panel')"
+Wait-PageState $a "!document.querySelector('.source-panel')"
 $null = Invoke-Page $a "document.querySelector('.prose a[data-source]').click()"
 Wait-PageState $a "document.querySelectorAll('.source-lines .cited').length===1 && document.querySelector('.source-lines .cited').innerText==='MyApp.Run();'"
 'PASS real serialized attachment request, cleared draft and workspace-scoped citation previews'
 
 $null = Invoke-Page $a "document.querySelector('.shade').click()"
-Wait-PageState $a "!document.querySelector('.panel')"
+Wait-PageState $a "!document.querySelector('.source-panel')"
 $origin = Invoke-Page $a 'location.href'
 $null = Invoke-BrowserCommand $b Page.navigate @{url=$origin}
 Wait-PageState $b "location.href==='$origin' && !!document.querySelector('.remember') && !!document.querySelector('.sent-attachments')"

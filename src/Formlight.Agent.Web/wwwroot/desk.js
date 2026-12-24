@@ -127,7 +127,9 @@ document.addEventListener('keydown', event => {
         return;
     }
     if (event.key === 'Escape') {
-        const overlay = document.querySelector('.shade') || document.querySelector('.expanded .curtain, .inspecting .curtain');
+        const overlay = document.querySelector('.shade:not(.source-shade)') ||
+            document.querySelector('.expanded .curtain, .inspecting .curtain') ||
+            document.querySelector('.source-panel.docked .source-close');
         overlay?.click();
         return;
     }

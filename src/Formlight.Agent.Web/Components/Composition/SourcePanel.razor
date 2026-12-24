@@ -3,149 +3,203 @@
 @inject DeskInterop Browser
 @implements IDisposable
 
-<DeskPanel @ref="_panel" Title="@(Picking ? "引用项目文件" : "查看源码")" Css="@(Browse ? "source-panel browsing" : "source-panel")" Closed="Closed">
-    <p class="source-root"><Icon Name="folder" />@Project.Name · @(Picking ? "当前工作区" : "磁盘上的当前版本")</p>
-    @if (Picking || Browse)
-    {
-        @if (Picking)
-        {
-            <div class="scope-options">
-            <button type="button" aria-pressed="true" disabled>项目文件</button>
-            <button type="button" class="switch-quote" @onclick="ChooseQuote">其他对话</button>
-            </div>
-        }
-        <div class="source-query">
-            <input class="source-path" placeholder="搜索文件，或输入 src/main.cs:12-20" aria-label="文件路径和行范围"
-                   autocomplete="off" spellcheck="false" maxlength="1048" @bind="_state.Query" @bind:event="oninput"
-                   @bind:after="FilterAsync" @onkeydown="KeyDown" />
-            <button type="button" class="preview-path" disabled="@(_state.Busy || _state.Query.Length == 0)" @onclick="() => PreviewAsync(_state.Query)">预览</button>
-        </div>
-    }
-
-    @if (Browse)
-    {
-        <nav class="source-location" aria-label="当前目录位置">
-            @{ var crumbs = _state.Breadcrumbs(Project.Name); }
-            @for (var i = 0; i < crumbs.Length; i++)
-            {
-                var (name, path) = crumbs[i];
-                var current = i == crumbs.Length - 1;
-                if (i > 0)
-                {
-                    <span class="source-sep" aria-hidden="true">/</span>
-                }
-                <button type="button" class="source-crumb" data-path="@path" title="@(path == "." ? Project.Name : path)"
-                        aria-current="@(current ? "location" : null)" disabled="@(current && _state.Query.Length == 0 && _state.Preview is null)"
-                        @onclick="() => JumpDirectoryAsync(path)">@name</button>
-            }
-            @if (_state.Directory != ".")
-            {
-                <button type="button" class="source-parent" @onclick="ParentAsync"><Icon Name="up" />上一级</button>
-            }
-        </nav>
-        @if (_state.Query.Length == 0 && _state.ShowTruncationNotice)
-        {
-            <p class="source-truncated" role="status">仅显示当前目录的部分项目，可搜索文件或输入路径。</p>
-        }
-        <div class="source-browser @(_state.Preview is not null ? "has-preview" : null)">
-            <div class="source-pane-list">
-                @if (_state.Query.Length == 0)
-                {
-                    var folders = _state.Folders().ToArray();
-                    var directFiles = _state.DirectFiles().ToArray();
-                    <div class="source-tree" aria-label="项目文件树">
-                        @foreach (var folder in folders)
-                        {
-                            <button type="button" class="source-entry source-folder" @key="folder" data-path="@folder" title="@folder"
-                                    @onclick="() => BrowseDirectoryAsync(folder)">
-                                <Icon Name="folder" /><span class="entry-name">@SourceBrowserState.LeafName(folder)</span><Icon Name="chevron" />
-                            </button>
-                        }
-                        @foreach (var path in directFiles)
-                        {
-                            var active = string.Equals(_state.Preview?.File.Path, path, StringComparison.Ordinal);
-                            <button type="button" class="source-entry tree-file @(active ? "active" : null)" @key="path"
-                                    data-path="@path" title="@path" aria-current="@(active ? "true" : null)"
-                                    @onclick="() => PreviewAsync(path)">
-                                <Icon Name="file" /><span class="entry-name">@SourceBrowserState.LeafName(path)</span>
-                            </button>
-                        }
-                        @if (!_state.Busy && folders.Length == 0 && directFiles.Length == 0)
-                        {
-                            <small class="source-empty">当前目录没有可显示的文件。</small>
-                        }
-                        <small class="source-footnote">隐藏、受保护与常见构建目录不列出。</small>
-                    </div>
-                }
-                else
-                {
-                    <div class="source-list" aria-label="搜索结果">
-                        @foreach (var path in _state.Matches())
-                        {
-                            var active = string.Equals(_state.Preview?.File.Path, path, StringComparison.Ordinal);
-                            <button type="button" class="source-entry @(active ? "active" : null)" @key="path"
-                                    data-path="@path" title="@path" aria-current="@(active ? "true" : null)"
-                                    @onclick="() => ChooseAsync(path)">
-                                <Icon Name="file" /><span class="entry-name">@path</span>
-                            </button>
-                        }
-                    </div>
-                    <small role="status">@_state.SearchStatus</small>
-                }
-            </div>
-            @if (_state.Preview is not null || _state.Error is not null || _state.Busy)
-            {
-                <div class="source-pane-preview">
-                    @if (_state.Preview is not null)
-                    {
-                        <button type="button" class="source-back" @onclick="BackToList"><Icon Name="up" />返回列表</button>
-                    }
-                    @PreviewBody
-                </div>
-            }
-        </div>
-    }
-    else
-    {
-        @if (Picking && !_state.Busy && _state.Preview is null)
-        {
-            <div class="source-list">
-                @foreach (var path in _state.Matches())
-                {
-                    <button type="button" @key="path" data-path="@path" title="@path" @onclick="() => ChooseAsync(path)">
-                        <Icon Name="file" /><span>@path</span>
-                    </button>
-                }
-            </div>
-            <small role="status">@_state.SearchStatus</small>
-        }
-        @PreviewBody
-    }
-</DeskPanel>
+@if (Picking)
+{
+    <DeskPanel @ref="_panel" Title="引用项目文件" Css="source-panel" Closed="Closed">
+        @PanelBody
+    </DeskPanel>
+}
+else
+{
+    <div class="shade source-shade" @onclick="Closed"></div>
+    <aside class="source-panel docked @(Browse ? "browsing" : "citing") @(_treeCollapsed ? "tree-collapsed" : null)"
+           role="complementary" aria-label="查看源码">
+        <header>
+            <h2>查看源码</h2>
+            <button type="button" class="icon-button source-close" aria-label="关闭" @onclick="Closed"><Icon Name="close" /></button>
+        </header>
+        @PanelBody
+    </aside>
+}
 
 @code {
     [Parameter, EditorRequired] public string ProjectId { get; set; } = "";
     [Parameter] public EventCallback ChooseQuote { get; set; }
     [Parameter] public string? Citation { get; set; }
     [Parameter] public bool Browse { get; set; }
+    [Parameter] public bool Wide { get; set; }
+    [Parameter] public EventCallback ToggleWide { get; set; }
     [Parameter] public WorkspaceBinding? Expected { get; set; }
     [Parameter] public EventCallback<SourceSelection> Selected { get; set; }
+    [Parameter] public EventCallback<SourceSelection> Attach { get; set; }
     [Parameter, EditorRequired] public EventCallback Closed { get; set; }
 
-    private DeskPanel _panel = default!;
+    private DeskPanel? _panel;
     private ElementReference _text;
     private Checkout Project { get; set; } = default!;
     private SourceBrowserState _state = default!;
+    private bool _treeCollapsed;
     private bool Picking => Citation is null && !Browse;
+
+    private RenderFragment PanelBody => @<text>
+        <div class="source-head-bar">
+            <p class="source-root"><Icon Name="folder" /><span>@Project.Name · @(Picking ? "当前工作区" : "磁盘上的当前版本")</span></p>
+            @if (!Picking)
+            {
+                <div class="source-head-actions">
+                    @if (Browse)
+                    {
+                        <button type="button" class="icon-button source-toggle-tree" aria-pressed="@(_treeCollapsed ? "true" : "false")"
+                                title="@(_treeCollapsed ? "展开目录树" : "收起目录树")" aria-label="@(_treeCollapsed ? "展开目录树" : "收起目录树")"
+                                @onclick="() => _treeCollapsed = !_treeCollapsed"><Icon Name="menu" /></button>
+                    }
+                    @if (ToggleWide.HasDelegate)
+                    {
+                        <button type="button" class="icon-button source-toggle-wide" aria-pressed="@(Wide ? "true" : "false")"
+                                title="@(Wide ? "恢复标准分屏" : "宽屏展开")" aria-label="@(Wide ? "恢复标准分屏" : "宽屏展开")"
+                                @onclick="ToggleWide"><Icon Name="@(Wide ? "shrink" : "expand")" /></button>
+                    }
+                </div>
+            }
+        </div>
+        @if (Picking || Browse)
+        {
+            @if (Picking)
+            {
+                <div class="scope-options">
+                    <button type="button" aria-pressed="true" disabled>项目文件</button>
+                    <button type="button" class="switch-quote" @onclick="ChooseQuote">其他对话</button>
+                </div>
+            }
+            <div class="source-query">
+                <input class="source-path" placeholder="搜索文件，或输入 src/main.cs:12-20" aria-label="文件路径和行范围"
+                       autocomplete="off" spellcheck="false" maxlength="1048" @bind="_state.Query" @bind:event="oninput"
+                       @bind:after="FilterAsync" @onkeydown="KeyDown" />
+                <button type="button" class="preview-path" disabled="@(_state.Busy || _state.Query.Length == 0)" @onclick="() => PreviewAsync(_state.Query)">预览</button>
+            </div>
+        }
+
+        @if (Browse)
+        {
+            <nav class="source-location" aria-label="当前目录位置">
+                @{ var crumbs = _state.Breadcrumbs(Project.Name); }
+                @for (var i = 0; i < crumbs.Length; i++)
+                {
+                    var (name, path) = crumbs[i];
+                    var current = i == crumbs.Length - 1;
+                    if (i > 0)
+                    {
+                        <span class="source-sep" aria-hidden="true">/</span>
+                    }
+                    <button type="button" class="source-crumb" data-path="@path" title="@(path == "." ? Project.Name : path)"
+                            aria-current="@(current ? "location" : null)" disabled="@(current && _state.Query.Length == 0 && _state.Preview is null)"
+                            @onclick="() => JumpDirectoryAsync(path)">@name</button>
+                }
+                @if (_state.Directory != ".")
+                {
+                    <button type="button" class="source-parent" @onclick="ParentAsync"><Icon Name="up" />上一级</button>
+                }
+            </nav>
+            @if (_state.Query.Length == 0 && _state.ShowTruncationNotice)
+            {
+                <p class="source-truncated" role="status">仅显示当前目录的部分项目，可搜索文件或输入路径。</p>
+            }
+            <div class="source-browser @(_state.Preview is not null ? "has-preview" : null)">
+                <div class="source-pane-list">
+                    @if (_state.Query.Length == 0)
+                    {
+                        var folders = _state.Folders().ToArray();
+                        var directFiles = _state.DirectFiles().ToArray();
+                        <div class="source-tree" aria-label="项目文件树">
+                            @foreach (var folder in folders)
+                            {
+                                <button type="button" class="source-entry source-folder" @key="folder" data-path="@folder" title="@folder"
+                                        @onclick="() => BrowseDirectoryAsync(folder)">
+                                    <Icon Name="folder" /><span class="entry-name">@SourceBrowserState.LeafName(folder)</span><Icon Name="chevron" />
+                                </button>
+                            }
+                            @foreach (var path in directFiles)
+                            {
+                                var active = string.Equals(_state.Preview?.File.Path, path, StringComparison.Ordinal);
+                                <button type="button" class="source-entry tree-file @(active ? "active" : null)" @key="path"
+                                        data-path="@path" title="@path" aria-current="@(active ? "true" : null)"
+                                        @onclick="() => PreviewAsync(path)">
+                                    <Icon Name="file" /><span class="entry-name">@SourceBrowserState.LeafName(path)</span>
+                                </button>
+                            }
+                            @if (!_state.Busy && folders.Length == 0 && directFiles.Length == 0)
+                            {
+                                <small class="source-empty">当前目录没有可显示的文件。</small>
+                            }
+                            <small class="source-footnote">隐藏、受保护与常见构建目录不列出。</small>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="source-list" aria-label="搜索结果">
+                            @foreach (var path in _state.Matches())
+                            {
+                                var active = string.Equals(_state.Preview?.File.Path, path, StringComparison.Ordinal);
+                                <button type="button" class="source-entry @(active ? "active" : null)" @key="path"
+                                        data-path="@path" title="@path" aria-current="@(active ? "true" : null)"
+                                        @onclick="() => ChooseAsync(path)">
+                                    <Icon Name="file" /><span class="entry-name">@path</span>
+                                </button>
+                            }
+                        </div>
+                        <small role="status">@_state.SearchStatus</small>
+                    }
+                </div>
+                <div class="source-pane-preview">
+                    @if (_state.Preview is not null)
+                    {
+                        <button type="button" class="source-back" @onclick="BackToList"><Icon Name="up" />返回列表</button>
+                    }
+                    @if (_state.Preview is null && _state.Error is null && !_state.Busy)
+                    {
+                        <div class="source-empty-preview">
+                            <strong>从左侧目录选择文件预览</strong>
+                            <small>可直接在上方搜索文件名，或输入 path:起始行-结束行。</small>
+                        </div>
+                    }
+                    else
+                    {
+                        @PreviewBody
+                    }
+                </div>
+            </div>
+        }
+        else
+        {
+            @if (Picking && !_state.Busy && _state.Preview is null)
+            {
+                <div class="source-list">
+                    @foreach (var path in _state.Matches())
+                    {
+                        <button type="button" @key="path" data-path="@path" title="@path" @onclick="() => ChooseAsync(path)">
+                            <Icon Name="file" /><span>@path</span>
+                        </button>
+                    }
+                </div>
+                <small role="status">@_state.SearchStatus</small>
+            }
+            @PreviewBody
+        }
+    </text>;
 
     private RenderFragment PreviewBody => @<text>
         @if (_state.Error is not null) { <p role="alert">@_state.Error</p> }
-        @if (_state.Busy) { <p role="status">正在读取…</p> }
+        @if (_state.Busy) { <p role="status" class="source-loading">正在读取…</p> }
         @if (_state.Preview is { } preview)
         {
             var file = preview.File;
             <div class="source-heading">
-                <strong title="@file.Path">@file.Path</strong><small>第 @preview.Location.Start–@(preview.Location.End ?? file.EndLine) 行 · 共 @file.TotalLines 行</small>
+                <strong title="@file.Path">@file.Path</strong>
+                <small>第 @preview.Location.Start–@(preview.Location.End ?? file.EndLine) 行 · 共 @file.TotalLines 行</small>
+                @if (!Picking && Attach.HasDelegate && !file.Truncated)
+                {
+                    <button type="button" class="source-attach" @onclick="AttachCurrentAsync">+ 引用到输入框</button>
+                }
             </div>
             @if (Picking)
             {
@@ -154,14 +208,16 @@
             }
             else
             {
-                <pre class="source-lines">@foreach (var (index, line) in (preview.Text.EndsWith('\n') ? preview.Text[..^1] : preview.Text).Split('\n').Index())
-                    {
-                        var number = file.StartLine + index;
-                        var cited = preview.Location.End is { } end && number >= preview.Location.Start && number <= end;
-                        <span data-line="@number" class="@(cited ? "cited" : null)">@line</span>
-                    }</pre>
+                <formlight-source @key="(file.Path, file.StartLine, file.EndLine, preview.Location.Start, preview.Location.End)">
+                    <pre class="source-lines" data-language="@CodeLanguage(file.Path)">@foreach (var (index, line) in (preview.Text.EndsWith('\n') ? preview.Text[..^1] : preview.Text).Split('\n').Index())
+                        {
+                            var number = file.StartLine + index;
+                            var cited = preview.Location.End is { } end && number >= preview.Location.Start && number <= end;
+                            <span data-line="@number" class="@(cited ? "cited" : null)">@line</span>
+                        }</pre>
+                </formlight-source>
             }
-            @if (file.Truncated) { <p class="accent">只显示前 16,000 个字符以内的内容。@(Picking ? "请缩小行范围或选取片段。" : "")</p> }
+            @if (file.Truncated) { <p class="accent source-note">只显示前 16,000 个字符以内的内容。@(Picking ? "请缩小行范围或选取片段。" : "")</p> }
             @if (Picking)
             {
                 <footer>
@@ -237,6 +293,17 @@
         _state.BackToList();
     }
 
+    private async Task AttachCurrentAsync()
+    {
+        if (_state.Preview is not { } current)
+            return;
+        try
+        {
+            await Attach.InvokeAsync(current.Select());
+        }
+        catch (InvalidDataException e) { _state.SetError(e.Message); }
+    }
+
     private async Task AttachAsync(bool snippet)
     {
         if (_state.Preview is not { } current)
@@ -247,10 +314,34 @@
             if (snippet && range is not [_, _])
                 return;
             var selection = snippet ? current.Select(range![0], range[1]) : current.Select();
-            if (current == _state.Preview && await _panel.ExitAsync())
+            if (current == _state.Preview && _panel is not null && await _panel.ExitAsync())
                 await Selected.InvokeAsync(selection);
         }
         catch (InvalidDataException e) { _state.SetError(e.Message); }
+    }
+
+    private static string? CodeLanguage(string path)
+    {
+        return Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".cs" => "csharp",
+            ".c" or ".h" => "c",
+            ".cc" or ".cpp" or ".cxx" or ".cppm" or ".hpp" or ".hxx" or ".ixx" => "cpp",
+            ".js" or ".mjs" or ".cjs" => "javascript",
+            ".ts" or ".mts" or ".tsx" => "typescript",
+            ".json" => "json",
+            ".css" => "css",
+            ".xml" or ".html" or ".razor" or ".csproj" or ".props" or ".targets" or ".slnx" => "xml",
+            ".ps1" or ".psm1" => "powershell",
+            ".sh" or ".bash" => "bash",
+            ".md" => "markdown",
+            ".yml" or ".yaml" => "yaml",
+            ".py" => "python",
+            ".rs" => "rust",
+            ".go" => "go",
+            ".sql" => "sql",
+            _ => null
+        };
     }
 
     public void Dispose()

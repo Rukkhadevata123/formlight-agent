@@ -20,6 +20,12 @@ public sealed class LocalWorkspaceHost(WorkspaceCatalog catalog, string? bashPat
             _runtime.Recovery(new(project), new(workspace)));
     }
 
+    /// <summary>Host-only recovery coordinator; never exposed through IWorkspaceSession or model tools.</summary>
+    public LocalRecoverySession Recovery(string project, string workspace)
+    {
+        return _runtime.Recovery(new(project), new(workspace));
+    }
+
     /// <summary>Open a separate session for a host-owned command. Its owner must await completion and close it.</summary>
     public async Task<ExecutionRuntime.ExecutionSession> OpenJobAsync(WorkspaceBinding expected, CancellationToken token)
     {

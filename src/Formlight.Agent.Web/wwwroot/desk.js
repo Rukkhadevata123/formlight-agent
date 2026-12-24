@@ -53,12 +53,12 @@ document.addEventListener('beforeinput', event => {
 });
 
 document.addEventListener('click', event => {
-    const citation = event.target.closest('formlight-prose [data-source]');
+    const citation = event.target.closest('[data-source]');
     if (citation) {
         event.preventDefault();
         const target = document.querySelector('.source-target');
         if (target) {
-            target.value = citation.dataset.source;
+            target.value = JSON.stringify({ path: citation.dataset.source, turn: citation.dataset.turn || citation.closest('article[data-turn]')?.dataset.turn || null });
             target.dispatchEvent(new Event('change', { bubbles: true }));
         }
         return;

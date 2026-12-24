@@ -28,6 +28,8 @@ public partial class Home
     private ProviderChoice[] _providers = [];
     private SideReply _aside = default!;
     private string? _selected, _error, _citation;
+    private WorkspaceBinding? _sourceTarget;
+    private bool _browseSource;
     private string _project = "";
     private TurnDetails[] _history = [];
     private TurnDetails? _running;
@@ -78,6 +80,30 @@ public partial class Home
         _noticesEnabled = await Browser.SetNoticesAsync(!_noticesEnabled);
         if (!_noticesEnabled)
             _noticeCursor = Desk.Updates.NoticeVersion;
+    }
+
+    private void OpenSource(ChangeEventArgs change)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(change.Value?.ToString() ?? "{}");
+            var value = json.RootElement;
+            var path = value.GetProperty("path").GetString() ?? throw new InvalidDataException("无效源码位置。");
+            SourceReference.Parse(path);
+            _sourceTarget = null;
+            if (value.TryGetProperty("turn", out var turn) && turn.ValueKind == System.Text.Json.JsonValueKind.String && turn.TryGetGuid(out var id))
+            {
+                _sourceTarget = FindTurn(id)?.Record.Target ?? throw new InvalidDataException("原轮次未加载，请重新定位。");
+                if (_sourceTarget.ProjectId != _project)
+                    throw new InvalidDataException("原轮次不属于当前工作区。");
+            }
+            _browseSource = false;
+            _citation = path;
+        }
+        catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            _error = error.Message;
+        }
     }
 
     private void InspectTurn(Guid id)
@@ -140,6 +166,8 @@ public partial class Home
             _inspected = null;
             _exporting = null;
             _citation = null;
+            _sourceTarget = null;
+            _browseSource = false;
             _selected = _thread?.Model
                 ?? _providers.FirstOrDefault(p => p.IsDefault)?.Label;
         }

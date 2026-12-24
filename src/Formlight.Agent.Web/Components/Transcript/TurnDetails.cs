@@ -161,6 +161,7 @@ public sealed class ToolDisplay
     internal bool CanQuote { get; }
     internal string Name => Exchange.Call.Name;
     internal string Argument { get; }
+    internal string Workdir { get; } = ".";
     internal string Summary { get; }
     internal Guid? PageSource { get; }
     internal string? PageLabel { get; set; }
@@ -217,6 +218,8 @@ public sealed class ToolDisplay
         }
         var args = JsonElement.Parse(call.Arguments);
         Verification = Name == "bash" && args.TryGetProperty("verify", out var verify) && verify.ValueKind == JsonValueKind.True;
+        if (Name is "bash" or "start_job" && args.TryGetProperty("workdir", out var directory) && directory.ValueKind == JsonValueKind.String)
+            Workdir = directory.GetString()!;
         if (Name == "commit_patch")
             PreviewId = args.GetProperty("preview_id").GetGuid();
         Argument = Name switch

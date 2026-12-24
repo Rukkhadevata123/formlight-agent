@@ -649,6 +649,17 @@ textarea:focus { outline: none; }
 .question-answer button, .human-question .cancel-question { border: 1px solid var(--line); padding: 4px 8px; margin: 2px 0; }
 .job-opt-in { display: flex; align-items: center; gap: 5px; padding: 4px 0; }
 .notice-toggle[aria-pressed=true] { color: var(--accent); }
+.recovery-panel { width: min(760px, 100%); }
+.recovery-diff { max-height: 55dvh; overflow: auto; white-space: pre; font-size: 12px; border: 1px solid var(--line); padding: 10px; }
+.review-recovery, .confirm-recovery { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--line); }
+.diagnostic-links { display: grid; gap: 5px; margin: 8px 0; }
+.diagnostic-links button { text-align: left; overflow-wrap: anywhere; padding: 5px 8px; border: 1px solid var(--line); }
+.diagnostic-source { color: var(--accent); }
+.diagnostic-source small { margin-right: 8px; }
+.source-tree { display: grid; gap: 4px; max-height: 30dvh; overflow: auto; }
+.source-tree button { display: flex; align-items: center; gap: 6px; text-align: left; overflow-wrap: anywhere; padding: 5px 8px; }
+.source-tree button:hover { background: var(--paper); }
+.recovery-panel label { display: block; margin: 8px 0; }
 .correction small { justify-content: flex-end; white-space: normal; margin-top: 3px; }
 .withdraw, .restore { color: var(--soft); font-size: 12px; gap: 4px; padding: 4px 6px; }
 .withdraw .icon { width: 14px; }

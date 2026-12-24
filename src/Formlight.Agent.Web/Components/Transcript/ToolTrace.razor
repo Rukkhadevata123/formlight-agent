@@ -8,7 +8,7 @@
         }
         else if (group.Items.Count == 1)
         {
-            <ToolCallView @key="first.Anchor" Tool="first" Conversation="Conversation" Sequence="Sequence" AllowQuote="AllowQuote" Quote="Quote" />
+            <ToolCallView @key="first.Anchor" Tool="first" Conversation="Conversation" Sequence="Sequence" AllowQuote="AllowQuote" Quote="Quote" Turn="Turn" Target="Target" />
         }
         else
         {
@@ -28,7 +28,7 @@
                 </summary>
                 @foreach (var call in group.Items)
                 {
-                    <ToolCallView @key="call.Anchor" Tool="call" Conversation="Conversation" Sequence="Sequence" AllowQuote="AllowQuote" Quote="Quote" />
+                    <ToolCallView @key="call.Anchor" Tool="call" Conversation="Conversation" Sequence="Sequence" AllowQuote="AllowQuote" Quote="Quote" Turn="Turn" Target="Target" />
                 }
             </details>
         }
@@ -38,6 +38,8 @@
 @code {
     [Parameter, EditorRequired] public Guid Conversation { get; set; }
     [Parameter] public int Sequence { get; set; }
+    [Parameter] public Guid Turn { get; set; }
+    [Parameter] public WorkspaceBinding? Target { get; set; }
     [Parameter] public bool AllowQuote { get; set; }
     [Parameter] public EventCallback<QuotePreset> Quote { get; set; }
     [Parameter, EditorRequired] public ToolDisplay[] Calls { get; set; } = [];

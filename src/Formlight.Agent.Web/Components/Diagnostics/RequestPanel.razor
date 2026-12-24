@@ -116,6 +116,7 @@
             </section>
         }
     }
+    <TurnPatchPanel Details="Details" />
     @if (Result.Changes is { } changes && (!changes.Files.IsEmpty || changes.Warning is not null))
     {
         <GitPanel @key="Details.Record.TurnId" Changes="changes" />

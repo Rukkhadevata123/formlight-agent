@@ -65,6 +65,18 @@ internal static class BrowserFixture
             .Where(part => part.TryGetProperty("text", out _))
             .Select(part => part.GetProperty("text").GetString() ?? "")
             .LastOrDefault() ?? "";
+        if (latestPrompt.Contains("workbench-browser", StringComparison.Ordinal))
+        {
+            var calls = input.EnumerateArray().Count(i => i.TryGetProperty("type", out var kind) && kind.ValueEquals("function_call_output"));
+            const string patch = "*** Begin Patch\n*** Update File: workbench/target.txt\n@@\n-before\n+after\n*** End Patch";
+            return calls switch
+            {
+                0 => ToolStream("diagnostic", "bash", """{"command":"printf 'workbench/target.txt:1:2: error: fixture diagnostic\\n' >&2; exit 1","verify":true}"""),
+                1 => ToolStream("preview", "apply_patch", JsonSerializer.Serialize(new { patch })),
+                2 => CommitPreview(input),
+                _ => Answer("已提交修改。")
+            };
+        }
         if (latestPrompt.Contains("question-browser-draft", StringComparison.Ordinal))
             return ToolStream("browser-question", "ask_user", InteractionChecks.Blocking);
         if (latestPrompt.Contains("question-browser-resume", StringComparison.Ordinal))

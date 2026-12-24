@@ -129,6 +129,8 @@ Turn Completed (model requests: 2)
 
 P2.6 的 `QuestionLifecycle`、`QuestionAndQueue`、`JobContinuation`、`QuestionAndJobOrder` 和 `JobEventActiveAndBudget` 纳入 history 组。模拟模型的真实 SDK 请求覆盖阻塞边界、重复答复、重启后显式续接、队列版本冲突、作业完成和回答的两种顺序、同一活动写入者与自动续接预算边界。浏览器脚本额外检查双标签页编辑冲突、等待状态刷新和答复同步。
 
+P2.7 的 `RestoreRecordedPatch` 与 `DiagnosticNavigation` 纳入 web 组。前者通过真实 Responses 工具调用写入四种文件操作，再验证完整反向预览、外部改写冲突、活动租约、重复确认、原文件字节及对话不变；后者构建临时 .NET 项目，解析实际 CS0103 日志并读取原源码，核对 Clang/CMake 格式及越界、私有和不存在路径，再修复并重新构建。浏览器 `workbench` 场景覆盖按需浏览、诊断位置、逐轮差异和双标签页恢复。
+
 ## 对照编辑预算
 
 在 Windows 或 Linux 上运行[预算评估](../tests/Formlight.Agent.Checks/Integration/BudgetEvaluation.cs)。它也随 `--local` 运行，两者选一个即可。模型端点使用预设的 Responses 事件，SDK、工作区、补丁和 Bash 都在本机实际运行，无需模型密钥。

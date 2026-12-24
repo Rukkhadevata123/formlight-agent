@@ -37,6 +37,14 @@
                 </div>
             }
             <PatchView Patch="change" ShowDiff="@(Tool.PreviewAnchor is null || _expanded)" />
+            @if (AllowQuote && Turn != Guid.Empty && change.Commit is { State: "Committed", CleanupIncomplete: false } receipt)
+            {
+                @if (Target?.Host == $"local:{Environment.MachineName}")
+                {
+                    <PatchRecovery Conversation="Conversation" Turn="Turn" Sequence="Sequence" Change="receipt.ChangeId" />
+                }
+                else { <small>远程恢复记录请在 MiniMcp 管理页查看。</small> }
+            }
             @if (Tool.Name == "apply_patch")
             {
                 <details class="raw-patch"><summary>原始补丁</summary><pre>@Tool.Argument</pre></details>
@@ -56,6 +64,10 @@
         }
         @if (!string.IsNullOrEmpty(Tool.Output)) { <pre>@Tool.Output</pre> }
         @if (!string.IsNullOrEmpty(Tool.Error)) { <pre class="danger">@Tool.Error</pre> }
+        @if (!Tool.Pending && Target is { } binding && Tool.Name == "bash")
+        {
+            <DiagnosticLinks Target="binding" Turn="Turn" Log="@(Tool.Output + "\n" + Tool.Error)" Workdir="@Tool.Workdir" />
+        }
         <footer>
             <span>@Tool.Receipt</span>
             <span class="tool-footer-right">
@@ -75,6 +87,8 @@
 @code {
     [Parameter, EditorRequired] public ToolDisplay Tool { get; set; } = default!;
     [Parameter] public Guid Conversation { get; set; }
+    [Parameter] public Guid Turn { get; set; }
+    [Parameter] public WorkspaceBinding? Target { get; set; }
     [Parameter] public int Sequence { get; set; }
     [Parameter] public bool AllowQuote { get; set; }
     [Parameter] public EventCallback<QuotePreset> Quote { get; set; }

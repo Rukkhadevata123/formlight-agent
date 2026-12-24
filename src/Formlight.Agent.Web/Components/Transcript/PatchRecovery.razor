@@ -1,0 +1,117 @@
+@using Formlight.Execution
+@using Formlight.Execution.Recovery
+@inject AgentDesk Desk
+@implements IDisposable
+
+<button class="review-recovery" disabled="@_busy" @onclick="Review">预览恢复</button>
+@if (_open)
+{
+    <DeskPanel Title="恢复已记录补丁" Css="recovery-panel" Closed="Close">
+        <p>只恢复此笔补丁，不撤销对话、Bash 或其他外部编辑。</p>
+        <small>原变更 @Change · 第 @Sequence 轮</small>
+        @if (_busy) { <p role="status">正在核对工作区和恢复记录…</p> }
+        @if (_error is not null) { <p role="alert">@_error</p> }
+        @if (_result is { } result)
+        {
+            <p class="@(result.CleanupIncomplete ? "danger" : "success")">恢复 @result.State · 新变更 @result.ChangeId · @(result.CleanupIncomplete ? "清理未完成" : "清理完成")</p>
+        }
+        @if (_ticket is { } ticket)
+        {
+            <p>@ticket.Target.ProjectId · @(ticket.Target.Branch ?? ticket.Target.Commit ?? "普通目录") · @ticket.Preview.RecordState</p>
+            @foreach (var blocker in ticket.Preview.Blockers)
+            {
+                <p class="danger">@blocker</p>
+            }
+            @foreach (var conflict in ticket.Preview.Conflicts)
+            {
+                <p class="danger">@conflict.Path · @conflict.Reason · @conflict.Message</p>
+            }
+            @if (ticket.Preview.Diff is { } diff)
+            {
+                <h3>完整反向差异</h3>
+                <pre class="recovery-diff">@diff</pre>
+            }
+            @if (ticket.CanRestore)
+            {
+                <label><input type="checkbox" @bind="_confirmed" />确认以上完整反向差异，执行前重新核对文件及备份。</label>
+                <button class="primary confirm-recovery" disabled="@(!_confirmed || _busy)" @onclick="Restore">确认恢复</button>
+            }
+        }
+        @if (!_busy && _ticket is null && _result is null)
+        {
+            <button @onclick="Review">重新预览</button>
+        }
+    </DeskPanel>
+}
+
+@code {
+    [Parameter] public Guid Conversation { get; set; }
+    [Parameter] public Guid Turn { get; set; }
+    [Parameter] public int Sequence { get; set; }
+    [Parameter] public Guid Change { get; set; }
+    private readonly CancellationTokenSource _stop = new();
+    private RecoveryTicket? _ticket;
+    private RecoveryRestoreResult? _result;
+    private bool _open, _busy, _confirmed, _disposed;
+    private string? _error;
+
+    private async Task Review()
+    {
+        if (_busy)
+            return;
+        _open = _busy = true;
+        _confirmed = false;
+        _ticket = null;
+        _result = null;
+        _error = null;
+        try
+        {
+            var reviewed = await Desk.ReviewPatchAsync(new(Conversation, Turn, Sequence), Change, _stop.Token);
+            if (!_disposed && _open)
+                _ticket = reviewed;
+        }
+        catch (Exception error) when (error is InvalidDataException or WorkspaceException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or OperationCanceledException or InvalidOperationException)
+        {
+            if (!_disposed)
+                _error = error.Message;
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task Restore()
+    {
+        if (_busy || !_confirmed || _ticket is not { } ticket)
+            return;
+        _busy = true;
+        _ticket = null;
+        _confirmed = false;
+        _error = null;
+        try
+        {
+            _result = await Desk.RestorePatchAsync(ticket);
+        }
+        catch (RecoveryRestoreException error)
+        {
+            _error = $"新变更 {error.ChangeId} · 文件状态 {error.VerifiedState} · 记录核实 {error.RecordVerified} · 清理未完成 {error.CleanupIncomplete}。请核对磁盘，不要盲目重试。";
+        }
+        catch (Exception error) when (error is InvalidDataException or WorkspaceException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or OperationCanceledException or InvalidOperationException)
+        {
+            _error = $"{error.Message} 请重新预览并核对当前状态。";
+        }
+        finally { _busy = false; }
+    }
+
+    private void Close()
+    {
+        _open = false;
+        _ticket = null;
+        _confirmed = false;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

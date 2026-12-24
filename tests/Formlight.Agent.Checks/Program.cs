@@ -114,7 +114,9 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(PresentationChecks.DraftDelivery),
         new(PresentationChecks.EarlierHistory),
         new(DeskChecks.QueuedMessages),
-        new(DeskChecks.PausedQueue)
+        new(DeskChecks.PausedQueue),
+        new(WorkbenchChecks.RestoreRecordedPatch),
+        new(WorkbenchChecks.DiagnosticNavigation)
     ]),
     ("models", [
         new(ProviderChecks.SharedCatalog),

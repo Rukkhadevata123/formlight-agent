@@ -1,3 +1,4 @@
+using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Tools;
 using Formlight.Execution;
@@ -17,9 +18,46 @@ internal static class WorkspaceFiles
     }
 
     internal static Task<SourcePreview> ReadAsync(Checkout checkout, SourceReference source, CancellationToken token,
-        bool showContext = false)
+        bool showContext = false, WorkspaceBinding? expected = null)
     {
-        return InSessionAsync(checkout, session => source.ReadAsync(session, token, showContext), token);
+        return InSessionAsync(checkout, session =>
+        {
+            return expected is not null && session.Target != expected
+                ? throw new InvalidDataException("原轮次的工作区或 Git 引用已改变。")
+                : source.ReadAsync(session, token, showContext);
+        }, token);
+    }
+
+    internal static Task<FileMatches> BrowseAsync(Checkout checkout, string directory, CancellationToken token)
+    {
+        return InSessionAsync(checkout, async session =>
+        {
+            var result = await session.FindFilesAsync(new(Directory: directory, Limit: 200), token);
+            return result.Data ?? throw new InvalidDataException("无法列出目录。");
+        }, token);
+    }
+
+    internal static Task<BuildDiagnostic[]> DiagnosticsAsync(Checkout checkout, WorkspaceBinding expected, string workdir, string? log, CancellationToken token)
+    {
+        var candidates = BuildDiagnostics.Parse(checkout.Root, workdir, log);
+        return candidates.Length == 0
+            ? Task.FromResult(Array.Empty<BuildDiagnostic>())
+            : InSessionAsync<BuildDiagnostic[]>(checkout, async session =>
+        {
+            if (session.Target != expected)
+                return [];
+            List<BuildDiagnostic> verified = [];
+            foreach (var item in candidates)
+            {
+                try
+                {
+                    await new SourceReference(item.Path, item.Line, item.Line).ReadAsync(session, token);
+                    verified.Add(item);
+                }
+                catch (Exception error) when (error is WorkspaceException or InvalidDataException or IOException or UnauthorizedAccessException) { }
+            }
+            return [.. verified];
+        }, token);
     }
 
     private static async Task<T> InSessionAsync<T>(Checkout checkout, Func<IWorkspaceSession, Task<T>> read,

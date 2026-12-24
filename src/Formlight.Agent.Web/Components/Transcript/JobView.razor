@@ -20,6 +20,10 @@
         <code>@Tool.Argument</code>
         @if (stdout.Length > 0) { <pre>@stdout</pre> }
         @if (stderr.Length > 0) { <pre class="danger">@stderr</pre> }
+        @if (!job.Active)
+        {
+            <DiagnosticLinks Target="job.Target" Turn="job.TurnId" Log="@(stdout + "\n" + stderr)" Workdir="@Tool.Workdir" />
+        }
         @if (incomplete) { <small class="danger">存档不完整，已达到日志上限或保存失败。</small> }
         else if (outGap || errGap) { <small>仅显示首尾片段，摘要已截断。</small> }
         @if (job.Error is not null) { <p role="alert">@job.Error</p> }

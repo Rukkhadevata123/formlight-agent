@@ -1,0 +1,69 @@
+@using Formlight.Execution
+@inject AgentDesk Desk
+@implements IDisposable
+
+@if (_candidates)
+{
+    <div class="diagnostic-links">
+        <button class="locate-diagnostics" disabled="@_busy" @onclick="Locate">定位编译诊断</button>
+        @if (_checked)
+        {
+            @foreach (var item in _verified)
+            {
+                <button class="diagnostic-source" data-source="@item.Citation" data-turn="@Turn">
+                    <small>@item.Severity</small>
+                    <span>@(item.Path):@item.Line@(item.Column is { } column ? ":" + column : "") · @item.Message</span>
+                </button>
+            }
+            @if (_verified.Length == 0) { <small>当前工作区没有可核实的源码位置，请核对原始日志。</small> }
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public WorkspaceBinding Target { get; set; } = default!;
+    [Parameter] public Guid Turn { get; set; }
+    [Parameter] public string? Log { get; set; }
+    [Parameter] public string Workdir { get; set; } = ".";
+    private readonly CancellationTokenSource _stop = new();
+    private BuildDiagnostic[] _verified = [];
+    private bool _busy, _checked, _candidates;
+    private string? _previous;
+
+    protected override void OnParametersSet()
+    {
+        if (_previous == Log)
+            return;
+        _previous = Log;
+        _verified = [];
+        _checked = false;
+        _candidates = Desk.Options.Workspaces.Find(Target.ProjectId) is { } checkout &&
+            BuildDiagnostics.Parse(checkout.Root, Workdir, Log).Length != 0;
+    }
+
+    private async Task Locate()
+    {
+        if (_busy)
+            return;
+        _busy = true;
+        _checked = false;
+        try
+        {
+            var checkout = Desk.Options.Workspaces.Find(Target.ProjectId);
+            _verified = checkout is null ? [] : await WorkspaceFiles.DiagnosticsAsync(checkout, Target, Workdir, Log, _stop.Token);
+            _checked = true;
+        }
+        catch (Exception error) when (error is InvalidDataException or WorkspaceException or IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            _verified = [];
+            _checked = true;
+        }
+        finally { _busy = false; }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

@@ -25,6 +25,25 @@ internal sealed class WorkspaceSlot(WorkspaceCatalog catalog)
         finally { _gate.Release(); }
     }
 
+    // Maintenance rejects active turns/jobs and prevents new leases until finalization.
+    internal async Task<T> ExclusiveAsync<T>(Func<LocalWorkspaceHost, Task<T>> operation, CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if (_users != 0)
+                throw new WorkspaceBusyException(catalog.Targets.Single().Key);
+            Interlocked.Increment(ref _users);
+            try
+            {
+                await using var host = new LocalWorkspaceHost(catalog);
+                return await operation(host);
+            }
+            finally { Interlocked.Decrement(ref _users); }
+        }
+        finally { _gate.Release(); }
+    }
+
     private async ValueTask ReleaseAsync()
     {
         await _gate.WaitAsync();

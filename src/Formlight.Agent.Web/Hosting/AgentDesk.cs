@@ -195,6 +195,58 @@ internal sealed class AgentDesk : IAsyncDisposable
             return (Threads(), selected.HasValue ? Current(selected.Value) : null);
     }
 
+    internal Task<RecoveryTicket> ReviewPatchAsync(TurnLocation source, Guid change, CancellationToken token)
+    {
+        return WorkspaceRecovery.ReviewAsync(_store, RecoveryCheckout(source), source, change, token);
+    }
+
+    internal async Task<Formlight.Execution.Recovery.RecoveryRestoreResult> RestorePatchAsync(RecoveryTicket ticket)
+    {
+        // Once confirmed, finish independent of the circuit; the execution host owns cleanup.
+        await _registry.WaitAsync(_shutdown.Token);
+        Entry? reserved = null;
+        try
+        {
+            Checkout checkout;
+            lock (_history)
+            {
+                lock (_gate)
+                {
+                    checkout = RecoveryCheckout(ticket.Source);
+                    reserved = _threads[ticket.Source.ConversationId];
+                    reserved.Preparing = true;
+                }
+            }
+            Updates.Signal();
+            return await WorkspaceRecovery.RestoreAsync(_store, checkout, ticket, _shutdown.Token);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                reserved?.Preparing = false;
+            }
+            _registry.Release();
+            Updates.Signal();
+        }
+    }
+
+    private Checkout RecoveryCheckout(TurnLocation source)
+    {
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.TryGetValue(source.ConversationId, out var entry) || entry.Busy || entry.Summary.Archived)
+                    throw new InvalidDataException("对话仍在运行、已归档或已删除。请在空闲时操作。");
+                var turn = _store.At(source.ConversationId, source.Sequence);
+                return turn.Location != source
+                    ? throw new InvalidDataException("原轮次已变化。")
+                    : Options.Workspaces.Find(turn.Target.ProjectId) ?? throw new InvalidDataException("原工作区不可用。");
+            }
+        }
+    }
+
     internal TurnRecord[] Read(Guid id, int count)
     {
         lock (_history)

@@ -109,7 +109,7 @@
         @if (Details.Traces[step.Index].Length > 0)
         {
             <ToolTrace @key="step.Index" Calls="Details.Traces[step.Index]" Conversation="Record.ConversationId"
-                       Sequence="Record.Sequence" AllowQuote="@(Active is null && !Locked && !Record.NeedsReview)" Quote="Quote" />
+                       Sequence="Record.Sequence" AllowQuote="@(Active is null && !Locked && !Record.NeedsReview)" Quote="Quote" Turn="Record.TurnId" Target="Record.Target" />
         }
     }
     @foreach (var note in Record.Instructions.Where(i => Record.Result.StepFor(i.RequestNumber) is null))

@@ -23,6 +23,7 @@
                 <span class="branch" title="本轮开始时 · @reference"><Icon Name="branch" /><span>@reference</span></span>
             }
             <small class="local"><i class="dot success"></i>本机</small>
+            <button class="icon-button browse-source" title="浏览源码" aria-label="浏览源码" disabled="@(Checkout?.Slot is null)" @onclick="() => { _citation = null; _sourceTarget = null; _browseSource = true; }"><Icon Name="file"/></button>
             @if (_thread is { } activeThread)
             {
                 @if (activeThread.Archived)
@@ -49,7 +50,7 @@
         {
             @if (ConversationId.HasValue)
             {
-                <input type="hidden" class="source-target" @onchange="e => _citation = e.Value?.ToString()" />
+                <input type="hidden" class="source-target" @onchange="OpenSource" />
                 <div class="scroll" data-thread="@ConversationId">
                     <div class="transcript">
                         @if (_history.FirstOrDefault()?.Record.Sequence > 1)
@@ -120,9 +121,9 @@
             <RequestPanel Details="shown" Jump="JumpTo" Closed="() => _inspected = null" />
         }
     }
-    @if (_citation is not null && Checkout is not null)
+    @if ((_citation is not null || _browseSource) && Checkout is not null)
     {
-        <SourcePanel @key="(_project, _citation)" ProjectId="@_project" Citation="@_citation" Closed="() => _citation = null" />
+        <SourcePanel @key="(_project, _citation, _browseSource, _sourceTarget)" ProjectId="@_project" Citation="@_citation" Browse="_browseSource" Expected="_sourceTarget" Closed="() => { _citation = null; _browseSource = false; _sourceTarget = null; }" />
     }
     @if (_choosing)
     {

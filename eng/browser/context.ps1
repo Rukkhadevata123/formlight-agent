@@ -40,7 +40,8 @@ $null = Invoke-Page $a "document.querySelector('.policy-tabs button:last-child')
 Wait-PageState $a "document.querySelector('[name=compactAtPercent]')?.placeholder==='72' && document.querySelector('[name=repeatLimit]')?.placeholder==='4'"
 Set-PageFields $a @{compactAtPercent=85; toolBatchTokens=1024}
 $null = Invoke-Page $a "document.querySelector('[data-field=autoCompact][data-value=开启]').click()"
-Wait-PageState $a "document.querySelector('[data-setting=priorityToolTokens] strong')?.textContent==='1024' && document.querySelector('[data-setting=compactAtPercent] strong')?.textContent==='85'"
+$null = Invoke-Page $a "document.querySelector('[data-field=proposeMemories][data-value=关闭]').click()"
+Wait-PageState $a "document.querySelector('[data-setting=priorityToolTokens] strong')?.textContent==='1024' && document.querySelector('[data-setting=compactAtPercent] strong')?.textContent==='85' && document.querySelector('[data-setting=useMemories] strong')?.textContent==='开启' && document.querySelector('[data-setting=proposeMemories] strong')?.textContent==='关闭'"
 Save-View $a 'preferences'
 $null = Invoke-Page $a "document.querySelector('.harness-panel .primary').click()"
 Wait-PageState $a "!document.querySelector('.panel')"

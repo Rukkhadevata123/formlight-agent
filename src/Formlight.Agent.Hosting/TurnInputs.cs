@@ -67,21 +67,41 @@ public sealed record TurnInputs
     /// <summary>In-memory images in their supplied order.</summary>
     public ImmutableArray<PngInput> Images { get; init; } = [];
 
-    // Keep whole notes, in newest-first order. A small window must still have room for the actual question.
-    internal static ImmutableArray<TurnAttachment.Memory> Recall(ConversationStore store, TurnRequest request,
-        WorkspaceBinding target, OutputRedactor redact, CancellationToken token)
+    // Check read toggle, scope, enabled state, staleness, relevance and budget in order.
+    // Keep whole notes so a small window always has room for the actual question.
+    internal static async Task<ImmutableArray<TurnAttachment.Memory>> RecallAsync(ConversationStore store, TurnRequest request,
+        IWorkspaceSession session, HarnessPolicy policy, OutputRedactor redact, CancellationToken token)
     {
-        if (ContextCheckpoint.Focus(request.Prompt) is not null)
+        if (!policy.UseMemories || ContextCheckpoint.Focus(request.Prompt) is not null)
             return [];
+
+        var saved = store.Memories(request.ConversationId, session.Target, enabledOnly: true);
+        if (saved.Length == 0)
+            return [];
+
+        var assessments = await MemoryEvaluator.EvaluateAllAsync(saved, session.Target, session.LocalWorkspace, token);
+        var referencedPaths = ImmutableArray.CreateBuilder<string>();
+        if (request.Inputs is { } inputs)
+        {
+            foreach (var file in inputs.Files)
+                referencedPaths.Add(file.Preview.Location.Path);
+            foreach (var reference in inputs.References)
+                referencedPaths.Add(reference.Path);
+        }
+        var ranked = MemorySelection.Rank(assessments, new(request.Prompt, referencedPaths.ToImmutable(), request.ConversationId));
         var notes = ImmutableArray.CreateBuilder<TurnAttachment.Memory>();
         var remaining = Math.Min(1024, request.Provider.MaxInputTokens / 8);
-        foreach (var note in store.Memories(request.ConversationId, target))
+        foreach (var item in ranked)
         {
-            var text = redact.Text(note.Text);
-            var cost = InputTokenEstimate.CountText(text, remaining, token) + 40;
+            var memory = item.Assessment.Memory;
+            var text = redact.Text(memory.Text);
+            var staleReason = item.Assessment.StaleReason is { } reason ? redact.Text(reason) : null;
+            var overhead = item.Assessment.IsStale ? 64 : 40;
+            var cost = InputTokenEstimate.CountText(text, remaining, token) + overhead;
             if (cost > remaining)
                 continue;
-            notes.Add(new(note.Label, text));
+            var label = item.Assessment.IsStale ? $"{memory.Label} · 需复核（{staleReason}）" : memory.Label;
+            notes.Add(new(label, text, memory.Source, item.Assessment.IsStale, staleReason));
             remaining -= cost;
             if (notes.Count == 8)
                 break;

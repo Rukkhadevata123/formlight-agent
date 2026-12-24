@@ -1,9 +1,11 @@
+using System.Collections.Immutable;
 using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
 using Formlight.Agent.Hosting.Git;
 using Formlight.Agent.Models;
 using Formlight.Agent.Tools;
 using Formlight.Agent.Web.Hosting.Jobs;
+using Formlight.Execution;
 
 namespace Formlight.Agent.Web.Hosting;
 
@@ -430,6 +432,89 @@ internal sealed class AgentDesk : IAsyncDisposable
         lock (_history)
             _store.Remember(source, scope, text);
         MemoriesChanged();
+    }
+
+    internal async Task<SavedMemory> RememberAsync(TurnRecord source, MemoryScope scope, string text,
+        MemoryKind kind, IEnumerable<string>? paths, CancellationToken token)
+    {
+        var (liveTarget, workspace) = await ResolveLiveWorkspaceAsync(source.Target, token);
+        var stamps = kind == MemoryKind.Fact
+            ? await MemoryEvaluator.CaptureStampsAsync(workspace, paths, token)
+            : [];
+        SavedMemory saved;
+        lock (_history)
+            saved = _store.Remember(source.Location, scope, text, kind, paths, stamps, liveTarget.Branch, liveTarget.Commit);
+        MemoriesChanged();
+        return saved;
+    }
+
+    internal async Task<SavedMemory> UpdateMemoryAsync(Guid conversation, Guid note, MemoryUpdate update,
+        WorkspaceBinding target, CancellationToken token)
+    {
+        var resolved = update;
+        if (update.RefreshVerification || (update.Paths.HasValue && update.Kind != MemoryKind.Preference))
+        {
+            var (liveTarget, workspace) = await ResolveLiveWorkspaceAsync(target, token);
+            var targetPaths = update.Paths;
+            if (!targetPaths.HasValue)
+            {
+                lock (_history)
+                    targetPaths = _store.NotesForDeletion(conversation).FirstOrDefault(n => n.Id == note)?.Paths;
+            }
+            var nextKind = update.Kind;
+            if (!nextKind.HasValue)
+            {
+                lock (_history)
+                    nextKind = _store.NotesForDeletion(conversation).FirstOrDefault(n => n.Id == note)?.Kind;
+            }
+            var stamps = nextKind == MemoryKind.Preference
+                ? []
+                : await MemoryEvaluator.CaptureStampsAsync(workspace, targetPaths, token);
+            resolved = update with
+            {
+                FileStamps = stamps,
+                Branch = liveTarget.Branch,
+                Commit = liveTarget.Commit
+            };
+        }
+        SavedMemory updated;
+        lock (_history)
+            updated = _store.UpdateMemory(conversation, note, resolved);
+        MemoriesChanged();
+        return updated;
+    }
+
+    internal async Task<ImmutableArray<MemoryAssessment>> EvaluateMemoriesAsync(
+        Guid? conversation, WorkspaceBinding target, Action? skipped, CancellationToken token)
+    {
+        SavedMemory[] notes;
+        lock (_history)
+            notes = _store.Memories(conversation, target, skipped);
+        var (liveTarget, workspace) = await ResolveLiveWorkspaceAsync(target, token);
+        return await MemoryEvaluator.EvaluateAllAsync(notes, liveTarget, workspace, token);
+    }
+
+    private async Task<(WorkspaceBinding Target, ProjectWorkspace? Workspace)> ResolveLiveWorkspaceAsync(
+        WorkspaceBinding saved, CancellationToken token)
+    {
+        var checkout = Options.Workspaces.Find(saved.ProjectId);
+        if (checkout?.Slot is null || checkout.Identity != saved.DirectoryId)
+            return (saved, null);
+        var workspace = checkout.Slot.Workspace;
+        try
+        {
+            var head = await workspace.CurrentHeadAsync(token);
+            if (head is null)
+                return (saved with { Branch = null, Commit = null }, workspace);
+            var live = head.StartsWith("refs/heads/", StringComparison.Ordinal)
+                ? saved with { Branch = head[11..] }
+                : saved with { Branch = null, Commit = head };
+            return (live, workspace);
+        }
+        catch (Exception error) when (error is WorkspaceException or IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return (saved, null);
+        }
     }
 
     internal void ForgetMemory(Guid conversation, Guid note)

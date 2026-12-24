@@ -60,7 +60,7 @@
                             var next = index + 1 < _history.Length ? _history[index + 1] : _running;
                             <TurnView @key="item.Record.TurnId" Details="item" Active="@null" Inspect="InspectTurn"
                                       Choice="@(_thread?.Selection.GetValueOrDefault(item.Record.Sequence) ?? HistoryChoice.Auto)" SelectHistory="SelectHistory"
-                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" Fork="Fork" Quote="StartQuote"
+                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" Fork="Fork" Quote="StartQuote" Jump="JumpTo"
                                       Locked="@(_active is not null)" Latest="@(next is null)" Continue="ContinueTurn" />
                         }
                         @if (_running is not null)
@@ -115,7 +115,7 @@
         }
         @if (_inspected is { } turn && FindTurn(turn) is { } shown)
         {
-            <RequestPanel Details="shown" Closed="() => _inspected = null" />
+            <RequestPanel Details="shown" Jump="JumpTo" Closed="() => _inspected = null" />
         }
     }
     @if (_citation is not null && Checkout is not null)

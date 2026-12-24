@@ -64,15 +64,22 @@ internal static class ConversationCommands
                     case ["fork", _, var number] when int.TryParse(number, out var sequence):
                         output.WriteLine(store.Fork(store.At(id, sequence).Location).ConversationId);
                         return 0;
-                    case ["remember", _, var position, "conversation" or "workspace", var text] when int.TryParse(position, out var index):
-                        var scope = args[3] == "workspace" ? MemoryScope.Workspace : MemoryScope.Conversation;
-                        output.WriteLine(store.Remember(store.At(id, index).Location, scope, text).Id);
-                        return 0;
+                    case ["remember", _, var position, "conversation" or "workspace", var text, .. var rememberFlags] when int.TryParse(position, out var index):
+                        return RunRemember(store, id, index, args[3], text, rememberFlags, output, error);
                     case ["memories", _]:
                         var target = store.At(id, 1).Target;
                         var notes = store.Memories(id, target, () => error.WriteLine("Skipped an unverifiable memory file."));
                         output.WriteLine(JsonSerializer.Serialize(notes, OutputJson));
                         return 0;
+                    case ["memories", _, "--candidates"]:
+                        var latest = store.Recent(id).First();
+                        var existing = store.Memories(id, latest.Target, () => error.WriteLine("Skipped an unverifiable memory file."));
+                        var policyPropose = new AgentHome(path).OpenProviders().Harness().Preview(null).ProposeMemories;
+                        var proposals = MemoryCandidates.Extract(latest, existing, policyPropose);
+                        output.WriteLine(JsonSerializer.Serialize(proposals, OutputJson));
+                        return 0;
+                    case ["memory", _, var noteId, .. var updateFlags] when Guid.TryParse(noteId, out var key):
+                        return RunUpdateMemory(store, id, key, updateFlags, output, error);
                     case ["forget", _, var note] when Guid.TryParse(note, out var key):
                         store.Forget(id, key);
                         return 0;
@@ -114,6 +121,107 @@ internal static class ConversationCommands
             error.WriteLine("Cannot access conversation data.");
             return 1;
         }
+    }
+
+    private static int RunRemember(ConversationStore store, Guid id, int sequence, string scopeName, string text,
+        string[] flags, TextWriter output, TextWriter error)
+    {
+        var scope = scopeName == "workspace" ? MemoryScope.Workspace : MemoryScope.Conversation;
+        var kind = MemoryKind.Fact;
+        var enabled = true;
+        List<string> paths = [];
+        for (var i = 0; i < flags.Length; i++)
+        {
+            switch (flags[i])
+            {
+                case "--kind" when i + 1 < flags.Length && TryParseKind(flags[i + 1], out var parsedKind):
+                    kind = parsedKind;
+                    i++;
+                    break;
+                case "--path" when i + 1 < flags.Length:
+                    paths.Add(flags[++i]);
+                    break;
+                case "--disabled":
+                    enabled = false;
+                    break;
+                default:
+                    error.WriteLine(AskCommand.Usage);
+                    return 2;
+            }
+        }
+        var saved = store.Remember(store.At(id, sequence).Location, scope, text, kind, paths, enabled: enabled);
+        output.WriteLine(saved.Id);
+        return 0;
+    }
+
+    private static int RunUpdateMemory(ConversationStore store, Guid id, Guid noteId, string[] flags, TextWriter output, TextWriter error)
+    {
+        if (flags.Length == 0)
+        {
+            error.WriteLine(AskCommand.Usage);
+            return 2;
+        }
+        string? text = null;
+        MemoryScope? scope = null;
+        MemoryKind? kind = null;
+        bool? enabled = null;
+        List<string>? paths = null;
+        for (var i = 0; i < flags.Length; i++)
+        {
+            switch (flags[i])
+            {
+                case "--text" when i + 1 < flags.Length:
+                    text = flags[++i];
+                    break;
+                case "--scope" when i + 1 < flags.Length && flags[i + 1] is "conversation" or "workspace":
+                    scope = flags[++i] == "workspace" ? MemoryScope.Workspace : MemoryScope.Conversation;
+                    break;
+                case "--kind" when i + 1 < flags.Length && TryParseKind(flags[i + 1], out var parsedKind):
+                    kind = parsedKind;
+                    i++;
+                    break;
+                case "--enable" when enabled is null:
+                    enabled = true;
+                    break;
+                case "--disable" when enabled is null:
+                    enabled = false;
+                    break;
+                case "--path" when i + 1 < flags.Length:
+                    paths ??= [];
+                    paths.Add(flags[++i]);
+                    break;
+                case "--clear-paths":
+                    paths = [];
+                    break;
+                default:
+                    error.WriteLine(AskCommand.Usage);
+                    return 2;
+            }
+        }
+        var updated = store.UpdateMemory(id, noteId, new(
+            Text: text,
+            Scope: scope,
+            Kind: kind,
+            Enabled: enabled,
+            Paths: paths is null ? null : [.. paths]));
+        output.WriteLine(JsonSerializer.Serialize(updated, OutputJson));
+        return 0;
+    }
+
+    private static bool TryParseKind(string value, out MemoryKind kind)
+    {
+        if (value.Equals("fact", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = MemoryKind.Fact;
+            return true;
+        }
+        if (value.Equals("preference", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = MemoryKind.Preference;
+            return true;
+        }
+        kind = default;
+        return false;
     }
 
     private static int RunSearch(ConversationStore store, string query, string[] rest, TextWriter output, TextWriter error)

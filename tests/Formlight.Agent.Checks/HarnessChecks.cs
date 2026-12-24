@@ -40,17 +40,23 @@ internal static class HarnessChecks
         Reject(() => catalog.SetHarness(global, user: new(RepeatLimit: 9), project: new(CompactPrompt: "unsafe")));
         Reject(() => catalog.SetHarness(catalog.Harness(), project: new(RepeatLimit: 3)));
         Expect(before.SequenceEqual(File.ReadAllBytes(path)), "Invalid edits changed the file.");
-        catalog.SetHarness(global, project: new(CompactAtPercent: 75, OmitSkillDescriptions: true, RepeatLimit: 3));
+        catalog.SetHarness(global, project: new(CompactAtPercent: 75, OmitSkillDescriptions: true, RepeatLimit: 3,
+            UseMemories: false, ProposeMemories: true));
         catalog.SetPreset(catalog.Choices().Single(), "small", new(Window: 4608, Output: 512, Requests: 5));
         var reopened = new ProviderCatalog(path);
         var preset = reopened.Choices().Single(p => p.Preset == "small");
         var project = reopened.Harness(first.Root, first.Identity);
         var active = project.Resolve(preset, editing: true, effort: "omit");
+        var reviewActive = project.Resolve(preset, editing: false, effort: "omit", reviewing: true);
         Expect(active is
         {
             CompactAtPercent: 75, SummaryTokens: 512, ToolBatchTokens: 1365,
-            ToolItemTokens: 1365, InstructionTokens: 512, SkillIndexTokens: 409, SkillDescriptionTokens: 0, RepeatLimit: 3
+            ToolItemTokens: 1365, InstructionTokens: 512, SkillIndexTokens: 409, SkillDescriptionTokens: 0, RepeatLimit: 3,
+            UseMemories: false, ProposeMemories: true
         } &&
+            !reviewActive.ProposeMemories &&
+            reviewActive.Report.Single(s => s.Name == "proposeMemories") is { Value: "False", Adjustment: not null } &&
+            active.Report.Single(s => s.Name == "useMemories") is { Source: "project", Value: "False" } &&
             active.Report.Single(s => s.Name == "summaryTokens") is { Source: "user", Adjustment: not null } &&
             active.Report.Single(s => s.Name == "compactAtPercent").Source == "project" &&
             active.Report.Single(s => s.Name == "reasoningEffort").Source == "turn" &&
@@ -59,7 +65,11 @@ internal static class HarnessChecks
         foreach (var outside in new[] { reopened.Harness(), reopened.Harness(other.Root, other.Identity),
             reopened.Harness(first.Root, other.Identity), reopened.Harness(other.Root, first.Identity) })
         {
-            Expect(outside.Preview(null) is { CompactAtPercent: 65, SkillDescriptionTokens: 77, RepeatLimit: 2 },
+            Expect(outside.Preview(null) is
+            {
+                CompactAtPercent: 65, SkillDescriptionTokens: 77, RepeatLimit: 2,
+                UseMemories: true, ProposeMemories: true
+            },
                 "Workspace settings leaked to a different path or checkout.");
         }
         reopened.SetHarness(project, project: new());

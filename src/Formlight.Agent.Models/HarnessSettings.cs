@@ -18,7 +18,9 @@ public sealed record HarnessOverrides(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SkillDescriptionTokens = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? OmitSkillDescriptions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RepeatLimit = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CompactPrompt = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CompactPrompt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? UseMemories = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ProposeMemories = null)
 {
     /// <summary>Shared numeric bounds for validation and the browser form.</summary>
     public static (int Min, int Max) Bounds(string name)
@@ -75,10 +77,21 @@ internal sealed record ProjectHarness(string Root, HarnessOverrides Settings);
 public sealed record HarnessSettings(string? Root, string? DirectoryId, HarnessOverrides User, HarnessOverrides Project)
 {
     /// <summary>Resolve before building history, loading instructions or opening the first model stream.</summary>
-    public HarnessPolicy Resolve(ProviderChoice model, bool editing, string? effort)
+    public HarnessPolicy Resolve(ProviderChoice model, bool editing, string? effort, bool reviewing = false)
     {
         var policy = Preview(model);
         List<EffectiveSetting> report = [.. policy.Report];
+        if (reviewing && policy.ProposeMemories)
+        {
+            policy = policy with { ProposeMemories = false };
+            var index = report.FindIndex(s => s.Name == "proposeMemories");
+            var entry = new EffectiveSetting("proposeMemories", index >= 0 ? report[index].Source : "default",
+                bool.FalseString, "只读审查模式不产生新记忆");
+            if (index >= 0)
+                report[index] = entry;
+            else
+                report.Add(entry);
+        }
         AddModel(report, model, editing, effort);
         return policy with { Report = [.. report] };
     }
@@ -100,7 +113,9 @@ public sealed record HarnessSettings(string? Root, string? DirectoryId, HarnessO
             SkillIndexTokens: Project.SkillIndexTokens ?? User.SkillIndexTokens ?? defaults.SkillIndexTokens,
             SkillDescriptionTokens: Project.SkillDescriptionTokens ?? User.SkillDescriptionTokens ?? defaults.SkillDescriptionTokens,
             OmitSkillDescriptions: Project.OmitSkillDescriptions ?? User.OmitSkillDescriptions ?? defaults.OmitSkillDescriptions,
-            RepeatLimit: Project.RepeatLimit ?? User.RepeatLimit ?? defaults.RepeatLimit)
+            RepeatLimit: Project.RepeatLimit ?? User.RepeatLimit ?? defaults.RepeatLimit,
+            UseMemories: Project.UseMemories ?? User.UseMemories ?? defaults.UseMemories,
+            ProposeMemories: Project.ProposeMemories ?? User.ProposeMemories ?? defaults.ProposeMemories)
         {
             CompactPrompt = User.CompactPrompt
         };
@@ -120,6 +135,8 @@ public sealed record HarnessSettings(string? Root, string? DirectoryId, HarnessO
         Add("skillDescriptionTokens", Project.SkillDescriptionTokens, User.SkillDescriptionTokens, policy.SkillDescriptionTokens, selected.SkillDescriptionTokens, "隐藏技能说明选项");
         Add("omitSkillDescriptions", Project.OmitSkillDescriptions, User.OmitSkillDescriptions, policy.OmitSkillDescriptions);
         Add("repeatLimit", Project.RepeatLimit, User.RepeatLimit, policy.RepeatLimit);
+        Add("useMemories", Project.UseMemories, User.UseMemories, policy.UseMemories);
+        Add("proposeMemories", Project.ProposeMemories, User.ProposeMemories, policy.ProposeMemories);
         report.Add(policy.CompactPrompt is null ? new("compactPrompt", "default", "built-in")
             : new("compactPrompt", "user", "custom"));
         return policy with { Report = [.. report] };

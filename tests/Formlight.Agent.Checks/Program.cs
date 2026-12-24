@@ -88,6 +88,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(ConversationFeatureChecks.ExportSafety),
         new(ConversationFeatureChecks.ConversationCli),
         new(ConversationFeatureChecks.ExplicitMemory),
+        new(ConversationFeatureChecks.ProjectMemoryLifecycle),
         new(ConversationChecks.Steering),
         new(ConversationChecks.FinalRequestSteering),
         new(ConversationChecks.CancelledDraft),

@@ -13,7 +13,8 @@ public sealed record HarnessPolicy(
     int RecentExchangeChars = 2048, int FactChars = 6144,
     int ToolBatchTokens = 12288, int ToolItemTokens = 2048, int PriorityToolTokens = 4096,
     int InstructionTokens = 4096, int SkillIndexTokens = 2048, int SkillDescriptionTokens = 64,
-    bool OmitSkillDescriptions = false, int RepeatLimit = 2)
+    bool OmitSkillDescriptions = false, int RepeatLimit = 2,
+    bool UseMemories = true, bool ProposeMemories = true)
 {
     /// <summary>Defaults for callers without a profile.</summary>
     public static HarnessPolicy Default { get; } = new();

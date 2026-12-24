@@ -59,10 +59,10 @@ public sealed class AgentRun : IDisposable
         var attachments = request.Inputs is null ? [] :
             await request.Inputs.ResolveAsync(home.Store, request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
-            .Resolve(request.Provider, request.Editing, request.Effort);
+            .Resolve(request.Provider, request.Editing, request.Effort, reviewing: selection is not null);
         if (request.Inputs?.WebProvider is { } webProvider)
             policy = policy with { Report = policy.Report.Add(new("webProvider", "turn", webProvider)) };
-        var memory = TurnInputs.Recall(home.Store, request, session.Target, provider.Redact, token);
+        var memory = await TurnInputs.RecallAsync(home.Store, request, session, policy, provider.Redact, token);
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
             request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
             request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)], review?.Scope);

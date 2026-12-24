@@ -60,12 +60,32 @@
             </div>
             <small>剩余输入 @((budget.InputLimit - budget.EstimatedTokens).ToString("N0")) · 预留输出 @budget.OutputLimit.ToString("N0") token</small>
             @{ var notes = budget.Parts.Index().Where(p => p.Item.Note is not null && p.Item.Origin is null).ToArray(); }
-            @foreach (var (index, part) in notes.Where(p => p.Item.Source != InputSource.Evidence))
+            @foreach (var (index, part) in notes.Where(p => p.Item.Source is not (InputSource.Evidence or InputSource.Memory)))
             {
                 var label = part.Source == InputSource.History
                     ? $"历史上下文 · {part.Tokens:N0} token"
                     : $"第 {index + 1} 项 · {Label(part.Source)}";
                 <small class="omission">@label · @part.Note</small>
+            }
+            @{ var memoryParts = notes.Where(p => p.Item.Source == InputSource.Memory).ToArray(); }
+            @if (memoryParts.Length > 0)
+            {
+                <div class="request-memories">
+                    @foreach (var (_, part) in memoryParts)
+                    {
+                        <div class="request-memory-row">
+                            <small class="omission">@Label(part.Source) · @part.Tokens.ToString("N0") token · @part.Note</small>
+                            @if (part.Location is { } loc && Jump.HasDelegate)
+                            {
+                                <button type="button" class="memory-source-jump" @onclick="() => JumpSourceAsync(loc)">跳回来源</button>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+            else if (Details.Record.Settings.FirstOrDefault(s => s.Name == "useMemories")?.Value == "False")
+            {
+                <small class="omission">本轮已关闭记忆读取。</small>
             }
             @{ var evidence = notes.Where(p => p.Item.Source == InputSource.Evidence).ToArray(); }
             @if (evidence.Length > 3)
@@ -186,8 +206,15 @@
 
 @code {
     [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
+    [Parameter] public EventCallback<JumpTarget> Jump { get; set; }
     [Parameter] public EventCallback Closed { get; set; }
     private int? _selected;
+
+    private async Task JumpSourceAsync(TurnLocation location)
+    {
+        await Closed.InvokeAsync();
+        await Jump.InvokeAsync(new(location.ConversationId, location.TurnId, location.Sequence));
+    }
     private TurnResult Result => Details.Record.Result;
     private int Number => _selected ?? Result.RequestNumber;
     private RequestDiagnostics? Request => Number > 0 ? Result.Diagnostics?.Requests.ElementAtOrDefault(Number - 1) : null;
@@ -231,7 +258,7 @@
         InputSource.Source => "文件引用",
         InputSource.Image => "图片",
         InputSource.Quote => "会话引用",
-        InputSource.Memory => "手动记忆",
+        InputSource.Memory => "项目记忆",
         InputSource.Correction => "本轮更正",
         InputSource.History => "历史上下文",
         InputSource.Evidence => "工具证据",

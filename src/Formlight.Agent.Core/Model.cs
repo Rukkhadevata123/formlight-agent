@@ -22,7 +22,8 @@ public abstract record TurnAttachment(string Label)
     public sealed record Quote(string Label, string Text) : TurnAttachment(Label);
 
     /// <summary>A user-written fact or preference whose source is visible in diagnostics.</summary>
-    public sealed record Memory(string Label, string Text) : TurnAttachment(Label);
+    public sealed record Memory(string Label, string Text, TurnLocation? Location = null,
+        bool Stale = false, string? StaleReason = null) : TurnAttachment(Label);
 
     /// <summary>One PNG and the visual input allowance used by the local estimator.</summary>
     public sealed record Image(string Label, ReadOnlyMemory<byte> Png, int EstimatedTokens) : TurnAttachment(Label);

@@ -1,42 +1,147 @@
 @inject AgentDesk Desk
 
-<DeskPanel Title="手动记忆" Css="memory-panel" Closed="Closed">
-    <p>来源 · @Record.Location</p>
+<DeskPanel Title="项目记忆与来源" Css="memory-panel" Closed="Closed">
+    <div class="memory-context">
+        <span>来源 · @Record.Location</span>
+        <span>适用目录 · @WorkspaceName</span>
+        @if (GitRef is { } gitRef)
+        {
+            <span>Git · @gitRef</span>
+        }
+        <span>读写开关 · 读取@(_useMemories ? "开启" : "关闭") / 候选@(_proposeMemories && Record.Review is null ? "开启" : "关闭")</span>
+    </div>
     <details>
         <summary>核对本轮问答</summary>
         <div class="memory-evidence"><strong>@Record.Prompt</strong><p>@Record.Answer</p></div>
     </details>
-    <label>要记住的事实或偏好
+
+    @if (_visibleCandidates.Length > 0)
+    {
+        <section class="memory-candidates" aria-label="候选记忆">
+            <h3>候选记忆 <small>本地提取，不发起额外模型请求，确认前不会注入</small></h3>
+            @if (_deduplicated > 0)
+            {
+                <small>已自动去重 @_deduplicated 条与已有记忆重复的候选。</small>
+            }
+            @foreach (var candidate in _visibleCandidates)
+            {
+                var hasSensitive = !candidate.SensitiveWarnings.IsEmpty;
+                var confirmingSensitive = _confirmSensitive == candidate.Text;
+                <div class="candidate-memory" @key="candidate.Text">
+                    <div class="candidate-body">
+                        <p>@candidate.Text</p>
+                        <small>@(candidate.Kind == MemoryKind.Preference ? "持久偏好" : "项目事实") · 建议范围：@(candidate.SuggestedScope == MemoryScope.Workspace ? "当前工作区" : "仅此对话")@(candidate.Paths.IsEmpty ? "" : " · 文件：" + string.Join("、", candidate.Paths))</small>
+                        @if (candidate.ConflictReason is { } conflict)
+                        {
+                            <small class="memory-warning conflict">冲突提示 · @conflict</small>
+                        }
+                        @if (hasSensitive)
+                        {
+                            <small class="memory-warning sensitive">敏感信息提示 · @string.Join("；", candidate.SensitiveWarnings)。请先删去凭据或二次确认。</small>
+                        }
+                    </div>
+                    <div class="memory-actions">
+                        <button type="button" class="fill-candidate" @onclick="() => FillCandidate(candidate)">编辑</button>
+                        <button type="button" class="confirm-candidate" disabled="@_busy"
+                                @onclick="() => ConfirmCandidateAsync(candidate)">@(confirmingSensitive ? "仍要保存" : "确认保存")</button>
+                        <button type="button" class="dismiss-candidate" @onclick="() => DismissCandidate(candidate)">忽略</button>
+                    </div>
+                </div>
+            }
+        </section>
+    }
+    else if (_suppressedReason is not null)
+    {
+        <p class="memory-suppressed">@_suppressedReason</p>
+    }
+
+    <label>@(_editing is null ? "新增要记住的事实或偏好" : "编辑已有记忆")
         <textarea rows="3" maxlength="512" placeholder="例如，文档示例优先用 PowerShell。" @bind="_text" @bind:event="oninput"></textarea>
     </label>
-    <div class="scope-options">
-        <button aria-pressed="@(!_workspace ? "true" : "false")" @onclick="() => _workspace = false">仅此对话</button>
-        @if (Record.Target.DirectoryId is not null)
-        {
-            <button aria-pressed="@(_workspace ? "true" : "false")" @onclick="() => _workspace = true">当前工作区</button>
-        }
+    @{ var draftSensitive = MemoryCandidates.DetectSensitive(_text); }
+    @if (!draftSensitive.IsEmpty)
+    {
+        <p class="memory-warning sensitive" role="status">敏感信息提示 · @string.Join("；", draftSensitive)。请勿保存密钥或令牌。</p>
+    }
+    <div class="memory-controls">
+        <div class="scope-options" role="group" aria-label="记忆范围">
+            <button type="button" aria-pressed="@(!_workspace ? "true" : "false")" @onclick="() => _workspace = false">仅此对话</button>
+            @if (Record.Target.DirectoryId is not null)
+            {
+                <button type="button" aria-pressed="@(_workspace ? "true" : "false")" @onclick="() => _workspace = true">当前工作区</button>
+            }
+        </div>
+        <div class="kind-options" role="group" aria-label="记忆类型">
+            <button type="button" aria-pressed="@(_kind == MemoryKind.Fact ? "true" : "false")" @onclick="() => _kind = MemoryKind.Fact">项目事实</button>
+            <button type="button" aria-pressed="@(_kind == MemoryKind.Preference ? "true" : "false")" @onclick="() => _kind = MemoryKind.Preference">持久偏好</button>
+        </div>
     </div>
-    <p>@(_workspace ? "此目录下的其他对话也可使用，包括其他分支。" : "其他对话和分叉不会继承。") 从下一轮起按预算发送给模型。删除来源对话时一并移除。请勿保存密钥。</p>
+    <label class="memory-paths-field">关联文件（可选，逗号分隔工作区相对路径；项目事实会核对文件变更）
+        <input type="text" class="memory-paths" placeholder="例如：src/Program.cs, guide.txt" @bind="_pathsText" @bind:event="oninput" />
+    </label>
+    <p>@(_workspace ? "此物理目录下的其他对话也可使用，同名其他目录相互隔离。" : "其他对话和分叉不会继承。") @(_kind == MemoryKind.Preference ? "持久偏好不受普通文件修改影响。" : "项目事实在分支或关联文件变化后会提示复核。") 删除来源对话时一并移除。</p>
     @if (_error is not null) { <p role="alert">@_error</p> }
     @if (_skipped) { <p role="status">部分记忆无法核实，已跳过。原文件已保留。</p> }
-    <footer><small>@_text.Length / 512</small>
-        <button class="primary" disabled="@(string.IsNullOrWhiteSpace(_text))" @onclick="Save">保存记忆</button>
+    <footer>
+        <small>@_text.Length / 512</small>
+        @if (_editing is not null)
+        {
+            <button type="button" class="cancel-edit" @onclick="CancelEdit">取消编辑</button>
+        }
+        <button type="button" class="primary" disabled="@(_busy || string.IsNullOrWhiteSpace(_text))" @onclick="SaveAsync">@(_editing is null ? "保存记忆" : "保存修改")</button>
     </footer>
+
     @if (_notes.Length > 0)
     {
-        <h3>此处可用的记忆</h3>
-        @foreach (var item in _notes)
+        <h3>此处可用的记忆（@_notes.Length）</h3>
+        @foreach (var assessment in _notes)
         {
-            <div class="saved-memory" @key="item.Id">
-                <div>@item.Text<small>@item.Label</small></div>
-                @if (item.Source.ConversationId == Record.ConversationId)
-                {
-                    <button class="forget" @onclick="() => Forget(item)">@(_deleting == item.Id ? "确认移除" : "移除")</button>
-                }
-                else
-                {
-                    <a href="/@item.Source.ConversationId">来源</a>
-                }
+            var item = assessment.Memory;
+            <div class="saved-memory @(assessment.IsStale ? "stale" : "") @(!item.Enabled ? "disabled" : "")"
+                 data-memory="@item.Id" data-enabled="@(item.Enabled ? "true" : "false")" data-stale="@(assessment.IsStale ? "true" : "false")"
+                 @key="item.Id">
+                <div class="memory-body">
+                    <div class="memory-text">@item.Text</div>
+                    <div class="memory-badges">
+                        <span class="memory-badge">@(item.Kind == MemoryKind.Preference ? "偏好" : "事实")</span>
+                        @if (!item.Enabled)
+                        {
+                            <span class="memory-badge off">已停用</span>
+                        }
+                        @if (assessment.IsStale)
+                        {
+                            <span class="memory-badge warn">需复核</span>
+                        }
+                    </div>
+                    @if (assessment.StaleReason is { } reason)
+                    {
+                        <small class="memory-warning stale-reason">@reason</small>
+                    }
+                    <small>@item.Label · 目录 @WorkspaceName · 核实于 @item.VerifiedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")@(item.Branch is not null ? $" · 分支 {item.Branch}" : item.Commit is not null ? $" · 提交 {ShortCommit(item.Commit)}" : "")@(item.Paths.IsEmpty ? "" : " · 文件：" + string.Join("、", item.Paths))</small>
+                </div>
+                <div class="memory-actions">
+                    <button type="button" class="toggle-memory" disabled="@_busy"
+                            @onclick="() => ToggleEnabledAsync(item)">@(item.Enabled ? "停用" : "启用")</button>
+                    <button type="button" class="edit-memory" disabled="@_busy" @onclick="() => BeginEdit(item)">编辑</button>
+                    @if (assessment.IsStale)
+                    {
+                        <button type="button" class="reverify-memory" disabled="@_busy"
+                                @onclick="() => ReverifyAsync(item)">重新核实</button>
+                    }
+                    @if (item.Source.ConversationId == Record.ConversationId)
+                    {
+                        <button type="button" class="forget" disabled="@_busy"
+                                @onclick="() => ForgetAsync(item)">@(_deleting == item.Id ? "确认移除" : "移除")</button>
+                    }
+                    else if (Jump.HasDelegate)
+                    {
+                        <button type="button" class="jump-memory" @onclick="() => JumpSourceAsync(item.Source)">来源</button>
+                    }
+                    else
+                    {
+                        <a href="/@item.Source.ConversationId">来源</a>
+                    }
+                </div>
             </div>
         }
     }
@@ -44,53 +149,205 @@
 
 @code {
     [Parameter, EditorRequired] public TurnRecord Record { get; set; } = default!;
+    [Parameter] public EventCallback<JumpTarget> Jump { get; set; }
     [Parameter, EditorRequired] public EventCallback Closed { get; set; }
-    private ConversationStore Store => Desk.Options.Home.Store;
-    private SavedMemory[] _notes = [];
-    private string _text = "";
-    private string? _error;
-    private bool _workspace, _skipped;
-    private long _version = -1;
-    private Guid? _deleting;
 
-    protected override void OnParametersSet()
+    private MemoryAssessment[] _notes = [];
+    private MemoryCandidate[] _visibleCandidates = [];
+    private readonly HashSet<string> _dismissed = new(StringComparer.Ordinal);
+    private string _text = "";
+    private string _pathsText = "";
+    private string? _error, _suppressedReason, _confirmSensitive;
+    private bool _workspace, _skipped, _busy;
+    private bool _useMemories = true, _proposeMemories = true;
+    private MemoryKind _kind = MemoryKind.Fact;
+    private int _deduplicated;
+    private long _version = -1;
+    private Guid _recordId;
+    private Guid? _deleting;
+    private SavedMemory? _editing;
+
+    private Checkout? Checkout => Desk.Options.Workspaces.Find(Record.Target.ProjectId);
+    private string WorkspaceName => Checkout?.Name ?? Record.Target.ProjectId;
+    private string? GitRef => Record.Target.Branch ?? (Record.Target.Commit is { } commit ? ShortCommit(commit) : null);
+
+    protected override async Task OnParametersSetAsync()
     {
-        if (_version != Desk.MemoryVersion)
-            Refresh();
+        if (_version != Desk.MemoryVersion || _recordId != Record.TurnId)
+        {
+            if (_recordId != Record.TurnId)
+            {
+                _recordId = Record.TurnId;
+                _dismissed.Clear();
+                CancelEdit();
+            }
+            await RefreshAsync();
+        }
     }
 
-    private void Save()
+    private async Task SaveAsync()
     {
-        Refresh(() =>
+        var paths = ParsePaths(_pathsText);
+        if (_editing is { } current)
         {
-            Desk.Remember(Record.Location, _workspace ? MemoryScope.Workspace : MemoryScope.Conversation, _text);
-            _text = "";
+            await RefreshAsync(async () =>
+            {
+                await Desk.UpdateMemoryAsync(current.Source.ConversationId, current.Id, new(
+                    Text: _text,
+                    Scope: _workspace ? MemoryScope.Workspace : MemoryScope.Conversation,
+                    Kind: _kind,
+                    Paths: [.. paths],
+                    RefreshVerification: true), Record.Target, CancellationToken.None);
+                CancelEdit();
+            });
+        }
+        else
+        {
+            await RefreshAsync(async () =>
+            {
+                await Desk.RememberAsync(Record, _workspace ? MemoryScope.Workspace : MemoryScope.Conversation,
+                    _text, _kind, paths, CancellationToken.None);
+                _text = "";
+                _pathsText = "";
+            });
+        }
+    }
+
+    private void FillCandidate(MemoryCandidate candidate)
+    {
+        _editing = null;
+        _text = candidate.Text;
+        _workspace = candidate.SuggestedScope == MemoryScope.Workspace && Record.Target.DirectoryId is not null;
+        _kind = candidate.Kind;
+        _pathsText = string.Join(", ", candidate.Paths);
+        _confirmSensitive = null;
+        _error = null;
+    }
+
+    private async Task ConfirmCandidateAsync(MemoryCandidate candidate)
+    {
+        if (!candidate.SensitiveWarnings.IsEmpty && _confirmSensitive != candidate.Text)
+        {
+            _confirmSensitive = candidate.Text;
+            return;
+        }
+        _confirmSensitive = null;
+        var scope = candidate.SuggestedScope == MemoryScope.Workspace && Record.Target.DirectoryId is not null
+            ? MemoryScope.Workspace : MemoryScope.Conversation;
+        await RefreshAsync(async () =>
+        {
+            await Desk.RememberAsync(Record, scope, candidate.Text, candidate.Kind, candidate.Paths, CancellationToken.None);
         });
     }
 
-    private void Forget(SavedMemory item)
+    private void DismissCandidate(MemoryCandidate candidate)
     {
-        if (_deleting != item.Id)
-            _deleting = item.Id;
-        else
-            Refresh(() => Desk.ForgetMemory(Record.ConversationId, item.Id));
+        _dismissed.Add(candidate.Text);
+        _visibleCandidates = [.. _visibleCandidates.Where(c => !_dismissed.Contains(c.Text))];
     }
 
-    private void Refresh(Action? change = null)
+    private void BeginEdit(SavedMemory item)
     {
+        _editing = item;
+        _text = item.Text;
+        _workspace = item.Scope == MemoryScope.Workspace;
+        _kind = item.Kind;
+        _pathsText = string.Join(", ", item.Paths);
+        _deleting = null;
+        _error = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editing = null;
+        _text = "";
+        _pathsText = "";
+        _error = null;
+    }
+
+    private async Task ToggleEnabledAsync(SavedMemory item)
+    {
+        await RefreshAsync(async () =>
+        {
+            await Desk.UpdateMemoryAsync(item.Source.ConversationId, item.Id,
+                new(Enabled: !item.Enabled), Record.Target, CancellationToken.None);
+        });
+    }
+
+    private async Task ReverifyAsync(SavedMemory item)
+    {
+        await RefreshAsync(async () =>
+        {
+            await Desk.UpdateMemoryAsync(item.Source.ConversationId, item.Id,
+                new(RefreshVerification: true), Record.Target, CancellationToken.None);
+        });
+    }
+
+    private async Task ForgetAsync(SavedMemory item)
+    {
+        if (_deleting != item.Id)
+        {
+            _deleting = item.Id;
+            return;
+        }
+        await RefreshAsync(() =>
+        {
+            Desk.ForgetMemory(item.Source.ConversationId, item.Id);
+            if (_editing?.Id == item.Id)
+                CancelEdit();
+            return Task.CompletedTask;
+        });
+    }
+
+    private async Task JumpSourceAsync(TurnLocation location)
+    {
+        await Closed.InvokeAsync();
+        await Jump.InvokeAsync(new(location.ConversationId, location.TurnId, location.Sequence));
+    }
+
+    private async Task RefreshAsync(Func<Task>? change = null)
+    {
+        _busy = true;
         _deleting = null;
         _error = null;
         try
         {
-            change?.Invoke();
+            if (change is not null)
+                await change();
             _version = Desk.MemoryVersion;
             _skipped = false;
-            _notes = Store.Memories(Record.ConversationId, Record.Target, () => _skipped = true);
+            var policy = Desk.Providers.Harness(Checkout?.Root, Checkout?.Identity).Preview(null);
+            _useMemories = policy.UseMemories;
+            _proposeMemories = policy.ProposeMemories;
+            var assessments = await Desk.EvaluateMemoriesAsync(Record.ConversationId, Record.Target,
+                () => _skipped = true, CancellationToken.None);
+            _notes = [.. assessments];
+            var saved = assessments.Select(a => a.Memory).ToArray();
+            var proposal = MemoryCandidates.Extract(Record, saved, _proposeMemories);
+            _deduplicated = proposal.DeduplicatedCount;
+            _suppressedReason = proposal.SuppressedReason;
+            _visibleCandidates = [.. proposal.Candidates.Where(c => !_dismissed.Contains(c.Text))];
         }
         catch (InvalidDataException e) { _error = e.Message; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             _error = "无法读写记忆，请检查原对话和历史目录。";
         }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string[] ParsePaths(string value)
+    {
+        return string.IsNullOrWhiteSpace(value)
+            ? []
+            : [.. value.Split([',', '，', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+    }
+
+    private static string ShortCommit(string commit)
+    {
+        return commit.Length <= 8 ? commit : commit[..8];
     }
 }

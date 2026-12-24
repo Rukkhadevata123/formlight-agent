@@ -105,8 +105,11 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- fork ID 2
-dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- remember ID 2 conversation "示例使用 PowerShell。"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- remember ID 2 conversation "示例使用 PowerShell。" --kind preference --path docs/usage.md
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- memories ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- memories ID --candidates
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- memory ID NOTE_ID --disable
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- memory ID NOTE_ID --enable --text "示例统一使用 PowerShell。"
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- forget ID NOTE_ID
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- rename ID "设计复盘"
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- pin ID
@@ -116,7 +119,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- search "�
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- export ID --format jsonl
 ```
 
-`fork` 输出新对话 ID，按正常方式在同一工作区续接。历史中的 `inherited` 记录来源和继承的回答。`remember` 输出记忆 ID，范围用 `conversation` 或 `workspace`。`memories` 在标准输出返回可用条目的 JSON 数组，跳过无法核实的记忆文件时向标准错误输出提示。`forget` 的第一个参数用来源对话 ID，第二个参数用记忆 ID。`rename`（传 `--clear` 恢复默认标题）、`pin`/`unpin`、`archive`/`restore` 原子更新独立元数据 `thread-meta`，不改动轮号；`search` 支持 `--conversation`、`--project`、`--active-only`、`--offset`、`--limit` 返回分页摘录；`export` 仅输出用户可见的允许字段（`--format markdown` 或 `jsonl`）。范围、预算和删除规则见[手动保存记忆](usage.md#手动保存记忆)与[会话整理、全文检索与导出](usage.md#会话整理全文检索与导出)。
+`fork` 输出新对话 ID，按正常方式在同一工作区续接。历史中的 `inherited` 记录来源和继承的回答。`remember` 输出记忆 ID，范围用 `conversation` 或 `workspace`，可选 `--kind fact|preference`、`--path PATH`（可重复，最多 8 个）和 `--disabled`。`memories` 在标准输出返回可用条目的 JSON 数组（含启用状态、类型、关联文件和核实时间），加 `--candidates` 在本机提取最新一轮的候选记忆（含去重计数、冲突与敏感提示），跳过无法核实的记忆文件时向标准错误输出提示。`memory` 支持按来源对话 ID 与记忆 ID 执行 `--text`、`--scope`、`--kind`、`--enable`/`--disable`、`--path`/`--clear-paths` 更新。`forget` 的第一个参数用来源对话 ID，第二个参数用记忆 ID。`rename`（传 `--clear` 恢复默认标题）、`pin`/`unpin`、`archive`/`restore` 原子更新独立元数据 `thread-meta`，不改动轮号；`search` 支持 `--conversation`、`--project`、`--active-only`、`--offset`、`--limit` 返回分页摘录；`export` 仅输出用户可见的允许字段（`--format markdown` 或 `jsonl`）。范围、失效复核、预算和删除规则见[项目记忆与来源管理](usage.md#项目记忆与来源管理)与[会话整理、全文检索与导出](usage.md#会话整理全文检索与导出)。
 
 ## 录制一轮并离线回放
 

@@ -9,6 +9,7 @@ TestResults/
 .vs/
 .vscode/
 .idea/
+.agents/
 .dotnet/
 .nuget/
 .env

@@ -228,7 +228,7 @@
 </article>
 @if (_remember)
 {
-    <MemoryPanel Record="Record" Closed="() => _remember = false"/>
+    <MemoryPanel Record="Record" Jump="Jump" Closed="() => _remember = false"/>
 }
 @if (_fork)
 {
@@ -264,6 +264,7 @@
     [Parameter] public EventCallback<TurnRecord> Continue { get; set; }
     [Parameter] public EventCallback<TurnLocation> Fork { get; set; }
     [Parameter] public EventCallback<QuotePreset> Quote { get; set; }
+    [Parameter] public EventCallback<JumpTarget> Jump { get; set; }
     private bool _fork, _remember;
 
     private Task CreateBranch()

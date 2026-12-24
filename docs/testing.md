@@ -47,7 +47,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 
 | 检查 | 关键断言 |
 | --- | --- |
-| [`HarnessLayers`](../tests/Formlight.Agent.Checks/HarnessChecks.cs) | 两个工作区的身份绑定、窗口约束、预设与单轮覆盖、清除设置、陈旧表单和非法字段 |
+| [`HarnessLayers`](../tests/Formlight.Agent.Checks/HarnessChecks.cs) | 两个工作区的身份绑定、独立记忆读写开关（含只读审查强制关闭生成）、窗口约束、预设与单轮覆盖、清除设置、陈旧表单和非法字段 |
 | `HarnessAdmission` | 在第一次模型请求中修改偏好，核对本轮和下一轮的实际规则、工具裁剪、重复停止次数及 CLI 与 Web 的一致性 |
 | `ExpandedHistory` | 近期问答和执行事实均设为 8,192 个单元，核对重新载入摘要后仍能看到最新更正 |
 | `CompactionSettings` | 同一历史切换自动、关闭、手动压缩和输入溢出，检查阈值取整、提示词、摘要输出与录制隔离 |
@@ -102,8 +102,8 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 默认不重试 |
 | `RateLimit` | 模拟 HTTP 429，推进手动时钟，核对等待上限、取消、预留总结、二次限流、缺报用量、请求与回执配对及两次更正的送达 |
 | `IncompleteAnswer` | 区分缺少结束事件、服务报告失败和提前结束，保留允许显示的正文、原因和已知用量，不分派工具 |
-| [`AsideIsolation`、`BranchAndQuote`、`ManageAndSearch`、`ExportSafety`、`ExplicitMemory`、`ConversationCli`](../tests/Formlight.Agent.Checks/ConversationFeatureChecks.cs) | 同步检查主线请求、队列、费用与历史，分叉时剔除预演编号，验证同对话与工具回执引用（LF 规范化、emoji UTF-16 边界、4096 上限与删除失效）、重命名/固定/归档/恢复与并发版本冲突、中文路径与同名对话的分页可取消检索及按需读原文、Markdown/JSONL 安全导出（排除录制/私有推理/凭据/记忆/本机路径）及 CLI 命令 |
-| [`FailedAdmission`、`FailedPublication`、`ReadCheckpoints`、`IsolatedNotes`、`LatestConstraint`](../tests/Formlight.Agent.Checks/RecoveryChecks.cs) | 首轮和续接初始化失败后能重试，排队后继在首次请求前失败可恢复且不会重放，序列化、文件替换和分叉失败后的原件与临时文件，只读回执落盘，隔离损坏或来源不符的记忆，512 字符下手动和自动压缩保留更正 |
+| [`AsideIsolation`、`BranchAndQuote`、`ManageAndSearch`、`ExportSafety`、`ExplicitMemory`、`ProjectMemoryLifecycle`、`ConversationCli`](../tests/Formlight.Agent.Checks/ConversationFeatureChecks.cs) | 同步检查主线请求、队列、费用与历史，分叉时剔除预演编号，验证同对话与工具回执引用（LF 规范化、emoji UTF-16 边界、4096 上限与删除失效）、重命名/固定/归档/恢复与并发版本冲突、中文路径与同名对话的分页可取消检索及按需读原文、Markdown/JSONL 安全导出、项目记忆编辑/停用/来源排除/诊断跳转、本地候选提取与去重/冲突/敏感标记、只读审查零产出、独立读写开关、相关性排序、文件/分支变化复核与持久偏好区分、同名目录隔离及 CLI 命令 |
+| [`FailedAdmission`、`FailedPublication`、`ReadCheckpoints`、`IsolatedNotes`、`LatestConstraint`](../tests/Formlight.Agent.Checks/RecoveryChecks.cs) | 首轮和续接初始化失败后能重试，排队后继在首次请求前失败可恢复且不会重放，序列化、文件替换和分叉失败后的原件与临时文件，只读回执落盘，隔离损坏、越界路径、非法哈希或来源不符的记忆，512 字符下手动和自动压缩保留更正 |
 | [SourceBoundaries、AttachmentAdmission、AttachmentRequests、AttachmentCompaction](../tests/Formlight.Agent.Checks/AttachmentChecks.cs) | 中文与空格路径、重名筛选、越界、文件替换和错误工作区，图片大小与模型能力，Web 和 CLI 的实际 SDK 请求、压缩、录制与跨轮隔离 |
 | `Markdown` | 每个前缀均可渲染，原始 HTML、图片和危险链接不能成为活动内容 |
 | `SharedCatalog` | 在两个提供方之间切换，核对加密推理项、调用 ID、凭据轮换与默认项 |

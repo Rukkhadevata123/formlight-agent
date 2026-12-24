@@ -80,7 +80,29 @@ Wait-PageState $b "location.href==='$origin' && !!document.querySelector('.remem
 $null = Invoke-Page $b "document.querySelector('.remember').click()"
 Wait-PageState $b "!!document.querySelector('.memory-panel textarea')"
 $null = Invoke-Page $a "document.querySelector('.remember').click()"
-Wait-PageState $a "!!document.querySelector('.memory-panel textarea') && document.documentElement.scrollWidth<=innerWidth"
+Wait-PageState $a "!!document.querySelector('.memory-panel textarea') && !!document.querySelector('.candidate-memory') && document.documentElement.scrollWidth<=innerWidth"
+$null = Invoke-Page $a "document.querySelector('.candidate-memory .confirm-candidate').click()"
+Wait-PageState $a "document.querySelectorAll('.saved-memory').length===1 && !document.querySelector('.candidate-memory')"
+Wait-PageState $b "document.querySelectorAll('.saved-memory').length===1"
+# Modify linked file on disk -> memory becomes stale (需复核) -> reverify clears staleness.
+[IO.File]::WriteAllText((Join-Path $source.FullName '应用.cs'), "using Demo;`r`nMyApp.Run();`r`n// 项目入口已更新`r`n// 调用后返回主窗口")
+$null = Invoke-Page $a "document.querySelector('.memory-panel header button').click()"
+Wait-PageState $a "!document.querySelector('.panel')"
+$null = Invoke-Page $a "document.querySelector('.remember').click()"
+Wait-PageState $a "document.querySelector('.saved-memory[data-stale=true]')?.innerText.includes('需复核') && !!document.querySelector('.reverify-memory')"
+Save-View $a 'memory-stale-mobile'
+$null = Invoke-Page $a "document.querySelector('.reverify-memory').click()"
+Wait-PageState $a "document.querySelectorAll('.saved-memory[data-stale=true]').length===0"
+# Disable and re-enable memory, then remove the candidate-created note so the subsequent counts stay deterministic.
+$null = Invoke-Page $a "document.querySelector('.saved-memory .toggle-memory').click()"
+Wait-PageState $a "document.querySelector('.saved-memory')?.dataset.enabled==='false' && document.querySelector('.saved-memory')?.innerText.includes('已停用')"
+$null = Invoke-Page $a "document.querySelector('.saved-memory .toggle-memory').click()"
+Wait-PageState $a "document.querySelector('.saved-memory')?.dataset.enabled==='true'"
+foreach ($label in '移除','确认移除') {
+    Wait-PageState $a "document.querySelector('.saved-memory .forget')?.innerText==='$label'"
+    $null = Invoke-Page $a "document.querySelector('.saved-memory .forget').click()"
+}
+Wait-PageState $a "document.querySelectorAll('.saved-memory').length===0"
 $null = Invoke-Page $a @'
 function setMemory(text) {
 const box = document.querySelector('.memory-panel textarea');
@@ -116,7 +138,7 @@ foreach ($label in '移除','确认移除') {
 }
 Wait-PageState $a "document.querySelectorAll('.saved-memory').length===2 && document.querySelector('.saved-memory').innerText.includes('MEMORY-SHARED')"
 $null = Invoke-Page $b "document.querySelector('.shade').click()"
-'PASS cross-tab memory refresh, stale deletion rejected and removal observed without reopening'
+'PASS cross-tab memory refresh, candidate confirm, staleness re-verify, enable/disable, stale deletion rejected and removal observed without reopening'
 $null = Invoke-Page $a "document.querySelector('.shade').click()"
 Wait-PageState $a "!document.querySelector('.panel')"
 $null = Invoke-Page $a "document.querySelector('.fork').click()"
@@ -127,9 +149,13 @@ $null = Invoke-BrowserCommand $a Emulation.clearDeviceMetricsOverride
 Send-Prompt $a 'branch-check 继续检查新分支使用的约定'
 Wait-PageState $a "document.querySelectorAll('.turn').length===2 && document.querySelector('article:last-child .prose')?.innerText.includes('只使用共享记忆')"
 Save-View $a 'fork'
-$null = Invoke-Page $a "document.querySelector('.fork-parent').click()"
+# Jump directly from request diagnostics of the forked turn back to the memory source conversation!
+$null = Invoke-Page $a "document.querySelector('article:last-child .request-link').click()"
+Wait-PageState $a "!!document.querySelector('.request-panel .memory-source-jump')"
+Save-View $a 'request-memory'
+$null = Invoke-Page $a "document.querySelector('.request-panel .memory-source-jump').click()"
 Wait-PageState $a "location.href==='$origin' && document.querySelectorAll('.turn').length===1 && !!document.querySelector('.sent-attachments')"
-'PASS explicit memories, branch from a completed turn, current workspace notes and unchanged original'
+'PASS explicit memories, branch from a completed turn, request-to-memory source jump, current workspace notes and unchanged original'
 
 $null = Invoke-Page $a "document.querySelector('.new').click()"
 Wait-PageState $a "!!document.querySelector('.welcome')"

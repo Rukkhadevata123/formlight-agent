@@ -146,8 +146,19 @@ internal static class RecoveryChecks
         store.Remember(first.Location, MemoryScope.Workspace, "good");
         store.Remember(second.Location, MemoryScope.Workspace, "bad");
         var path = Path.Combine(files.History, second.ConversationId.ToString("N"), "manual-notes");
-        var forged = store.NotesForDeletion(second.ConversationId).Single() with { DirectoryId = Target.DirectoryId };
-        foreach (var damage in new[] { "{", JsonSerializer.Serialize(new[] { forged }, JsonSerializerOptions.Web) })
+        var originalSecond = store.NotesForDeletion(second.ConversationId).Single();
+        var forged = originalSecond with { DirectoryId = Target.DirectoryId };
+        var badPath = originalSecond with { Paths = ["../outside.txt"] };
+        var badStamp = originalSecond with { Paths = ["guide.txt"], FileStamps = [new("guide.txt", "not-a-sha256")] };
+        var orphanStamp = originalSecond with { Paths = [], FileStamps = [new("guide.txt", new string('A', 64))] };
+        foreach (var damage in new[]
+        {
+            "{",
+            JsonSerializer.Serialize(new[] { forged }, JsonSerializerOptions.Web),
+            JsonSerializer.Serialize(new[] { badPath }, JsonSerializerOptions.Web),
+            JsonSerializer.Serialize(new[] { badStamp }, JsonSerializerOptions.Web),
+            JsonSerializer.Serialize(new[] { orphanStamp }, JsonSerializerOptions.Web)
+        })
         {
             File.WriteAllText(path, damage);
             var warned = false;
@@ -157,6 +168,7 @@ internal static class RecoveryChecks
         }
         File.WriteAllText(path, "{");
         Reject(() => store.Delete(second.ConversationId, second.TurnId));
+        Reject(() => store.UpdateMemory(second.ConversationId, originalSecond.Id, new(Enabled: false)));
 
         async Task<TurnRecord> Seed(WorkspaceBinding binding)
         {

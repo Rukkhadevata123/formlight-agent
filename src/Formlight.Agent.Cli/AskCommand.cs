@@ -21,7 +21,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--file PATH[:N-M]] [--image PNG] [--quote ID:TURN:answer|prompt[:FIRST-LAST] | ID:TURN:tool:CALL_ID[:FIRST-LAST]] [--resume ID [--reviewed TURN]]" +
         "\n       --web PROVIDER_ID: allow DeepSeek to receive public keywords and URLs for this turn only." +
         "\n       Formlight.Agent.Cli ask [--resume ID] [--settings PATH] \"/btw QUESTION\"" +
-        "\n       Formlight.Agent.Cli fork ID TURN | remember ID TURN conversation|workspace FACT | memories ID | forget ID NOTE_ID [--settings PATH]" +
+        "\n       Formlight.Agent.Cli fork ID TURN | remember ID TURN conversation|workspace FACT [--kind fact|preference] [--path PATH] [--disabled] | memories ID [--candidates] | memory ID NOTE_ID [--text FACT] [--scope conversation|workspace] [--kind fact|preference] [--enable|--disable] [--path PATH|--clear-paths] | forget ID NOTE_ID [--settings PATH]" +
         "\n       Formlight.Agent.Cli rename ID TITLE|--clear | pin ID | unpin ID | archive ID | restore ID [--settings PATH]" +
         "\n       Formlight.Agent.Cli search QUERY [--conversation ID] [--project ID] [--active-only] [--offset N] [--limit N] [--settings PATH]" +
         "\n       Formlight.Agent.Cli export ID [--format markdown|jsonl] [--settings PATH]" +
@@ -37,7 +37,7 @@ public sealed class AskCommand(HttpClient modelHttp)
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        if (args is ["fork" or "remember" or "memories" or "forget" or "rename" or "pin" or "unpin" or "archive" or "restore" or "search" or "export", ..])
+        if (args is ["fork" or "remember" or "memories" or "memory" or "forget" or "rename" or "pin" or "unpin" or "archive" or "restore" or "search" or "export", ..])
             return ConversationCommands.Run(args, output, error);
         var providerId = args is ["models", var directoryId, ..] ? directoryId : null;
         var recording = args is ["recording", _, _, ..];

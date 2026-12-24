@@ -15,6 +15,9 @@
     }
     <form @key="_project" @onsubmit="Save" @onsubmit:preventDefault>
         @Toggle("autoCompact", "自动压缩", Draft.AutoCompact, value => Draft = Draft with { AutoCompact = value })
+        <h3>记忆</h3>
+        @Toggle("useMemories", "读取记忆", Draft.UseMemories, value => Draft = Draft with { UseMemories = value })
+        @Toggle("proposeMemories", "生成候选记忆", Draft.ProposeMemories, value => Draft = Draft with { ProposeMemories = value })
         <div class="limit-fields">
             @Number("compactAtPercent", "触发比例（%）", Draft.CompactAtPercent, inherited.CompactAtPercent,
                 value => Draft = Draft with { CompactAtPercent = value })

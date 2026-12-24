@@ -5,7 +5,8 @@ using System.Text.Json.Serialization;
 namespace Formlight.Agent.Core;
 
 /// <summary>The name, instructions and JSON argument schema exposed to the model.</summary>
-public sealed record ToolDefinition(string Name, string Description, JsonElement Parameters, bool MayWrite = false);
+public sealed record ToolDefinition(string Name, string Description, JsonElement Parameters,
+    bool MayWrite = false, bool ParallelReadOnly = false);
 
 /// <summary>One complete call with its original ID and assembled JSON arguments.</summary>
 public sealed record ToolCall(string Id, string Name, string Arguments)

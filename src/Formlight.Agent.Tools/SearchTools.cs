@@ -13,7 +13,7 @@ public static partial class WorkspaceTools
     {
         public ToolDefinition Definition { get; } = new("find_files",
             "Find files by optional case-insensitive path substring name. Optional max_depth 0..64 (0 for direct files)." + Scope,
-            Schema<FileQuery>());
+            Schema<FileQuery>(), ParallelReadOnly: true);
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
@@ -33,7 +33,7 @@ public static partial class WorkspaceTools
         public ToolDefinition Definition { get; } = new("search_text",
             "Find path:line hits for a single-line query (1..512 chars). Default literal, case_sensitive=true. " +
             "Optional regex=true (.NET non-backtracking) and context_lines=0..5. Verify with read_file." + Scope,
-            Schema<TextQuery>());
+            Schema<TextQuery>(), ParallelReadOnly: true);
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {

@@ -33,6 +33,14 @@ public interface IWorkspaceSession : IAsyncDisposable
         return Task.FromResult(Array.Empty<string>());
     }
 
+    /// <summary>List immediate non-excluded subdirectories and files in a workspace directory.</summary>
+    Task<WorkspaceResult<DirectoryListing>> ListDirectoryAsync(DirectoryQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(new WorkspaceResult<DirectoryListing>(ToolStatus.Failed, null, "NotSupported",
+            "NotStarted", null, "Directory listing is available only for local workspaces."));
+    }
+
     /// <summary>Discover bounded workspace-relative paths in the current checkout.</summary>
     Task<WorkspaceResult<FileMatches>> FindFilesAsync(FileQuery query, CancellationToken cancellationToken = default);
 

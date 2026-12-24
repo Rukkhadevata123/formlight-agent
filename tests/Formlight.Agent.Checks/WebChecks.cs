@@ -216,5 +216,40 @@ internal static class WebChecks
         var cancelled = new AgentHome(files.Settings).Store.Latest().Single(t => t.Result.Status == TurnStatus.Cancelled);
         Expect(exit == 130 && cancelled.Result.StopReason == StopReason.User &&
             WebUsage.From(cancelled.Result) is { Fetches: 1, Unknown: 1 }, $"Missing cancelled lookup: {error}");
+
+        // Concurrent web_search batch: two distinct queries overlap while an identical duplicate reuses the first call.
+        var webInFlight = 0;
+        var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var distinctSends = 0;
+        var s1 = Function("w1", "web_search", """{"query":"parallel alpha"}""");
+        var s2 = Function("w2", "web_search", """{"query":"parallel beta"}""");
+        var s3 = Function("w3", "web_search", """{"query":"parallel alpha"}""");
+        var batchStream = Start(0, "w1", "web_search") + Finish(0, s1) + Start(1, "w2", "web_search") + Finish(1, s2) +
+            Start(2, "w3", "web_search") + Finish(2, s3) + Completed(s1, s2, s3);
+        using var concurrentHttp = new HttpClient(new ResponseFixture(batchStream, Answer("Parallel web done."))
+        {
+            Web = async (req, ct) =>
+            {
+                Interlocked.Increment(ref distinctSends);
+                if (Interlocked.Increment(ref webInFlight) == 2)
+                    bothEntered.TrySetResult();
+                await bothEntered.Task.WaitAsync(ct);
+                var payload = await req.Content!.ReadAsStringAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        results = new[] { new { title = payload, url = Link, summary = "ok" } }
+                    })
+                };
+            }
+        });
+        var parallelCode = await new AskCommand(concurrentHttp).RunAsync([.. options, "--web", "docs", "Check two topics."],
+            TextWriter.Null, error, token);
+        var parallelTurn = new AgentHome(files.Settings).Store.Latest().Single(t => t.Prompt == "Check two topics.");
+        Expect(parallelCode == 0 && distinctSends == 2 &&
+            WebUsage.From(parallelTurn.Result) is { Searches: 2, Reused: 1 } &&
+            parallelTurn.Result.Steps[0].Exchanges.Select(e => e.Call.Id).SequenceEqual(["w1", "w2", "w3"]),
+            $"Concurrent web search deduplication failed (sends={distinctSends}): {error}");
     }
 }

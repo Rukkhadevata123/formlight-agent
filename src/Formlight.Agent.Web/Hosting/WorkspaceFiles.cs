@@ -33,11 +33,12 @@ internal static class WorkspaceFiles
         }, token);
     }
 
-    internal static Task<FileMatches> BrowseAsync(Checkout checkout, string directory, CancellationToken token)
+    internal static Task<DirectoryListing> BrowseAsync(Checkout checkout, string directory, CancellationToken token)
     {
         return InSessionAsync(checkout, async session =>
         {
-            var result = await session.FindFilesAsync(new(Directory: directory, Limit: 200), token);
+            var result = await session.ListDirectoryAsync(new(directory), token);
+            token.ThrowIfCancellationRequested();
             return result.Data ?? throw new InvalidDataException("无法列出目录。");
         }, token);
     }

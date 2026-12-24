@@ -20,7 +20,7 @@ public static partial class WorkspaceTools
             Copy the bare name from the skill index. For build (project), use {"name":"build"}.
             Read SKILL.md first (default). In a later batch, set file to a referenced .md or .txt
             relative to that skill, e.g. references/build.md. No scripts are run.
-            """, Schema<SkillQuery>());
+            """, Schema<SkillQuery>(), ParallelReadOnly: true);
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {

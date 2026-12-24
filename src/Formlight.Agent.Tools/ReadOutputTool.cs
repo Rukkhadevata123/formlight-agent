@@ -16,7 +16,7 @@ public static partial class WorkspaceTools
             diff or changes. Select 1-based inclusive start_line/end_line within the saved field, or for diff
             select file (exact patch path) and optional 1-based hunk. Continue with the same selection and
             offset=nextOffset (absolute UTF-16 units). length defaults to 8192, range 1..8192. Never runs a command.
-            """, Schema<OutputQuery>());
+            """, Schema<OutputQuery>(), ParallelReadOnly: true);
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {

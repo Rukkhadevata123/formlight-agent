@@ -37,6 +37,14 @@ public sealed class AskCommand(HttpClient modelHttp)
         Converters = { new JsonStringEnumConverter<TurnStatus>(), new JsonStringEnumConverter<ToolStatus>() }
     };
 
+    /// <summary>Single source of truth for top-level subcommands dispatched to AskCommand.</summary>
+    internal static bool Handles(string command)
+    {
+        return command is "ask" or "edit" or "plan" or "goal" or "question" or "review" or "history"
+            or "providers" or "models" or "recording" or "fork" or "remember" or "memories" or "memory"
+            or "forget" or "rename" or "pin" or "unpin" or "archive" or "restore" or "search" or "export";
+    }
+
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {

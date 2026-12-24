@@ -5,11 +5,13 @@ using Formlight.Agent.Models;
 
 namespace Formlight.Agent.Hosting;
 
-// One instance per admitted turn. ToolBatch dispatches sequentially, including calls in the same response.
+// One instance per admitted turn. Concurrent read-only lookups synchronize budget, deduplication and allowed links.
 internal sealed partial class WebTools(DeepSeekWebClient client, string prompt)
 {
+    private readonly Lock _gate = new();
     private int _sent;
     private readonly Dictionary<(bool Fetch, string Value), (Guid Id, WebReceipt Receipt, bool Truncated)> _saved = [];
+    private readonly Dictionary<(bool Fetch, string Value), TaskCompletionSource<(Guid Id, WebReceipt Receipt, bool Truncated)?>> _inFlight = [];
     private readonly HashSet<string> _links = PromptLinks(prompt);
 
     internal IAgentTool[] Create()
@@ -18,10 +20,12 @@ internal sealed partial class WebTools(DeepSeekWebClient client, string prompt)
         [
             new Lookup(this, false, "query", new("web_search",
                 "Use short public keywords only (max 160 chars, no paths or code). Returns up to five numbered, untrusted summaries and links.",
-                JsonElement.Parse("""{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}"""))),
+                JsonElement.Parse("""{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}"""),
+                ParallelReadOnly: true)),
             new Lookup(this, true, "url", new("web_fetch",
                 "Read Markdown only from an exact public URL in the initial user message or a web_search result from this turn.",
-                JsonElement.Parse("""{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}""")))
+                JsonElement.Parse("""{"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}"""),
+                ParallelReadOnly: true))
         ];
     }
 
@@ -52,7 +56,8 @@ internal sealed partial class WebTools(DeepSeekWebClient client, string prompt)
 
     private bool AllowedUrl(string url)
     {
-        return _links.Contains(url) && client.AcceptsUrl(url);
+        lock (_gate)
+            return _links.Contains(url) && client.AcceptsUrl(url);
     }
 
     // Consume the outer URL first, including any URLs embedded in its path or query.
@@ -95,23 +100,65 @@ internal sealed partial class WebTools(DeepSeekWebClient client, string prompt)
     {
         token.ThrowIfCancellationRequested();
         var key = (fetch, value);
-        if (_saved.TryGetValue(key, out var previous))
+        while (true)
         {
-            var cached = previous.Receipt with { ReusedFrom = previous.Id, EstimatedCny = 0m };
-            return Result(fetch, value, new(cached, "", previous.Truncated), token);
+            Task<(Guid Id, WebReceipt Receipt, bool Truncated)?>? pending = null;
+            TaskCompletionSource<(Guid Id, WebReceipt Receipt, bool Truncated)?>? owned = null;
+            lock (_gate)
+            {
+                if (_saved.TryGetValue(key, out var previous))
+                {
+                    var cached = previous.Receipt with { ReusedFrom = previous.Id, EstimatedCny = 0m };
+                    return Result(fetch, value, new(cached, "", previous.Truncated), token);
+                }
+                if (_inFlight.TryGetValue(key, out var active))
+                {
+                    pending = active.Task;
+                }
+                else
+                {
+                    if (_sent >= TurnInputs.WebLimit)
+                        return new(ToolStatus.Failed, "Web call budget exhausted. Answer using existing evidence.");
+                    _sent++;
+                    owned = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _inFlight.Add(key, owned);
+                }
+            }
+
+            if (pending is not null)
+            {
+                if (await pending.WaitAsync(token) is { } completed)
+                {
+                    var cached = completed.Receipt with { ReusedFrom = completed.Id, EstimatedCny = 0m };
+                    return Result(fetch, value, new(cached, "", completed.Truncated), token);
+                }
+                continue;
+            }
+
+            (Guid Id, WebReceipt Receipt, bool Truncated)? saved = null;
+            try
+            {
+                var response = await client.LookupAsync(fetch, value, token);
+                var result = Result(fetch, value, response, token);
+                if (result.Status == ToolStatus.Completed)
+                {
+                    saved = (result.OutputId!.Value, response.Receipt, response.Truncated);
+                    lock (_gate)
+                    {
+                        _saved[key] = saved.Value;
+                        foreach (var source in response.Receipt.Sources)
+                            _links.Add(source.Url);
+                    }
+                }
+                return result;
+            }
+            finally
+            {
+                lock (_gate)
+                    _inFlight.Remove(key);
+                owned!.TrySetResult(saved);
+            }
         }
-        if (_sent >= TurnInputs.WebLimit)
-            return new(ToolStatus.Failed, "Web call budget exhausted. Answer using existing evidence.");
-        _sent++;
-        var response = await client.LookupAsync(fetch, value, token);
-        var result = Result(fetch, value, response, token);
-        if (result.Status == ToolStatus.Completed)
-        {
-            _saved.Add(key, (result.OutputId!.Value, response.Receipt, response.Truncated));
-            foreach (var source in response.Receipt.Sources)
-                _links.Add(source.Url);
-        }
-        return result;
     }
 
     private static ToolResult Result(bool fetch, string value, WebReply reply, CancellationToken token)

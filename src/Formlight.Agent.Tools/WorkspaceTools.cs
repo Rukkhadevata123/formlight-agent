@@ -52,7 +52,7 @@ public static partial class WorkspaceTools
             {
                 var result = await session.ReadFileAsync(path, start, end, token);
                 return ForModel(result) with { Observation = new ToolObservation.Read(path, start, end, ResultHash(result)) };
-            }),
+            }, parallelReadOnly: true),
             new FindFilesTool(session),
             new SearchTextTool(session),
             .. reviewing || planning ? Array.Empty<IAgentTool>() : [new BashTool(session)],
@@ -97,9 +97,10 @@ public static partial class WorkspaceTools
     }
 
     /// <summary>Use the same validation for the offline reader and a real workspace.</summary>
-    public static IAgentTool ReadFile(Func<string, int, int?, CancellationToken, Task<ToolResult>> read)
+    public static IAgentTool ReadFile(Func<string, int, int?, CancellationToken, Task<ToolResult>> read,
+        bool parallelReadOnly = false)
     {
-        return new ReadFileTool(read);
+        return new ReadFileTool(read, parallelReadOnly);
     }
 
     private static ToolResult ForModel<T>(WorkspaceResult<T> result) where T : class
@@ -131,10 +132,12 @@ public static partial class WorkspaceTools
             throw new JsonException(error);
     }
 
-    private sealed class ReadFileTool(Func<string, int, int?, CancellationToken, Task<ToolResult>> read) : IAgentTool
+    private sealed class ReadFileTool(Func<string, int, int?, CancellationToken, Task<ToolResult>> read,
+        bool parallelReadOnly = false) : IAgentTool
     {
         public ToolDefinition Definition { get; } = new(
-            "read_file", "Read a relative path. Optional start_line and end_line are 1-based and inclusive.", ReadSchema);
+            "read_file", "Read a relative path. Optional start_line and end_line are 1-based and inclusive.",
+            ReadSchema, ParallelReadOnly: parallelReadOnly);
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {

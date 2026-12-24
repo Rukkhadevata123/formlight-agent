@@ -136,7 +136,8 @@ internal static class WorkbenchChecks
         Expect((await WorkspaceFiles.DiagnosticsAsync(checkout, turn.Target with { DirectoryId = "wrong" }, ".", extra, token)).Length == 0,
             "Wrong workspace resolved a diagnostic.");
         var tree = await WorkspaceFiles.BrowseAsync(checkout, "src space", token);
-        Expect(tree.Paths is [file], "On-demand directory listing failed.");
+        Expect(tree is { Directories: [], Files: [var listed], Truncated: false } && listed == file,
+            "On-demand directory listing failed.");
 
         File.WriteAllText(Path.Combine(root, file), after + "\n");
         var verify = new ResponseFixture(ToolStream("rebuild", "bash", args), Answer("Compilation succeeded."));
@@ -163,7 +164,9 @@ internal static class WorkbenchChecks
         var slowErrorCancelled = false;
         using var browser = new Formlight.Agent.Web.Components.Composition.SourceBrowserState(
             picking: false,
-            browse: (dir, _) => Task.FromResult(new FileMatches([dir == "." ? "a/first.cs" : $"{dir}/leaf.cs"], 0, false, false)),
+            browse: (dir, _) => Task.FromResult(dir == "."
+                ? new DirectoryListing(["a"], [], 0, false, false)
+                : new DirectoryListing([], [$"{dir}/leaf.cs"], 0, false, false)),
             discover: (name, _) => Task.FromResult(new FileMatches(name.Length == 0 ? [] : [$"src/{name}"], 0, false, false)),
             read: (path, ct) =>
             {
@@ -206,13 +209,18 @@ internal static class WorkbenchChecks
             browser.DirectFiles().SequenceEqual(["src/deep/leaf.cs"]),
             "Breadcrumbs or direct file extraction mismatch.");
 
-        // 2. Truncated 205-artifact browse surfaces truncation notice while named search still finds src/module/Entry.cs.
+        // 2. Single-level listing keeps src/ visible alongside 205 artifacts, while showing truncation on dense folders.
         using var files = new WorkspaceFixture();
         var root = files.First;
         Directory.CreateDirectory(Path.Combine(root, "artifacts"));
         Directory.CreateDirectory(Path.Combine(root, "src", "module"));
+        Directory.CreateDirectory(Path.Combine(root, ".hidden"));
+        Directory.CreateDirectory(Path.Combine(root, "bin"));
         for (var i = 0; i < 205; i++)
-            File.WriteAllText(Path.Combine(root, "artifacts", $"{i}.txt"), "data");
+        {
+            File.WriteAllText(Path.Combine(root, "artifacts", $"{i:D3}.txt"), "data");
+            File.WriteAllText(Path.Combine(root, $"root-artifact-{i:D3}.txt"), "data");
+        }
         File.WriteAllText(Path.Combine(root, "src", "module", "Entry.cs"), "class Entry {}\n");
         var options = await ConfigureLocalAsync(files, token);
         var checkout = options.Workspaces.Find("local")!;
@@ -222,11 +230,24 @@ internal static class WorkbenchChecks
             discover: (name, ct) => WorkspaceFiles.DiscoverAsync(checkout, name, ct),
             read: (path, ct) => WorkspaceFiles.ReadAsync(checkout, SourceReference.Parse(path), ct, showContext: true));
         await real.BrowseDirectoryAsync(".");
-        Expect(real.ShowTruncationNotice && real.Folders().Contains("artifacts", StringComparer.Ordinal),
-            "Truncated browse did not expose truncation notice.");
+        var rootFolders = real.Folders().ToArray();
+        Expect(real.ShowTruncationNotice &&
+            rootFolders.SequenceEqual(["artifacts", "src"]) &&
+            !rootFolders.Contains(".hidden", StringComparer.Ordinal) &&
+            !rootFolders.Contains("bin", StringComparer.Ordinal),
+            "Root single-level listing missed src alongside 205 files or leaked excluded folders.");
+        await real.BrowseDirectoryAsync("artifacts");
+        Expect(real.ShowTruncationNotice && real.DirectFiles().Count() == 200,
+            "Dense directory did not surface truncation notice.");
+        await real.BrowseDirectoryAsync("src");
+        Expect(!real.ShowTruncationNotice && real.Folders().SequenceEqual(["src/module"]),
+            "Drilling into src failed.");
+        await real.BrowseDirectoryAsync("src/module");
+        Expect(!real.ShowTruncationNotice && real.DirectFiles().SequenceEqual(["src/module/Entry.cs"]),
+            "Drilling into src/module failed.");
         await real.SearchAsync("Entry.cs", 0);
         Expect(real.Matches().Contains("src/module/Entry.cs", StringComparer.Ordinal),
-            "Named search failed to find Entry.cs under truncated browse.");
+            "Named search failed to find Entry.cs.");
     }
 
     private static async Task RejectAsync(Func<Task> action)

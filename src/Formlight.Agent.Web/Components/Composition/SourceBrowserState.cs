@@ -6,7 +6,7 @@ namespace Formlight.Agent.Web.Components.Composition;
 /// <summary>Coordinates browse, search and preview requests so stale reads or errors never overwrite current state.</summary>
 internal sealed class SourceBrowserState(
     bool picking,
-    Func<string, CancellationToken, Task<FileMatches>> browse,
+    Func<string, CancellationToken, Task<DirectoryListing>> browse,
     Func<string, CancellationToken, Task<FileMatches>> discover,
     Func<string, CancellationToken, Task<SourcePreview>> read) : IDisposable
 {
@@ -19,7 +19,7 @@ internal sealed class SourceBrowserState(
 
     internal string Directory { get; private set; } = ".";
     internal string Query { get; set; } = "";
-    internal FileMatches? Tree { get; private set; }
+    internal DirectoryListing? Tree { get; private set; }
     internal FileMatches? Files { get; private set; }
     internal SourcePreview? Preview { get; private set; }
     internal string? Error { get; private set; }
@@ -37,20 +37,12 @@ internal sealed class SourceBrowserState(
 
     internal IEnumerable<string> Folders()
     {
-        var prefix = Directory == "." ? "" : Directory + "/";
-        return (Tree?.Paths ?? [])
-            .Where(p => p.StartsWith(prefix, StringComparison.Ordinal) && p[prefix.Length..].Contains('/'))
-            .Select(p => prefix + p[prefix.Length..].Split('/', 2)[0])
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal);
+        return Tree?.Directories ?? [];
     }
 
     internal IEnumerable<string> DirectFiles()
     {
-        var prefix = Directory == "." ? "" : Directory + "/";
-        return (Tree?.Paths ?? [])
-            .Where(p => p.StartsWith(prefix, StringComparison.Ordinal) && !p[prefix.Length..].Contains('/'))
-            .Order(StringComparer.Ordinal);
+        return Tree?.Files ?? [];
     }
 
     internal IEnumerable<string> Matches()

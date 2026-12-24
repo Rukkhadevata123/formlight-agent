@@ -144,6 +144,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(ReliabilityChecks.CorrectOutputId),
         new(ReliabilityChecks.RejectedUsage),
         new(ReliabilityChecks.HistoryPages),
+        new(ReliabilityChecks.ParallelReadTools),
         new(ProgressChecks.RepeatedReads),
         new(DeadlineChecks.Deadlines),
         new(DeadlineChecks.ProviderTimeout),

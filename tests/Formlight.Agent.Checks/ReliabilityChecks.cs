@@ -351,4 +351,222 @@ internal static class ReliabilityChecks
             }
         }
     }
+
+    internal static async Task ParallelReadTools(CancellationToken token)
+    {
+        // 1. Concurrent read-only overlap, reverse completion order, exact CallId pairing and sibling failure isolation.
+        var inFlight = 0;
+        var maxConcurrent = 0;
+        var allThreeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parallelReader = WorkspaceTools.ReadFile(async (path, _, _, ct) =>
+        {
+            var active = Interlocked.Increment(ref inFlight);
+            while (true)
+            {
+                var seen = Volatile.Read(ref maxConcurrent);
+                if (active <= seen || Interlocked.CompareExchange(ref maxConcurrent, active, seen) == seen)
+                    break;
+            }
+            if (active == 3)
+                allThreeEntered.TrySetResult();
+            await allThreeEntered.Task.WaitAsync(ct);
+            try
+            {
+                if (path == "r1")
+                {
+                    await releaseFirst.Task.WaitAsync(ct);
+                    return new ToolResult(ToolStatus.Completed, "content-r1");
+                }
+                if (path == "r2")
+                {
+                    await releaseSecond.Task.WaitAsync(ct);
+                    releaseFirst.TrySetResult();
+                    return new ToolResult(ToolStatus.Failed, "missing-r2");
+                }
+                releaseSecond.TrySetResult();
+                return new ToolResult(ToolStatus.Completed, "content-r3");
+            }
+            finally
+            {
+                Interlocked.Decrement(ref inFlight);
+            }
+        }, parallelReadOnly: true);
+
+        ModelEvent[] threeReads =
+        [
+            .. Call("a", """{"path":"r1"}"""),
+            .. Call("b", """{"path":"r2"}"""),
+            .. Call("c", """{"path":"r3"}"""),
+            new ResponseCompleted()
+        ];
+        var orderModel = new RecordingModel(threeReads, [new TextDelta("Done."), new ResponseCompleted()]);
+        var orderTurn = await new AgentLoop(orderModel, [parallelReader]).RunAsync("Read three.", token);
+        Expect(maxConcurrent == 3 && orderTurn.Status == TurnStatus.Completed &&
+            orderTurn.Diagnostics!.Requests[0].Dispatched == 3 &&
+            orderTurn.Steps[0].Exchanges is
+            [
+            { Call.Id: "a", Result: { Status: ToolStatus.Completed, Content: "content-r1" } },
+            { Call.Id: "b", Result: { Status: ToolStatus.Failed, Content: "missing-r2" } },
+            { Call.Id: "c", Result: { Status: ToolStatus.Completed, Content: "content-r3" } }
+            ], $"Parallel reads lost concurrency, order or failure isolation (max={maxConcurrent}).");
+
+        // 2. Write barrier isolates before/after parallel waves ([read1, read2, write, read3, read4]).
+        var wave1Count = 0;
+        var wave1Ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wave2Count = 0;
+        var wave2Ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completedBeforeWrite = 0;
+        var writeFinished = 0;
+        var writeSawBefore = -1;
+        var afterSawWrite = true;
+        var barrierReader = WorkspaceTools.ReadFile(async (path, _, _, ct) =>
+        {
+            if (path is "w1a" or "w1b")
+            {
+                if (Interlocked.Increment(ref wave1Count) == 2)
+                    wave1Ready.TrySetResult();
+                await wave1Ready.Task.WaitAsync(ct);
+                Interlocked.Increment(ref completedBeforeWrite);
+                return new ToolResult(ToolStatus.Completed, path);
+            }
+            if (Volatile.Read(ref writeFinished) != 1)
+                afterSawWrite = false;
+            if (Interlocked.Increment(ref wave2Count) == 2)
+                wave2Ready.TrySetResult();
+            await wave2Ready.Task.WaitAsync(ct);
+            return new ToolResult(ToolStatus.Completed, path);
+        }, parallelReadOnly: true);
+        var barrierWriter = new BarrierWriteTool(() =>
+        {
+            writeSawBefore = Volatile.Read(ref completedBeforeWrite);
+            Interlocked.Exchange(ref writeFinished, 1);
+            return new ToolResult(ToolStatus.Completed, "written");
+        });
+        ModelEvent[] mixed =
+        [
+            .. Call("1", """{"path":"w1a"}"""),
+            .. Call("2", """{"path":"w1b"}"""),
+            .. Call("3", "{}", "write_barrier"),
+            .. Call("4", """{"path":"w2a"}"""),
+            .. Call("5", """{"path":"w2b"}"""),
+            new ResponseCompleted()
+        ];
+        var barrierModel = new RecordingModel(mixed, [new TextDelta("Ordered."), new ResponseCompleted()]);
+        var barrierTurn = await new AgentLoop(barrierModel, [barrierReader, barrierWriter]).RunAsync("Mixed.", token);
+        Expect(barrierTurn.Status == TurnStatus.Completed && writeSawBefore == 2 && afterSawWrite &&
+            barrierTurn.Steps[0].Exchanges.Select(e => e.Call.Id).SequenceEqual(["1", "2", "3", "4", "5"]) &&
+            barrierTurn.Steps[0].Exchanges.All(e => e.Result.Status == ToolStatus.Completed),
+            $"Write barrier violated (before={writeSawBefore}, afterSawWrite={afterSawWrite}).");
+
+        // 3. Wave concurrency cap (4) skips wave 2 when steered during wave 1, and cancels cleanly when stopped.
+        using (var steerFiles = new WorkspaceFixture())
+        {
+            var store = new ConversationStore(steerFiles.History);
+            var target = new WorkspaceBinding("sample", "main", "test", null, "local", "folder", "repo");
+            using var turn = store.Begin(target, "Five reads");
+            var waveEntered = 0;
+            var waveFull = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var steerReader = WorkspaceTools.ReadFile(async (path, _, _, ct) =>
+            {
+                if (Interlocked.Increment(ref waveEntered) == 4)
+                {
+                    Expect(turn.Steer(turn.Snapshot.TurnId, "Stop before wave 2."), "Steering failed during wave 1.");
+                    waveFull.TrySetResult();
+                }
+                await waveFull.Task.WaitAsync(ct);
+                return new ToolResult(ToolStatus.Completed, path);
+            }, parallelReadOnly: true);
+            ModelEvent[] five =
+            [
+                .. Call("p1", """{"path":"p1"}"""), .. Call("p2", """{"path":"p2"}"""),
+                .. Call("p3", """{"path":"p3"}"""), .. Call("p4", """{"path":"p4"}"""),
+                .. Call("p5", """{"path":"p5"}"""), new ResponseCompleted()
+            ];
+            var steerModel = new RecordingModel(five, [new TextDelta("Steered."), new ResponseCompleted()]);
+            var steerResult = await new AgentLoop(steerModel, [steerReader]).RunAsync(turn, token);
+            Expect(steerResult.Status == TurnStatus.Completed && steerResult.Evidence?.Skipped == 1 &&
+                steerResult.Steps[0].Exchanges.Take(4).All(e => e.Result.Status == ToolStatus.Completed) &&
+                steerResult.Steps[0].Exchanges[4].Result.Status == ToolStatus.Skipped,
+                "Steering during wave 1 did not skip wave 2.");
+        }
+
+        using (var stop = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            var entered = 0;
+            var allFour = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelReader = WorkspaceTools.ReadFile(async (_, _, _, ct) =>
+            {
+                if (Interlocked.Increment(ref entered) == 4)
+                    allFour.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return new ToolResult(ToolStatus.Completed, "never");
+            }, parallelReadOnly: true);
+            ModelEvent[] five =
+            [
+                .. Call("c1", """{"path":"c1"}"""), .. Call("c2", """{"path":"c2"}"""),
+                .. Call("c3", """{"path":"c3"}"""), .. Call("c4", """{"path":"c4"}"""),
+                .. Call("c5", """{"path":"c5"}"""), new ResponseCompleted()
+            ];
+            var cancelModel = new RecordingModel(five);
+            var pending = new AgentLoop(cancelModel, [cancelReader]).RunAsync("Cancel wave.", stop.Token);
+            var reached = await Task.WhenAny(allFour.Task, pending, Task.Delay(TimeSpan.FromSeconds(5), token));
+            Expect(reached == allFour.Task, "Parallel wave did not reach 4 concurrent reads.");
+            await stop.CancelAsync();
+            var cancelled = await pending;
+            Expect(cancelled.Status == TurnStatus.Cancelled &&
+                cancelled.Steps[0].Exchanges.Take(4).All(e => e.Result.Status == ToolStatus.Cancelled) &&
+                cancelled.Steps[0].Exchanges[4].Result.Status == ToolStatus.Skipped,
+                "Parallel wave cancellation did not report Cancelled for in-flight reads and Skipped for queued wave.");
+        }
+
+        // 4. Real WorkspaceTools.Create metadata and concurrent LocalWorkspaceSession read execution.
+        using var files = new WorkspaceFixture();
+        files.PrepareFiles();
+        File.WriteAllText(Path.Combine(files.First, "one.txt"), "ONE\n");
+        File.WriteAllText(Path.Combine(files.First, "two.txt"), "TWO\n");
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        var tools = WorkspaceTools.Create(session, includePatch: true, skills: (_, _, _) => Task.FromResult<SkillDocument?>(null));
+        var byName = tools.ToDictionary(t => t.Definition.Name);
+        foreach (var parallel in new[] { "read_file", "find_files", "search_text", "read_output", "read_skill" })
+            Expect(byName[parallel].Definition is { MayWrite: false, ParallelReadOnly: true }, $"{parallel} must be ParallelReadOnly.");
+        foreach (var serial in new[] { "bash", "apply_patch", "commit_patch" })
+            Expect(!byName[serial].Definition.ParallelReadOnly, $"{serial} must stay serial.");
+
+        ModelEvent[] realBatch =
+        [
+            .. Call("rf1", """{"path":"one.txt"}"""),
+            .. Call("rf2", """{"path":"two.txt"}"""),
+            .. Call("ff", """{"name":"two"}""", "find_files"),
+            .. Call("st", """{"query":"ONE"}""", "search_text"),
+            new ResponseCompleted()
+        ];
+        var realModel = new RecordingModel(realBatch, [new TextDelta("All read."), new ResponseCompleted()]);
+        var realTurn = await new AgentLoop(realModel, tools).RunAsync("Read real workspace.", token);
+        Expect(realTurn.Status == TurnStatus.Completed &&
+            realTurn.Steps[0].Exchanges.Select(e => e.Call.Id).SequenceEqual(["rf1", "rf2", "ff", "st"]) &&
+            realTurn.Steps[0].Exchanges.All(e => e.Result.Status == ToolStatus.Completed) &&
+            realTurn.Steps[0].Exchanges[0].Result.Content.Contains("ONE", StringComparison.Ordinal) &&
+            realTurn.Steps[0].Exchanges[1].Result.Content.Contains("TWO", StringComparison.Ordinal) &&
+            realTurn.Steps[0].Exchanges[2].Result.Content.Contains("two.txt", StringComparison.Ordinal) &&
+            realTurn.Steps[0].Exchanges[3].Result.Content.Contains("one.txt", StringComparison.Ordinal),
+            "Concurrent LocalWorkspaceSession reads failed or scrambled results.");
+    }
+
+    private sealed class BarrierWriteTool(Func<ToolResult> run) : IAgentTool
+    {
+        public ToolDefinition Definition { get; } = new("write_barrier", "Test serial write barrier.",
+            JsonElement.Parse("""{"type":"object","properties":{},"additionalProperties":false}"""), MayWrite: true);
+
+        public ToolOperation Prepare(ToolContext context, JsonElement arguments)
+        {
+            return (_, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(run());
+            };
+        }
+    }
 }

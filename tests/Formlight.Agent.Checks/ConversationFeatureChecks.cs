@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
@@ -535,6 +536,43 @@ internal static class ConversationFeatureChecks
             Expect(!unpinnedDoc.RootElement.GetProperty("pinned").GetBoolean(), "CLI unpin failed.");
         using var clearedDoc = JsonDocument.Parse(await Run(["rename", id, "--clear", .. settings]));
         Expect(clearedDoc.RootElement.GetProperty("title").ValueKind == JsonValueKind.Null, "CLI clear title failed.");
+
+        // Exercise the real Formlight.Agent.Cli executable entrypoint (Program.cs) for every offline subcommand.
+        var cliDll = typeof(AskCommand).Assembly.Location;
+        async Task<(int Code, string Out, string Err)> Exec(params string[] args)
+        {
+            var start = new ProcessStartInfo("dotnet")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            start.ArgumentList.Add(cliDll);
+            foreach (var arg in args)
+                start.ArgumentList.Add(arg);
+            var output = await Process.RunAndCaptureTextAsync(start, token);
+            return (output.ExitStatus.ExitCode, output.StandardOutput.Trim(), output.StandardError.Trim());
+        }
+        var procNote = await Run(["remember", id, "1", "conversation", "entry-note", .. settings]);
+        foreach (var (label, cliArgs) in new (string, string[])[]
+        {
+            ("memory", ["memory", id, procNote, "--disable", .. settings]),
+            ("rename", ["rename", id, "入口命名", .. settings]),
+            ("pin", ["pin", id, .. settings]),
+            ("archive", ["archive", id, .. settings]),
+            ("search", ["search", "🚀beta", "--conversation", id, .. settings]),
+            ("export", ["export", id, "--format", "jsonl", .. settings]),
+            ("restore", ["restore", id, .. settings]),
+            ("unpin", ["unpin", id, .. settings])
+        })
+        {
+            var (code, stdout, stderr) = await Exec(cliArgs);
+            Expect(code == 0 && stdout.Length > 0, $"CLI entrypoint failed for {label} (code={code}): {stderr}");
+        }
+        var (badCode, _, badErr) = await Exec("not-a-command");
+        Expect(badCode == 2 && badErr.Contains("Usage", StringComparison.Ordinal),
+            $"Unknown CLI command should exit 2 with Usage, got {badCode}: {badErr}");
     }
 
     internal static async Task ModelHistory(CancellationToken token)

@@ -45,7 +45,7 @@
         </nav>
         @if (_state.Query.Length == 0 && _state.ShowTruncationNotice)
         {
-            <p class="source-truncated" role="status">仅显示部分目录，可搜索文件或输入路径。</p>
+            <p class="source-truncated" role="status">仅显示当前目录的部分项目，可搜索文件或输入路径。</p>
         }
         <div class="source-browser @(_state.Preview is not null ? "has-preview" : null)">
             <div class="source-pane-list">
@@ -74,7 +74,7 @@
                         {
                             <small class="source-empty">当前目录没有可显示的文件。</small>
                         }
-                        <small class="source-footnote">隐藏、受保护与空目录不列出。</small>
+                        <small class="source-footnote">隐藏、受保护与常见构建目录不列出。</small>
                     </div>
                 }
                 else

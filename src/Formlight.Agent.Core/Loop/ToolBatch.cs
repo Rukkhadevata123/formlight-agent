@@ -62,14 +62,37 @@ internal sealed class ToolBatch
                 new(ToolStatus.Skipped, "Not executed: another call had invalid arguments.")))], []);
     }
 
+    private const int MaxParallelReads = 4;
+
+    private static bool CanParallelize(IAgentTool tool)
+    {
+        return !tool.Definition.MayWrite && tool.Definition.ParallelReadOnly;
+    }
+
     internal async Task<(AgentStep Step, ToolStatus? Stop)> ExecuteAsync(ModelRequest request, ModelResponse response,
         ConversationTurn? turn, TurnMeasurements measurements, Action<int, string?> progress, CancellationToken cancellationToken)
     {
         var activity = measurements.Activity;
         var step = new AgentStep(response.Text, Receipts, response.Completion!.Usage);
         ToolStatus? stop = null;
-        for (var i = 0; i < Operations.Count && !cancellationToken.IsCancellationRequested; i++)
+        for (var i = 0; i < Operations.Count && !cancellationToken.IsCancellationRequested;)
         {
+            if (CanParallelize(Operations[i].Tool))
+            {
+                var end = i + 1;
+                while (end < Operations.Count && end - i < MaxParallelReads && CanParallelize(Operations[end].Tool))
+                    end++;
+                if (end - i > 1)
+                {
+                    (step, stop, var dispatched) = await ExecuteParallelWaveAsync(
+                        request, step, i, end, turn, measurements, progress, cancellationToken);
+                    if (!dispatched || stop is not null)
+                        break;
+                    i = end;
+                    continue;
+                }
+            }
+
             var call = step.Exchanges[i].Call;
             var (tool, run) = Operations[i];
             var mayWrite = tool.Definition.MayWrite;
@@ -98,8 +121,65 @@ internal sealed class ToolBatch
                 stop = result.Status;
                 break;
             }
+            i++;
         }
         return (step, stop);
+    }
+
+    private async Task<(AgentStep Step, ToolStatus? Stop, bool Dispatched)> ExecuteParallelWaveAsync(
+        ModelRequest request, AgentStep step, int start, int end, ConversationTurn? turn,
+        TurnMeasurements measurements, Action<int, string?> progress, CancellationToken cancellationToken)
+    {
+        var activity = measurements.Activity;
+        var count = end - start;
+        if (turn is not null)
+        {
+            var exchanges = step.Exchanges.ToBuilder();
+            for (var k = start; k < end; k++)
+                exchanges[k] = new(exchanges[k].Call, new(ToolStatus.Uncertain, "Dispatch recorded without a confirmed result."));
+            if (!turn.TryDispatch(request.History.Add(step with { Exchanges = exchanges.MoveToImmutable() }), mayWrite: false))
+                return (step, null, false);
+            progress(request.Number, null);
+        }
+
+        for (var k = 0; k < count; k++)
+            measurements.Dispatch();
+        activity.Move(RequestPhase.Executing);
+
+        var tasks = new Task<ToolExchange>[count];
+        for (var offset = 0; offset < count; offset++)
+        {
+            var index = start + offset;
+            var call = step.Exchanges[index].Call;
+            var run = Operations[index].Run;
+            tasks[offset] = ExecuteReadAsync(run, call, cancellationToken);
+        }
+
+        var results = await Task.WhenAll(tasks);
+        if (cancellationToken.IsCancellationRequested)
+            activity.Move(RequestPhase.Cancelling);
+
+        ToolStatus? stop = null;
+        var updated = step.Exchanges.ToBuilder();
+        for (var offset = 0; offset < count; offset++)
+        {
+            var exchange = results[offset];
+            updated[start + offset] = exchange;
+            if (stop is null && exchange.Result.Status is ToolStatus.Uncertain or ToolStatus.Unavailable or ToolStatus.Cancelled)
+                stop = exchange.Result.Status;
+        }
+        step = step with { Exchanges = updated.MoveToImmutable() };
+        activity.Move(RequestPhase.Saving);
+        turn?.Checkpoint(request.History.Add(step));
+        progress(request.Number, null);
+        return (step, stop, true);
+    }
+
+    private static async Task<ToolExchange> ExecuteReadAsync(ToolOperation run, ToolCall call, CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var result = await InvokeAsync(run, call, mayWrite: false, cancellationToken);
+        return new(call, result) { DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds };
     }
 
     private static async Task<ToolResult> InvokeAsync(ToolOperation run, ToolCall call, bool mayWrite, CancellationToken token)

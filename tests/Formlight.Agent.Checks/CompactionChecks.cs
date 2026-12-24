@@ -180,6 +180,112 @@ internal static class CompactionChecks
         Expect(saved.SequenceEqual(File.ReadAllBytes(path)), "History projection modified the original receipt.");
     }
 
+    internal static async Task HistoricalTurnReceiptBudget(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+
+        var log = new System.Text.StringBuilder("VERIFIED-HEAD\n");
+        for (var line = 0; line < 130; line++)
+            log.Append("head ").Append(line).Append(" preamble_").Append(line % 97).Append(" status=ok value=").Append(line * 13).AppendLine();
+        var offsets = new int[8];
+        for (var page = 0; page < offsets.Length; page++)
+        {
+            offsets[page] = log.Length;
+            log.Append("PAGE-").Append(page).AppendLine("-MARKER");
+            for (var line = 0; line < 130; line++)
+                log.Append("row ").Append(page).Append('-').Append(line).Append(" unit_").Append((page * 131 + line) % 97).Append(" status=ok value=").Append(page * 1000 + line * 17).AppendLine();
+        }
+        for (var line = 0; line < 130; line++)
+            log.Append("tail ").Append(line).Append(" epilogue_").Append(line % 97).Append(" status=ok value=").Append(line * 19).AppendLine();
+        log.AppendLine("VERIFIED-TAIL");
+        File.WriteAllText(Path.Combine(files.First, "paged.log"), log.ToString());
+        File.WriteAllText(Path.Combine(files.First, "small-a.txt"), "SMALL-A-CONTENT\n");
+        File.WriteAllText(Path.Combine(files.First, "small-b.txt"), "SMALL-B-CONTENT\n");
+
+        var store = new ConversationStore(files.History);
+        var call = 0;
+        var outputId = Guid.Empty;
+        var transport = new ResponseFixture
+        {
+            Respond = body => call++ switch
+            {
+                0 => ToolStream("run-log", "bash", """{"command":"cat paged.log","verify":true}"""),
+                1 => PageReads(body),
+                2 => Answer("Paged through build log."),
+                3 => Answer("Continued."),
+                4 => Answer("Compacted."),
+                5 => SmallReads(),
+                6 => Answer("Read both small files."),
+                7 => Answer("Small compacted."),
+                _ => throw new InvalidOperationException($"Unexpected request {call}.")
+            }
+        };
+
+        string PageReads(JsonElement body)
+        {
+            outputId = JsonElement.Parse(LastOutput(body.GetProperty("input"))).GetProperty("callId").GetGuid();
+            var pages = offsets.Select((offset, i) => Function($"p{i}", "read_output",
+                JsonSerializer.Serialize(new { output_id = outputId, field = "stdout", offset, length = 7000 }))).ToArray();
+            return string.Concat(pages.Select((item, i) => Start(i, $"p{i}", "read_output") + Finish(i, item))) + Completed(pages);
+        }
+
+        static string SmallReads()
+        {
+            var r1 = Function("s1", "read_file", """{"path":"small-a.txt"}""");
+            var r2 = Function("s2", "read_file", """{"path":"small-b.txt"}""");
+            return Start(0, "s1", "read_file") + Finish(0, r1) + Start(1, "s2", "read_file") + Finish(1, r2) + Completed(r1, r2);
+        }
+        using var http = new HttpClient(transport);
+        var loop = new AgentLoop(Client(http, 128000), WorkspaceTools.Create(session), 6);
+
+        Guid heavyId;
+        using (var seed = store.Begin(session.Target, "Inspect paged.log."))
+        {
+            heavyId = seed.Snapshot.ConversationId;
+            var seeded = await loop.RunAsync(seed, token);
+            Expect(seeded.Status == TurnStatus.Completed && seeded.Steps[1].Exchanges.Length == 8,
+                $"Heavy seed failed: {seeded.Error}");
+        }
+        foreach (var prompt in new[] { "Continue.", "/compact Keep verified evidence" })
+        {
+            using var next = store.Begin(session.Target, prompt, resume: heavyId);
+            var result = await loop.RunAsync(next, token);
+            Expect(result.Status == TurnStatus.Completed, $"Follow-up failed: {result.Error}");
+            var historyPart = result.Diagnostics!.Requests.Single().Input!.Parts.Single(p => p.Source == InputSource.History);
+            var wire = transport.Requests[^1].GetProperty("input").GetRawText();
+            Expect(historyPart.Tokens <= 7000 &&
+                wire.Contains("VERIFIED-HEAD", StringComparison.Ordinal) &&
+                wire.Contains("PAGE-7-MARKER", StringComparison.Ordinal) &&
+                !wire.Contains("PAGE-0-MARKER", StringComparison.Ordinal) &&
+                !historyPart.Note!.Contains("9/9", StringComparison.Ordinal),
+                $"Single turn with 9 receipts was not bounded ({historyPart.Tokens} tokens, note={historyPart.Note}).");
+            if (prompt.StartsWith("/compact", StringComparison.Ordinal))
+                Expect(result.Steps.Single().Compaction is { HistoryShortened: true }, "Compaction missed shortened flag.");
+        }
+
+        // Contrast: a turn with two small receipts stays well within the per-turn cap and keeps every receipt.
+        Guid lightId;
+        using (var light = store.Begin(session.Target, "Read both small files."))
+        {
+            lightId = light.Snapshot.ConversationId;
+            Expect((await loop.RunAsync(light, token)).Status == TurnStatus.Completed, "Light seed failed.");
+        }
+        using (var lightCompact = store.Begin(session.Target, "/compact Keep small files", resume: lightId))
+        {
+            var result = await loop.RunAsync(lightCompact, token);
+            var historyPart = result.Diagnostics!.Requests.Single().Input!.Parts.Single(p => p.Source == InputSource.History);
+            var wire = transport.Requests[^1].GetProperty("input").GetRawText();
+            Expect(result.Status == TurnStatus.Completed &&
+                wire.Contains("SMALL-A-CONTENT", StringComparison.Ordinal) &&
+                wire.Contains("SMALL-B-CONTENT", StringComparison.Ordinal) &&
+                historyPart.Note!.Contains("2/2", StringComparison.Ordinal) &&
+                result.Steps.Single().Compaction is { HistoryShortened: false },
+                $"Small turn receipts were unexpectedly trimmed ({historyPart.Note}).");
+        }
+    }
+
     internal static async Task RebuildEvidence(CancellationToken token)
     {
         using var files = new WorkspaceFixture();

@@ -1,5 +1,12 @@
+using System.Text;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Models;
+
+if (Console.IsOutputRedirected || Console.IsErrorRedirected)
+{
+    try { Console.OutputEncoding = new UTF8Encoding(false); }
+    catch (IOException) { }
+}
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += OnCancel;

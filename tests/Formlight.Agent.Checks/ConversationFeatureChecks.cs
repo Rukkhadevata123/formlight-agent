@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using Formlight.Agent.Cli;
 using Formlight.Agent.Core;
@@ -559,6 +560,8 @@ internal static class ConversationFeatureChecks
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
@@ -578,6 +581,7 @@ internal static class ConversationFeatureChecks
             ("pin", ["pin", id, .. settings]),
             ("archive", ["archive", id, .. settings]),
             ("search", ["search", "🚀beta", "--conversation", id, .. settings]),
+            ("export-md", ["export", id, "--format", "markdown", .. settings]),
             ("export", ["export", id, "--format", "jsonl", .. settings]),
             ("restore", ["restore", id, .. settings]),
             ("unpin", ["unpin", id, .. settings])
@@ -585,7 +589,18 @@ internal static class ConversationFeatureChecks
         {
             var (code, stdout, stderr) = await Exec(cliArgs);
             Expect(code == 0 && stdout.Length > 0, $"CLI entrypoint failed for {label} (code={code}): {stderr}");
+            if (label == "export-md")
+            {
+                Expect(stdout.Contains("# 入口命名", StringComparison.Ordinal) &&
+                    stdout.Contains("🚀beta", StringComparison.Ordinal) &&
+                    !stdout.Contains("??", StringComparison.Ordinal),
+                    $"Redirected CLI stdout corrupted UTF-8 markdown: {stdout[..Math.Min(160, stdout.Length)]}");
+            }
         }
+        var (btwBadCode, _, btwBadErr) = await Exec(["ask", .. settings, "--record", "/btw 编码检查"]);
+        Expect(btwBadCode == 1 && btwBadErr.Contains("单独发送 /btw", StringComparison.Ordinal) &&
+            !btwBadErr.Contains("??", StringComparison.Ordinal),
+            $"Redirected CLI stderr corrupted UTF-8 error (code={btwBadCode}): {btwBadErr}");
         var (badCode, _, badErr) = await Exec("not-a-command");
         Expect(badCode == 2 && badErr.Contains("Usage", StringComparison.Ordinal),
             $"Unknown CLI command should exit 2 with Usage, got {badCode}: {badErr}");

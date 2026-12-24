@@ -185,6 +185,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(CompactionChecks.Automatic),
         new(CompactionChecks.RebuildEvidence),
         new(CompactionChecks.HistoricalLogBudget),
+        new(CompactionChecks.HistoricalTurnReceiptBudget),
         new(CompactionChecks.Interruptions),
         new(CompactionChecks.Overflow),
         new(CompactionChecks.RetainedBatch)

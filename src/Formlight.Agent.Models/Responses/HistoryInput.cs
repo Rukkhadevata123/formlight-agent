@@ -12,6 +12,7 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
 
         """;
     private const string Omission = "\n[history shortened]\n";
+    private const int TurnReceiptTokens = 6144;
 
     internal static HistoryInput? Select(ConversationContext context, RequestPrepared input, bool compact, CancellationToken token)
     {
@@ -61,10 +62,12 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
                 shortened.Add(turn.Sequence);
             remaining -= size;
             var kept = new string?[turn.Receipts.Length];
+            // Keep one page-heavy turn from monopolizing recurring history or compaction input.
+            var turnTools = Math.Min(tools, TurnReceiptTokens);
             // Prefer verification and failures, then recent lookups. Emit in original order.
             foreach (var (index, receipt) in turn.Receipts.Index().Reverse().OrderByDescending(p => p.Item.Priority))
             {
-                var room = Math.Min(remaining, tools);
+                var room = Math.Min(remaining, turnTools);
                 if (room < 32)
                     break;
                 var cost = InputTokenEstimate.CountText(receipt.Text, room, token);
@@ -73,6 +76,7 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
                 kept[index] = receipt.Text;
                 remaining -= cost;
                 tools -= cost;
+                turnTools -= cost;
                 pairs++;
                 if (receipt.Shortened)
                     shortenedReceipts++;

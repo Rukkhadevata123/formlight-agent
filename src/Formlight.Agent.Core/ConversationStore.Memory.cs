@@ -120,7 +120,8 @@ public sealed partial class ConversationStore
                         throw new InvalidDataException("记忆与来源轮次不一致。");
                     }
                 }
-                relevant.AddRange(matches);
+                var metadata = ReadMetadata(id);
+                relevant.AddRange(matches.Where(m => !metadata.Excluded(m.Source.Sequence)));
             }
             catch (DirectoryNotFoundException) { } // A concurrent deletion withdrew this source.
             catch (Exception error) when (error is JsonException or IOException or InvalidDataException or UnauthorizedAccessException)

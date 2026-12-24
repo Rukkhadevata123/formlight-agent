@@ -102,7 +102,7 @@ public sealed class AskCommand(HttpClient modelHttp)
                 }
                 var watch = Stopwatch.GetTimestamp();
                 var result = await SideQuestion.AskAsync(providers, modelHttp, settings, aside,
-                    previous is null ? [] : home.Store.Recent(previous.ConversationId), input.Effort, token);
+                    previous is null ? [] : home.Store.AsideHistory(previous.ConversationId, home.Store.Recent(previous.ConversationId)), input.Effort, token);
                 Report(result, Stopwatch.GetElapsedTime(watch), error);
                 ReportCosts(error, "Aside", CostSummary.Include(result));
                 return WriteAnswer(result, output);

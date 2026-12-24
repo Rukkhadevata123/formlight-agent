@@ -430,6 +430,8 @@ pre { padding: 1rem; border-radius: 10px; background: var(--rail); overflow: aut
 .facts, .progress { margin-top: 12px; color: var(--quiet); font-size: 12px; flex-wrap: wrap; gap: 6px; }
 .facts { margin-left: -5px; }
 .facts button { min-width: 26px; height: 26px; }
+.facts button.history-choice { padding: 3px 7px; font-size: 12px; gap: 4px; }
+.facts button.history-choice:not([data-choice="Auto"]) { color: var(--accent); background: var(--blush); }
 .facts .icon { width: 15px; }
 .turn [role=alert] { border-radius: 4px 9px 9px 4px; padding: 12px 15px; border-left: 3px solid var(--hot); background: var(--blush); }
 details > summary { list-style: none; cursor: pointer; }

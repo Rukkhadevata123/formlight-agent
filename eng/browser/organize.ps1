@@ -34,6 +34,16 @@ $null = Invoke-BrowserCommand $a Page.navigate @{url=$mainUrl}
 $null = Invoke-BrowserCommand $b Page.navigate @{url=$mainUrl}
 Wait-PageState $a "location.href==='$mainUrl' && document.querySelectorAll('.turn').length===12"
 Wait-PageState $b "location.href==='$mainUrl' && document.querySelectorAll('.turn').length===12"
+# Context selection is separate from sidebar pinning.
+foreach ($choice in 'PinAnswer','Exclude','Auto') {
+    $null = Invoke-Page $a "document.querySelector('article:last-child button.history-choice').click()"
+    Wait-PageState $a "!!document.querySelector('.history-choice:popover-open')"
+    $null = Invoke-Page $a "document.querySelector('.history-choice:popover-open [data-value=$choice]').click()"
+    foreach ($tab in $a,$b) {
+        Wait-PageState $tab "document.querySelector('article:last-child button.history-choice')?.dataset.choice==='$choice'"
+    }
+}
+'PASS context pins, exclusions and reset synchronize across tabs'
 $null = Invoke-Page $a "document.querySelector('.thread[aria-current=page] ~ .thread-more').click()"
 $null = Invoke-Page $b "document.querySelector('.thread[aria-current=page] ~ .thread-more').click()"
 Wait-PageState $a "!!document.querySelector('.thread-manage-panel [name=thread-title]')"

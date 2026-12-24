@@ -81,6 +81,9 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
         var first = context.LastTurn - selected.Count + 1;
         var range = first == context.LastTurn ? $"第 {first} 轮" : $"第 {first}–{context.LastTurn} 轮";
         var note = $"{range} · 工具回执 {pairs}/{total}";
+        var excluded = context.Turns.Take(selected.Count).Where(t => t.Excluded).Select(t => t.Sequence).ToArray();
+        if (excluded.Length > 0)
+            note += $" · 已排除第 {string.Join("、", excluded)} 轮";
         if (shortenedFacts)
             note += " · 执行事实已缩短";
         if (shortened.Count > 0)
@@ -91,7 +94,7 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
             note += " · 含更早轮次摘要";
         if (coveredFrom > 1)
             note += " · 更早历史已省略";
-        var partial = shortenedFacts || shortened.Count > 0 || pairs < total;
+        var partial = excluded.Length > 0 || shortenedFacts || shortened.Count > 0 || pairs < total;
         return new(Header + (first > 1 || partial ? Omission : "") + string.Concat(selected) + facts, note, coveredFrom, partial);
 
         int Count(string text)

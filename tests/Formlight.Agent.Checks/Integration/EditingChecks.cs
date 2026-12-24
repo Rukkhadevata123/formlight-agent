@@ -376,7 +376,7 @@ internal static class EditingChecks
             fixture.Requests[2].GetProperty("input").GetRawText().Split("*** Begin Patch").Length == 2,
             "The final summary should include the submitted patch only once.");
         Expect(fixture.Requests[0].GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
-            .SequenceEqual([.. WorkspaceFixture.AskTools, "apply_patch", "commit_patch"]) &&
+            .SequenceEqual([.. WorkspaceFixture.AskTools, "apply_patch", "commit_patch", .. WorkspaceFixture.HistoryTools]) &&
             trace.Contains("change=", StringComparison.Ordinal) && trace.Contains("exit=7", StringComparison.Ordinal) &&
             summary.Contains("contextTruncated", StringComparison.Ordinal) && summary.Contains("[redacted]", StringComparison.Ordinal) &&
             summary.Contains("exitCode", StringComparison.Ordinal) && summary.Length < 10000,
@@ -410,7 +410,7 @@ internal static class EditingChecks
         Expect(await Run(["ask", .. select, "--resume", id, "What happened?"]) == 0, $"Resume failed: {error}");
         var request = fixture.Requests[4];
         Expect(request.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
-            .SequenceEqual(WorkspaceFixture.AskTools) &&
+            .SequenceEqual([.. WorkspaceFixture.AskTools, .. WorkspaceFixture.HistoryTools]) &&
             request.GetProperty("input")[0].GetRawText().Contains("Updated Sample.cs", StringComparison.Ordinal) &&
             request.GetProperty("input")[0].GetRawText().Contains("tail-marker", StringComparison.Ordinal) &&
             !request.GetProperty("input")[0].GetRawText().Contains("preview_id", StringComparison.Ordinal) &&

@@ -55,6 +55,9 @@ public sealed record ContextCheckpoint(int FirstTurn, int ThroughTurn, int Throu
 /// <summary>Bounded candidates, newest turn first. Only the adapter knows the remaining input budget.</summary>
 public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableArray<HistoryTurn> Turns, string RecentExchange)
 {
+    /// <summary>Selected historical prose, even outside the recent window.</summary>
+    public ImmutableArray<(int Sequence, string Text)> Pins { get; private init; } = [];
+
     private FactSet State { get; init; } = FactSet.Empty;
 
     /// <summary>Bounded facts for the retained history.</summary>
@@ -76,13 +79,30 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
         return text is "继续" || text.Equals("continue", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static ConversationContext Build(IEnumerator<TurnRecord> newestFirst, HarnessPolicy policy)
+    internal static ConversationContext Build(IEnumerator<TurnRecord> newestFirst, HarnessPolicy policy,
+        ConversationMetadata metadata, Func<int, TurnRecord> read)
     {
         // Bound admission even for many tiny messages or very large tool captures. Never hold past
         // TurnRecords (recordings, full logs, Git panels) for the lifetime of the new turn.
         const int turnLimit = 32;
         var remaining = 1024 * 1024;
         var last = newestFirst.Current.Sequence;
+        var pins = ImmutableArray.CreateBuilder<(int, string)>();
+        foreach (var (number, choice) in metadata.Selection.OrderBy(p => p.Key))
+        {
+            if (choice == HistoryChoice.Exclude)
+                continue;
+            var saved = read(number);
+            var text = choice switch
+            {
+                HistoryChoice.PinQuestion => $"User: {saved.Prompt}",
+                HistoryChoice.PinAnswer => $"Answer: {saved.Answer}",
+                _ => $"User: {saved.Prompt}\nAnswer: {saved.Answer}"
+            };
+            var handles = saved.Result.Steps.SelectMany(s => s.Exchanges)
+                .Select(x => x.Result.OutputId).OfType<Guid>().ToArray();
+            pins.Add((number, HistoryTurn.WithoutHandles(text, handles)));
+        }
         var exchange = "";
         var first = last;
         var facts = FactSet.Empty;
@@ -90,23 +110,32 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
         do
         {
             var turn = newestFirst.Current;
-            var checkpoint = turn.Result.Steps.LastOrDefault(s => s.Compaction is not null);
+            if (metadata.Excluded(turn.Sequence))
+            {
+                first = turn.Sequence;
+                turns.Add(new(turn.Sequence, $"Turn {turn.Sequence} excluded by user.\n", [], 0, false) { Excluded = true });
+                if (turn.NeedsReview)
+                    facts = facts with { Uncertain = true };
+                continue;
+            }
+            var checkpoint = turn.Sequence <= metadata.IgnoreSummariesThrough ? null :
+                turn.Result.Steps.LastOrDefault(s => s.Compaction is not null);
             var outputs = new Dictionary<Guid, ToolCall>();
             foreach (var (call, result) in turn.Result.Steps.SelectMany(step => step.Exchanges))
             {
                 if (result.OutputId is { } id)
                     outputs[id] = call;
             }
-            if (turn.Sequence == last)
+            if (turn.Sequence == last && !metadata.StaleSummary(turn))
                 exchange = HistoryTurn.WithoutHandles(LastExchange(turn, policy.RecentExchangeChars), outputs.Keys);
-            turns.Add(HistoryTurn.From(turn, checkpoint, outputs, policy.RecentExchangeChars, ref remaining));
+            turns.Add(HistoryTurn.From(turn, checkpoint, outputs, policy.RecentExchangeChars, ref remaining, metadata.Selection.GetValueOrDefault(turn.Sequence)));
             first = checkpoint?.Compaction?.FirstTurn ?? turn.Sequence;
-            facts = facts.Prepend(DescribeFacts(turn, policy.FactChars, outputs.Keys), policy.FactChars);
+            facts = facts.Prepend(DescribeFacts(turn, policy.FactChars, outputs.Keys, checkpoint?.Compaction), policy.FactChars);
             if (checkpoint is not null)
                 break;
         } while (turns.Count < turnLimit && remaining >= 512 && newestFirst.MoveNext());
 
-        return new(first, last, turns.ToImmutable(), exchange) { State = facts };
+        return new(first, last, turns.ToImmutable(), exchange) { State = facts, Pins = pins.ToImmutable() };
     }
 
     private static string LastExchange(TurnRecord turn, int limit)
@@ -119,10 +148,9 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
         return text.Length > limit ? "" : text;
     }
 
-    private static FactSet DescribeFacts(TurnRecord turn, int limit, ICollection<Guid> handles)
+    private static FactSet DescribeFacts(TurnRecord turn, int limit, ICollection<Guid> handles, ContextCheckpoint? prior)
     {
         var result = turn.Result;
-        var prior = result.Steps.LastOrDefault(s => s.Compaction is not null)?.Compaction;
         var facts = prior?.Split() ?? FactSet.Empty;
         var details = new StringBuilder(facts.Details);
         var correction = facts.Correction;

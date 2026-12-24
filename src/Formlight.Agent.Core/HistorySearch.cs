@@ -35,6 +35,30 @@ public sealed record HistorySegmentKey(
 /// <summary>Boundary and scope filter shared by Web history search and model history retrieval.</summary>
 public sealed record HistorySearchScope
 {
+    // Separate model access from the user's local browser. Never accept scope fields from tool arguments.
+    internal Guid? ActiveTurn { get; init; }
+
+    /// <summary>Only previous, verified evidence from the current physical workspace.</summary>
+    public static HistorySearchScope ForModel(TurnRecord current)
+    {
+        return new()
+        {
+            ActiveTurn = current.TurnId,
+            Host = current.Target.Host,
+            DirectoryId = current.Target.DirectoryId,
+            ConversationId = string.IsNullOrEmpty(current.Target.DirectoryId) ? current.ConversationId : null,
+            Kinds = [HistorySnippetKind.Prompt, HistorySnippetKind.Answer, HistorySnippetKind.Instruction,
+                HistorySnippetKind.ToolResult, HistorySnippetKind.FilePath]
+        };
+    }
+
+    internal bool Permits(TurnRecord turn, ConversationMetadata metadata)
+    {
+        return ActiveTurn is null ||
+            (turn.TurnId != ActiveTurn && !metadata.Excluded(turn.Sequence) && !metadata.StaleSummary(turn) &&
+             turn.Result.Status == TurnStatus.Completed && !turn.NeedsReview);
+    }
+
     /// <summary>Restrict results to a single conversation.</summary>
     public Guid? ConversationId { get; init; }
 

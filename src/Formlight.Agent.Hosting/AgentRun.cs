@@ -75,6 +75,8 @@ public sealed class AgentRun : IDisposable
             token.ThrowIfCancellationRequested();
             var jobs = review is null ? bindJobs?.Invoke(turn.Snapshot, provider.Redact) : null;
             var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null);
+            if (review is null && !compact)
+                tools = [.. tools, .. new HistoryTools(home.Store, turn.Snapshot, provider.Redact).Create()];
             if (web is not null)
                 tools = [.. tools, .. web.Create()];
             var loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, request.Provider.Timeouts, record: request.Record)

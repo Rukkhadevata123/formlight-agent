@@ -323,6 +323,89 @@ internal static class ConversationFeatureChecks
         Expect(clearedDoc.RootElement.GetProperty("title").ValueKind == JsonValueKind.Null, "CLI clear title failed.");
     }
 
+    internal static async Task ModelHistory(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        files.PrepareFiles();
+        var options = await ConfigureAsync(files.Settings, token, "--root", files.First, "--workspace", "other", files.Second);
+        var choice = options.Providers.Choices().Single();
+        var store = options.Home.Store;
+        var step = 0;
+        var transport = new ResponseFixture
+        {
+            Respond = body => step++ switch
+            {
+                0 => Answer("needle FOREIGN"),
+                1 => Answer("needle SOURCE " + new string('x', 300) + " END-EVIDENCE"),
+                2 => Answer("needle WITHDRAWN"),
+                3 => Answer("needle OLD-SUMMARY"),
+                4 => ToolStream("find", "search_history", """{"query":"needle"}"""),
+                5 => ReadHit(body),
+                6 => Answer("Recovered."),
+                7 => Answer("New checkpoint"),
+                8 => Answer("Done."),
+                _ => throw new InvalidOperationException("Unexpected request.")
+            }
+        };
+
+        static string ReadHit(JsonElement body)
+        {
+            var output = LastOutput(body.GetProperty("input"));
+            var hit = JsonElement.Parse(output).GetProperty("hits").EnumerateArray().Single();
+            Expect(hit.GetProperty("excerpt").GetString()!.Contains("SOURCE", StringComparison.Ordinal),
+                "Wrong hit returned from model history.");
+            return ToolStream("read", "read_history", JsonSerializer.Serialize(new { id = hit.GetProperty("id") }));
+        }
+
+        await using var desk = Open(options, transport, token);
+        async Task<TurnRecord> Send(string prompt, TurnRecord? last = null, string project = "local")
+        {
+            var id = await desk.StartAsync(new(prompt, project, choice, false, last?.ConversationId, last?.TurnId, false));
+            await FinishedAsync(desk, id, token);
+            var turn = store.Recent(id).First();
+            Expect(turn.Answer is not null, $"History turn failed: {turn.Result.Error}");
+            return turn;
+        }
+
+        var other = await Send("Elsewhere", project: "other");
+        var prior = await Send("Prior evidence");
+        var hidden = await Send("HIDDEN-QUESTION");
+        var compact = await Send("/compact", hidden);
+        var thread = desk.Threads().Single(t => t.Id == hidden.ConversationId);
+        var updated = desk.SelectHistory(thread, hidden.Location, HistoryChoice.Exclude);
+        Reject(() => desk.SelectHistory(thread, hidden.Location, HistoryChoice.Auto));
+        var scope = HistorySearchScope.ForModel(compact);
+        Reject(() => store.ReadHistorySegment(new(other.Location, HistorySnippetKind.Answer), scope: scope));
+        Reject(() => store.ReadHistorySegment(new(hidden.Location, HistorySnippetKind.Answer), scope: scope));
+        var remote = HistorySearchScope.ForModel(compact with { Target = compact.Target with { DirectoryId = null } });
+        Expect(remote.ConversationId == hidden.ConversationId && store.SearchHistory(new("needle", remote)).Hits.IsEmpty,
+            "Remote retrieval widened to other conversations.");
+        var recovered = await Send("PINNED-QUESTION", compact);
+        Expect(transport.Requests[6].GetRawText().Contains("END-EVIDENCE", StringComparison.Ordinal),
+            "Read did not recover the full excerpt source.");
+        desk.SelectHistory(desk.Threads().Single(t => t.Id == updated.Id), recovered.Location, HistoryChoice.PinQuestion);
+        var next = await Send("/compact", recovered);
+        await Send("Continue.", next);
+        foreach (var request in transport.Requests.Skip(4))
+        {
+            var wire = request.GetRawText();
+            Expect(!wire.Contains("FOREIGN", StringComparison.Ordinal) && !wire.Contains("WITHDRAWN", StringComparison.Ordinal)
+                && !wire.Contains("HIDDEN-QUESTION", StringComparison.Ordinal) && !wire.Contains("OLD-SUMMARY", StringComparison.Ordinal),
+                "A removed turn, stale summary or foreign conversation crossed the transport.");
+            Expect(wire.Contains("PINNED-QUESTION", StringComparison.Ordinal), "Lost pinned text across compaction.");
+        }
+        Expect(store.At(hidden.ConversationId, 1).Prompt == hidden.Prompt &&
+            store.SearchHistory(new("WITHDRAWN")).Hits.Length > 0, "Model exclusion deleted the user's local history.");
+        var fork = store.Fork(next.Location);
+        var forkScope = HistorySearchScope.ForModel(fork) with { ConversationId = fork.ConversationId };
+        Expect(store.SearchHistory(new("needle", forkScope)).Hits.IsEmpty, "Fork revived a hidden turn or stale checkpoint.");
+        Expect(!store.AsideHistory(hidden.ConversationId, store.Recent(hidden.ConversationId))
+            .Any(t => t.Location == hidden.Location || t.Location == compact.Location), "Excluded text entered /btw.");
+        var old = new HistorySegmentKey(prior.Location, HistorySnippetKind.Answer);
+        store.SelectHistory(prior.Location, 0, HistoryChoice.Exclude);
+        Reject(() => store.ReadHistorySegment(old, scope: scope));
+    }
+
     internal static async Task ManageAndSearch(CancellationToken token)
     {
         using var files = new WorkspaceFixture();

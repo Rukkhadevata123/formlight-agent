@@ -191,6 +191,22 @@ public partial class Home
         _quoteRequest = preset;
     }
 
+    private void SelectHistory((TurnLocation Source, HistoryChoice Choice) selection)
+    {
+        if (_thread is null)
+            return;
+        try
+        {
+            Desk.SelectHistory(_thread, selection.Source, selection.Choice);
+            _error = null;
+        }
+        catch (InvalidDataException error) { _error = error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _error = "无法更新上下文选择，请检查历史目录。";
+        }
+    }
+
     private void RestoreCurrent()
     {
         if (_thread is not { Archived: true } current)

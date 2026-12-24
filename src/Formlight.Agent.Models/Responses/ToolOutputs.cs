@@ -117,7 +117,7 @@ internal sealed class ToolOutputs
         var body = _bodies[index];
         var (call, result) = body.Exchange;
         if (body.Root is not { } root || root["data"] is not JsonObject data)
-            return (body.Text, null);
+            return (body.Text, result.RetrievalNote);
 
         List<string> notes = [];
         if (result.CompactContent is not null)

@@ -31,6 +31,8 @@ public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, s
 
     /// <summary>Optimistic concurrency version for thread-meta mutations.</summary>
     public int MetadataVersion { get; init; }
+    internal System.Collections.Immutable.ImmutableDictionary<int, HistoryChoice> Selection { get; init; } =
+        [];
 }
 
 /// <summary>Cross-page navigation destination from search hits or previews.</summary>

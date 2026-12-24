@@ -110,7 +110,7 @@ internal static class GuidanceChecks
         Expect(service.Requests.Skip(1).All(r => InputWithoutBudget(r).Take(prefix.Length).SequenceEqual(prefix)),
             "Guidance or task prefix changed after a skill read.");
         Expect(initial.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
-            .SequenceEqual([.. WorkspaceFixture.AskTools, "read_skill"]) &&
+            .SequenceEqual([.. WorkspaceFixture.AskTools, "read_skill", .. WorkspaceFixture.HistoryTools]) &&
             initial.GetProperty("input")[1].GetProperty("role").ValueEquals("user") &&
             !initial.GetProperty("instructions").GetString()!.Contains("first-ninja", StringComparison.Ordinal) &&
             initial.GetProperty("model").ValueEquals("test-choice"), "Project text changed provider, grants or system instructions.");

@@ -12,11 +12,14 @@ public sealed record HistoryReceipt(string Text, bool Priority);
 public sealed partial record HistoryTurn(int Sequence, string Message, ImmutableArray<HistoryReceipt> Receipts,
     int Omitted, bool Shortened)
 {
+    /// <summary>Keep the original sequence visible without reintroducing excluded text.</summary>
+    public bool Excluded { get; init; }
+
     /// <summary>A reserved answer can end with the remaining work and its next location.</summary>
     public bool KeepEnding { get; init; }
 
     internal static HistoryTurn From(TurnRecord turn, AgentStep? checkpoint, Dictionary<Guid, ToolCall> outputs,
-        int exchangeLimit, ref int remaining)
+        int exchangeLimit, ref int remaining, HistoryChoice choice)
     {
         var steps = turn.Result.Steps;
         var text = new StringBuilder($"Turn {turn.Sequence} {turn.Result.Status} at {turn.StartedAt:O}\n");
@@ -30,9 +33,9 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
             if (boundary.RecentExchange.Length <= exchangeLimit)
                 text.Append(boundary.RecentExchange);
         }
-        if (ContextCheckpoint.Focus(turn.Prompt) is null)
+        if (choice is not (HistoryChoice.PinQuestion or HistoryChoice.PinBoth) && ContextCheckpoint.Focus(turn.Prompt) is null)
             text.Append("User: ").AppendLine(turn.Prompt);
-        if (turn.Answer is { } answer && steps.LastOrDefault()?.Compaction is null)
+        if (choice is not (HistoryChoice.PinAnswer or HistoryChoice.PinBoth) && turn.Answer is { } answer && steps.LastOrDefault()?.Compaction is null)
             text.Append("Answer: ").AppendLine(answer);
         if (turn.Result.Partial is { Text.Length: > 0 } draft)
             text.Append("Incomplete draft, verify before continuing: ").AppendLine(draft.Text);
@@ -53,7 +56,7 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
             for (var j = exchanges.Length - 1; j >= 0; --j)
             {
                 var (call, result) = exchanges[j];
-                if (call.Name is "apply_patch" or "commit_patch" or "read_skill" || result.SkillSource is not null)
+                if (call.Name is "apply_patch" or "commit_patch" or "read_skill" or "search_history" or "read_history" || result.SkillSource is not null)
                     continue;
                 if (remaining < 512)
                 {

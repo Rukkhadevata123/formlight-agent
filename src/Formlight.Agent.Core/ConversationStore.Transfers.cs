@@ -169,12 +169,14 @@ public sealed partial class ConversationStore
         if (latest is null || latest.NeedsReview || selected.Location != through || selected.Answer is null || selected.NeedsReview)
             throw new InvalidDataException("请先核实原对话的操作，再从已完成的轮次创建分支。");
 
+        var metadata = ReadMetadata(through.ConversationId);
         var id = Guid.NewGuid();
         var temp = Path.Combine(_root, $".fork-{id:N}");
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(temp);
         else
             Directory.CreateDirectory(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var excluded = ImmutableDictionary.CreateBuilder<int, HistoryChoice>();
         var previews = new HashSet<Guid>();
         TurnRecord? last = null;
         try
@@ -182,9 +184,17 @@ public sealed partial class ConversationStore
             for (var number = 1; number <= through.Sequence; number++)
             {
                 var source = number == through.Sequence ? selected : At(through.ConversationId, number);
+                if (metadata.Excluded(number) || metadata.StaleSummary(source))
+                    excluded[number] = HistoryChoice.Exclude;
                 var copy = Copy(source);
                 Save(FileFor(temp, number), copy, replace: false);
                 last = copy;
+            }
+            // Branches contain only prose, so a copied summary no longer has a checkpoint marker.
+            if (excluded.Count > 0)
+            {
+                var selection = ConversationMetadata.Empty with { Version = 1, Selection = excluded.ToImmutable() };
+                Save(Path.Combine(temp, MetadataFile), selection, replace: false);
             }
             Directory.Move(temp, PathFor(id));
             return last!;
@@ -193,6 +203,7 @@ public sealed partial class ConversationStore
         {
             for (var number = last?.Sequence ?? 0; number > 0; number--)
                 Discard(() => File.Delete(FileFor(temp, number)));
+            Discard(() => File.Delete(Path.Combine(temp, MetadataFile)));
             Discard(() => Directory.Delete(temp));
             throw;
         }

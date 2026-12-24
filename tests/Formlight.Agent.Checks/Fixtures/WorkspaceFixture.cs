@@ -7,6 +7,7 @@ namespace Formlight.Agent.Checks.Fixtures;
 // Use identical files in independent roots for the in-process and server adapters.
 internal sealed class WorkspaceFixture : IDisposable
 {
+    internal static readonly string[] HistoryTools = ["search_history", "read_history"];
     internal static readonly string[] AskTools = ["read_file", "find_files", "search_text", "bash", "read_output"];
 
     private readonly DirectoryInfo _home = Directory.CreateTempSubdirectory("formlight-agent-");

@@ -124,6 +124,9 @@ public sealed partial class ConversationStore
                         }
                     }
 
+                    if (!MatchesScope(turn.Target, candidate.Metadata, scope) || !scope.Permits(turn, candidate.Metadata))
+                        continue;
+
                     foreach (var segment in EnumerateTurnSegments(turn, scope))
                     {
                         if (!TryBuildHit(segment.Key, segment.Text, term, query.ExcerptLength,
@@ -184,10 +187,13 @@ public sealed partial class ConversationStore
 
         if (turn.Location != origin)
             throw new InvalidDataException("来源轮次标识不一致，无法读取原文。");
-        if (scope is not null && !MatchesScope(turn.Target, metadata, scope))
+        if (!IncludesKind(scope, key.Kind) || scope is not null &&
+            (!MatchesScope(turn.Target, metadata, scope) || !scope.Permits(turn, metadata)))
+        {
             throw new InvalidDataException("目标对话不在当前允许的检索范围内。");
+        }
 
-        var title = metadata.Title ?? DerivePromptTitle(turn);
+        var title = scope?.ActiveTurn is null ? metadata.Title ?? DerivePromptTitle(turn) : "";
         IndexedSegment? resolved = null;
         if (key.Kind == HistorySnippetKind.Title)
         {
@@ -196,7 +202,7 @@ public sealed partial class ConversationStore
         }
         else
         {
-            foreach (var segment in EnumerateTurnSegments(turn, scope: null))
+            foreach (var segment in EnumerateTurnSegments(turn, scope))
             {
                 if (segment.Key == key)
                 {
@@ -214,7 +220,7 @@ public sealed partial class ConversationStore
             throw new InvalidDataException("读取起始偏移超出范围或位于字符代理对中间。");
 
         var end = maxLength is { } budget
-            ? Utf16Text.PrefixEnd(text, Math.Min(text.Length, start + budget))
+            ? Utf16Text.PrefixEnd(text, start + Math.Min(text.Length - start, budget))
             : text.Length;
         if (end < start)
             end = start;
@@ -257,7 +263,7 @@ public sealed partial class ConversationStore
                 var metadata = ReadMetadata(id);
                 if (!MatchesScope(latest.Target, metadata, scope))
                     continue;
-                var displayTitle = metadata.Title ?? DerivePromptTitle(latest);
+                var displayTitle = scope.ActiveTurn is null ? metadata.Title ?? DerivePromptTitle(latest) : "";
                 candidates.Add(new(id, path, latest, metadata, displayTitle));
             }
             catch (IOException error) when (error is DirectoryNotFoundException or FileNotFoundException)
@@ -345,6 +351,9 @@ public sealed partial class ConversationStore
         var receipts = ToolReceiptText.EnumerateReceipts(turn);
         foreach (var receipt in receipts)
         {
+            // Never recursively index prior retrievals or promote saved skill/web bodies to model history.
+            if (scope?.ActiveTurn is not null && receipt.ToolName is not ("read_file" or "find_files" or "search_text" or "bash" or "commit_patch"))
+                continue;
             if (includeToolPaths)
             {
                 for (var p = 0; p < receipt.Paths.Length; p++)

@@ -1,6 +1,24 @@
+using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Formlight.Agent.Core;
+
+/// <summary>Automatic selection for one saved exchange.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<HistoryChoice>))]
+public enum HistoryChoice
+{
+    /// <summary>Use normal window selection.</summary>
+    Auto,
+    /// <summary>Include the prompt.</summary>
+    PinQuestion,
+    /// <summary>Include the final answer.</summary>
+    PinAnswer,
+    /// <summary>Include the question and answer.</summary>
+    PinBoth,
+    /// <summary>Omit this turn from automatic inputs.</summary>
+    Exclude
+}
 
 /// <summary>User-managed display title and organization flags, stored separately from turn prompts.</summary>
 public sealed record ConversationMetadata(
@@ -11,6 +29,21 @@ public sealed record ConversationMetadata(
     DateTimeOffset? ArchivedAt,
     int Version)
 {
+    /// <summary>Non-default choices by turn number.</summary>
+    public ImmutableDictionary<int, HistoryChoice> Selection { get; init; } = [];
+    /// <summary>Skip checkpoints through this turn after changing exclusions.</summary>
+    public int IgnoreSummariesThrough { get; init; }
+    /// <summary>Test whether a saved exchange is hidden from the model.</summary>
+    public bool Excluded(int sequence)
+    {
+        return Selection.GetValueOrDefault(sequence) == HistoryChoice.Exclude;
+    }
+
+    internal bool StaleSummary(TurnRecord turn)
+    {
+        return turn.Sequence <= IgnoreSummariesThrough && turn.Result.Steps.LastOrDefault()?.Compaction is not null;
+    }
+
     /// <summary>Maximum UTF-16 length for a custom display title.</summary>
     public const int TitleLimit = 120;
 
@@ -53,11 +86,45 @@ public sealed partial class ConversationStore
         catch (JsonException e) { throw new InvalidDataException("无法解析对话元数据，已保留原文件。", e); }
 
         var validTitle = metadata.Title is null || IsValidTitle(metadata.Title);
-        var validFlags = metadata.Version >= 1 &&
+        var validFlags = metadata.Version >= 1 && metadata.IgnoreSummariesThrough >= 0 &&
+            metadata.Selection is not null && metadata.Selection.All(p => p.Key > 0 && Enum.IsDefined(p.Value)) &&
             metadata.Pinned == metadata.PinnedAt.HasValue &&
             metadata.Archived == metadata.ArchivedAt.HasValue;
         return validTitle && validFlags
             ? metadata : throw new InvalidDataException("对话元数据记录无效。");
+    }
+
+    /// <summary>Change automatic inclusion without rewriting evidence or old summaries.</summary>
+    public ConversationMetadata SelectHistory(TurnLocation source, int version, HistoryChoice choice)
+    {
+        return UpdateMetadata(source.ConversationId, version, current =>
+        {
+            var turn = At(source.ConversationId, source.Sequence);
+            if (turn.Location != source || !Enum.IsDefined(choice))
+                throw new InvalidDataException("轮次已变化，请刷新。");
+            if (choice is HistoryChoice.PinQuestion or HistoryChoice.PinAnswer or HistoryChoice.PinBoth &&
+                (turn.Answer is null || turn.NeedsReview || ContextCheckpoint.Focus(turn.Prompt) is not null))
+            {
+                throw new InvalidDataException("只能固定已完成且已核实的问答。");
+            }
+
+            var choices = choice == HistoryChoice.Auto
+                ? current.Selection.Remove(source.Sequence) : current.Selection.SetItem(source.Sequence, choice);
+            return choices.Values.Count(v => v != HistoryChoice.Exclude) > 8
+                ? throw new InvalidDataException("每个对话最多固定 8 轮。") : current with
+                {
+                    Selection = choices,
+                    IgnoreSummariesThrough = current.Excluded(source.Sequence) != (choice == HistoryChoice.Exclude)
+                    ? Recent(source.ConversationId).First().Sequence : current.IgnoreSummariesThrough
+                };
+        });
+    }
+
+    /// <summary>Filter the bounded history used for temporary questions.</summary>
+    public IEnumerable<TurnRecord> AsideHistory(Guid id, IEnumerable<TurnRecord> recent)
+    {
+        var metadata = ReadMetadata(id);
+        return recent.Where(t => !metadata.Excluded(t.Sequence) && !metadata.StaleSummary(t));
     }
 
     /// <summary>Set or clear the display title under optimistic concurrency and the conversation lease.</summary>

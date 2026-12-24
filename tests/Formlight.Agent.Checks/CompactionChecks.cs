@@ -90,6 +90,7 @@ internal static class CompactionChecks
             var store = new ConversationStore(files.History);
             var id = await Seed(store, answer: string.Concat(Enumerable.Repeat(" a", 1600)));
             await Seed(store, id, string.Concat(Enumerable.Repeat(" b", 1600)));
+            store.SelectHistory(store.At(id, 1).Location, 0, HistoryChoice.PinQuestion);
             using var turn = store.Begin(Target, "Continue with the parser.", resume: id);
             var service = new ResponseFixture(Answer("Short checkpoint."), Answer("Done."))
             {
@@ -103,6 +104,8 @@ internal static class CompactionChecks
             using var http = new HttpClient(service);
             var result = await new AgentLoop(Client(http, limit), [new RecordingReader()], 4).RunAsync(turn);
             Expect(result.Status == TurnStatus.Completed, $"Automatic: {result.Error}");
+            Expect(service.Requests.All(r => r.GetProperty("input").GetRawText().Contains("Pinned turn 1", StringComparison.Ordinal)),
+                "Pinned prompt was dropped on compaction or restart.");
             if (limit == 16000)
             {
                 Expect(service.Requests.Count == 1 && !IsCheckpoint(service.Requests[0]),

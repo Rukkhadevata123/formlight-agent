@@ -4,6 +4,8 @@
 
 ## 本机工作区
 
+普通 `ask` 和 `edit` 允许模型按需[检索历史](usage.md#选择后续上下文与查找旧依据)。同一个设置目录下，CLI 沿用 Web 保存的上下文选择。通过 MiniMcp 无法核对物理目录时，模型只能检索当前对话。
+
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- providers
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --provider sample --root /path/to/project "哪个测试覆盖发布冲突？请给出路径、行号和断言。"

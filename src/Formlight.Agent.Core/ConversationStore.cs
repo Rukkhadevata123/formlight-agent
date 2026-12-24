@@ -219,7 +219,8 @@ public sealed partial class ConversationStore(string directory)
                 throw new InvalidDataException("Unexpected or stale reviewed turn ID.");
 
             policy ??= HarnessPolicy.Default;
-            var context = last is null ? ConversationContext.Empty : ConversationContext.Build(recent, policy);
+            var context = last is null ? ConversationContext.Empty : ConversationContext.Build(
+                recent, policy, ReadMetadata(id), number => At(id, number));
             var entry = new TurnRecord(id, Guid.NewGuid(), (last?.Sequence ?? 0) + 1, DateTimeOffset.UtcNow,
                 target, prompt, editing, reviewedTurn, [], new(TurnStatus.Interrupted, 0, [], "No final result recorded."),
                 model, reasoningEffort)

@@ -136,7 +136,8 @@ internal sealed class AgentDesk : IAsyncDisposable
             if (previous is not null)
             {
                 metadata = new(previous.CustomTitle, previous.Pinned, previous.PinnedAt,
-                    previous.Archived, previous.ArchivedAt, previous.MetadataVersion);
+                    previous.Archived, previous.ArchivedAt, previous.MetadataVersion)
+                { Selection = previous.Selection };
             }
             else
             {
@@ -163,6 +164,7 @@ internal sealed class AgentDesk : IAsyncDisposable
             PinnedAt = metadata.PinnedAt,
             Archived = metadata.Archived,
             ArchivedAt = metadata.ArchivedAt,
+            Selection = metadata.Selection,
             MetadataVersion = metadata.Version
         };
     }
@@ -245,6 +247,12 @@ internal sealed class AgentDesk : IAsyncDisposable
         return UpdateMetadata(expected, () => _store.Rename(expected.Id, expected.MetadataVersion, title));
     }
 
+    internal ConversationSummary SelectHistory(ConversationSummary expected, TurnLocation source, HistoryChoice choice)
+    {
+        return source.ConversationId != expected.Id ? throw new InvalidDataException("对话已切换。")
+            : UpdateMetadata(expected, () => _store.SelectHistory(source, expected.MetadataVersion, choice));
+    }
+
     internal ConversationSummary SetPinned(ConversationSummary expected, bool pinned)
     {
         return UpdateMetadata(expected, () => _store.SetPinned(expected.Id, expected.MetadataVersion, pinned));
@@ -277,6 +285,7 @@ internal sealed class AgentDesk : IAsyncDisposable
                     PinnedAt = metadata.PinnedAt,
                     Archived = metadata.Archived,
                     ArchivedAt = metadata.ArchivedAt,
+                    Selection = metadata.Selection,
                     MetadataVersion = metadata.Version,
                     Error = null,
                     Revision = current.Summary.Revision + 1
@@ -375,7 +384,8 @@ internal sealed class AgentDesk : IAsyncDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, cancellation);
         var history = conversation is { } id ? Read(id, 3) : [];
         return history.LastOrDefault()?.TurnId == expected && conversation.HasValue == expected.HasValue
-            ? await SideQuestion.AskAsync(Providers, _http, choice, question, history.Reverse(), effort, linked.Token)
+            ? await SideQuestion.AskAsync(Providers, _http, choice, question,
+                conversation is { } source ? _store.AsideHistory(source, history.Reverse()) : [], effort, linked.Token)
             : throw new InvalidDataException("对话已更新，请核对临时问题。");
     }
 

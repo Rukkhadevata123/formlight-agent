@@ -131,7 +131,9 @@ public sealed class ResponsesModelClient : IModelClient
         token.ThrowIfCancellationRequested();
         var input = PrepareInput(request, token);
         yield return input.Measurement ?? throw new InvalidDataException(
-            $"Estimated input exceeds {_maxInputTokens} tokens. Cannot fit required context and receipts. Shorten the request or tool output.");
+            request.Context.Pins.IsEmpty
+                ? $"Estimated input exceeds {_maxInputTokens} tokens. Cannot fit required context and receipts. Shorten the request or tool output."
+                : $"固定消息与必要上下文超出 {_maxInputTokens} token 输入预算，请取消部分固定或缩短问题。");
         var checkpoint = input.Measurement.Compaction is not null;
         yield return new RequestSending();
         await using var stream = await _client.CreateResponseStreamingAsync(input.Options, token);

@@ -191,6 +191,13 @@
                 else if (evidence.AnswerOnly == AnswerReason.User) { <span>· 按要求收尾</span> }
                 else if (evidence.AnswerOnly == AnswerReason.Budget) { <span>· 末次请求用于总结</span> }
             }
+            @if (!Locked)
+            {
+                <ChoiceMenu Css="history-choice" Label="后续上下文" Selected="@Choice.ToString()"
+                            Caption="@Choices.First(c => c.Value == Choice.ToString()).Text"
+                            Items="@(Record.Answer is not null && !Record.NeedsReview && ContextCheckpoint.Focus(Record.Prompt) is null ? Choices : Basic)"
+                            Changed="value => SelectHistory.InvokeAsync((Record.Location, Enum.Parse<HistoryChoice>(value)))" />
+            }
             @if (Latest && Record.Inherited is null && !Record.NeedsReview && !Details.UnsentSuccessor &&
                 ContextCheckpoint.Focus(Record.Prompt) is null && (Record.Review is not null ||
                 Record.Result.Status != TurnStatus.Completed || Record.Result.Evidence?.AnswerOnly is not null))
@@ -236,6 +243,22 @@
 }
 
 @code {
+    [Parameter] public HistoryChoice Choice { get; set; }
+    [Parameter] public EventCallback<(TurnLocation Source, HistoryChoice Choice)> SelectHistory { get; set; }
+    private static readonly ChoiceMenu.Choice[] Basic =
+    [
+        new(nameof(HistoryChoice.Auto), "上下文", "自动选择近期问答和证据"),
+        new(nameof(HistoryChoice.Exclude), "排除本轮", "不再自动带入问答和工具结果，保留原文")
+    ];
+    private static readonly ChoiceMenu.Choice[] Choices =
+    [
+        Basic[0],
+        new(nameof(HistoryChoice.PinQuestion), "固定问题"),
+        new(nameof(HistoryChoice.PinAnswer), "固定回答"),
+        new(nameof(HistoryChoice.PinBoth), "固定问答", "固定内容计入后续输入预算"),
+        Basic[1]
+    ];
+
     [Parameter] public bool Locked { get; set; }
     [Parameter] public bool Latest { get; set; }
     [Parameter] public EventCallback<TurnRecord> Continue { get; set; }

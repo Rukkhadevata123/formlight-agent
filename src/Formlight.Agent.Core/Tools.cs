@@ -52,6 +52,10 @@ public sealed record ToolResult(ToolStatus Status, string Content)
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? OutputId { get; init; }
 
+    /// <summary>Host-generated provenance for a historical lookup in the measured request.</summary>
+    [JsonIgnore]
+    public string? RetrievalNote { get; init; }
+
     /// <summary>Typed observations used only during this turn. The serialized receipt remains authoritative.</summary>
     [JsonIgnore]
     public ToolObservation? Observation { get; init; }

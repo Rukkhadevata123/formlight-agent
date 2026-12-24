@@ -39,7 +39,7 @@ internal static class ResponsesChecks
             !trace.Contains("dummy-fixture", StringComparison.Ordinal), $"CLI answer or usage lost: {trace}");
         var first = fixture.Requests[0];
         var tools = first.GetProperty("tools").EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!);
-        Expect(first.GetProperty("model").GetString() == "test-choice" && tools.Keys.SequenceEqual(WorkspaceFixture.AskTools) &&
+        Expect(first.GetProperty("model").GetString() == "test-choice" && tools.Keys.SequenceEqual([.. WorkspaceFixture.AskTools, .. WorkspaceFixture.HistoryTools]) &&
             tools["bash"].GetProperty("parameters").GetProperty("required")[0].ValueEquals("command") &&
             tools["search_text"].GetProperty("parameters").GetProperty("required")[0].ValueEquals("query") &&
             first.GetProperty("input").GetRawText().Contains("guide.txt:1", StringComparison.Ordinal),

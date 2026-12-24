@@ -33,24 +33,38 @@
     </div>
     @if (Record.Plan is { Status: not PlanStatus.Cleared } plan && (Record.Planning || Record.Editing || Latest))
     {
-        <details class="task-plan" open="@(Active is not null || Latest)">
-            <summary>任务清单 · @(plan.Status == PlanStatus.Active && Active is null ? "待重新确认" : plan.Status.ToString()) · @plan.Steps.Count(s => s.Status == PlanStepStatus.Completed)/@plan.Steps.Length （模型报告）</summary>
-            <p>@plan.Goal</p>
-            <p>验收条件：@plan.Acceptance</p>
-            <ol>
+        var completed = plan.Steps.Count(s => s.Status == PlanStepStatus.Completed);
+        var total = plan.Steps.Length;
+        <details class="task-plan" data-status="@plan.Status" open="@(Active is not null || Latest)">
+            <summary>
+                <span class="plan-title">任务清单</span>
+                <span class="plan-badge plan-@plan.Status.ToString().ToLowerInvariant()">@PlanStatusText(plan.Status, Active is not null)</span>
+                <span class="plan-count">@completed/@total 步</span>
+                <small>模型报告</small>
+            </summary>
+            @if (total > 0)
+            {
+                <progress class="plan-progress" value="@completed" max="@total" aria-label="计划步骤进度"></progress>
+            }
+            <p class="plan-goal">@plan.Goal</p>
+            <p class="plan-acceptance"><strong>验收条件</strong>：@plan.Acceptance</p>
+            <ol class="plan-steps">
                 @foreach (var step in plan.Steps)
                 {
-                    <li @key="step.Id"><strong>@step.Status</strong> · @step.Description
-                        @if (step.Note is { } note) { <small> · @note</small> }
+                    <li @key="step.Id" class="plan-step step-@step.Status.ToString().ToLowerInvariant()">
+                        <span class="step-badge">@StepSymbol(step.Status) @StepStatusText(step.Status)</span>
+                        <span class="step-desc">@step.Description@if (step.Note is { } note) { <small> · @note</small> }</span>
                     </li>
                 }
             </ol>
-            <small>剩余目标预算：@plan.RemainingRequests 次请求。@plan.Stop</small>
-            @if (Record.Result.Evidence is { } planEvidence)
-            {
-                <small>本轮实际证据：@planEvidence.Commits 次补丁写入，@planEvidence.Passed 项验证通过，@planEvidence.Failed 项失败，@planEvidence.Pending 项待验证。</small>
-            }
-            else { <small>当前没有已确认的验证证据。</small> }
+            <div class="plan-meta">
+                <small>剩余目标预算：@plan.RemainingRequests 次请求。@plan.Stop</small>
+                @if (Record.Result.Evidence is { } planEvidence)
+                {
+                    <small>本轮实际证据：@planEvidence.Commits 次补丁写入，@planEvidence.Passed 项验证通过，@planEvidence.Failed 项失败，@planEvidence.Pending 项待验证。</small>
+                }
+                else { <small>当前没有已确认的验证证据。</small> }
+            </div>
         </details>
     }
     @if (!Record.Questions.IsEmpty && Active is null && !Latest)
@@ -309,6 +323,32 @@
 
     [Parameter, EditorRequired] public TurnDetails Details { get; set; } = default!;
     private TurnRecord Record => Details.Record;
+
+    private static string PlanStatusText(PlanStatus status, bool active) => status switch
+    {
+        PlanStatus.Draft => "草案",
+        PlanStatus.Active => active ? "执行中" : "待重新确认",
+        PlanStatus.Paused => "已暂停",
+        PlanStatus.Cleared => "已清除",
+        _ => status.ToString()
+    };
+
+    private static string StepStatusText(PlanStepStatus status) => status switch
+    {
+        PlanStepStatus.Pending => "待执行",
+        PlanStepStatus.InProgress => "进行中",
+        PlanStepStatus.Completed => "已完成",
+        PlanStepStatus.Blocked => "受阻",
+        _ => status.ToString()
+    };
+
+    private static string StepSymbol(PlanStepStatus status) => status switch
+    {
+        PlanStepStatus.Completed => "✓",
+        PlanStepStatus.InProgress => "◐",
+        PlanStepStatus.Blocked => "!",
+        _ => "○"
+    };
     private static string Coverage(ContextCheckpoint checkpoint)
     {
         List<string> ranges = [];

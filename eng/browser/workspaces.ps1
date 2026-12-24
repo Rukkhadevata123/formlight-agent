@@ -95,11 +95,14 @@ Wait-PageState $a "!!document.querySelector('.welcome')"
 $null = Invoke-Page $a "document.querySelector('.modes button:last-child').click()"
 Wait-PageState $a "document.querySelector('.modes button:last-child').getAttribute('aria-pressed')==='true'"
 Send-Prompt $a 'ui-patch 修改入口说明并检查结果'
-Wait-PageState $a "document.querySelectorAll('.tool-group .tool').length===2 && !!document.querySelector('.facts') && !!document.querySelector('.writes')"
+Wait-PageState $a "document.querySelectorAll('.tool-group .tool').length===2 && !!document.querySelector('.facts') && !!document.querySelector('.inspector-tab[data-tab=changes] small')"
 Wait-PageState $a "document.querySelector('[data-call=verify][open]')?.innerText.includes('exit 17') && document.querySelector('.output pre.danger')?.textContent.includes('check wording')"
 Wait-PageState $a "document.querySelector('[data-call=verify] strong')?.textContent.includes('验证') && document.querySelector('.facts')?.innerText.includes('验证通过 0/1') && document.querySelector('.facts .danger')?.textContent.includes('失败 1')"
 Wait-PageState $a "document.querySelector('.context-info progress')?.max===272000"
-Wait-PageState $a "document.querySelectorAll('.writes .file-row').length===1 && document.querySelector('.writes .patch-count').textContent==='+1−1' && document.querySelector('.usage')?.innerText.includes('115')"
+$null = Invoke-Page $a "document.querySelector('.inspector-tab[data-tab=usage]').click()"
+Wait-PageState $a "document.querySelector('.usage')?.innerText.includes('115')"
+$null = Invoke-Page $a "document.querySelector('.inspector-tab[data-tab=changes]').click()"
+Wait-PageState $a "document.querySelectorAll('.writes .file-row').length===1 && document.querySelector('.writes .patch-count').textContent==='+1−1'"
 if ((Get-Content -Raw -LiteralPath (Join-Path $root 'guide.txt')).Trim() -ne 'Start at Program.cs.') { throw 'Guide did not change' }
 Save-View $a 'edit'
 $null = Invoke-Page $a "document.querySelector('.toggle-details').click();document.querySelector('.rail .desktop').click()"
@@ -111,11 +114,15 @@ $null = Invoke-Page $a "document.querySelector('.writes .file-row').click()"
 Wait-PageState $a "!!document.querySelector('[data-call=commit][open] .show-diff') && !document.querySelector('[data-call=commit] .diff') && document.querySelector('[data-call=commit]').innerText.includes('与预演一致')"
 Wait-PageState $a "document.querySelector('[data-call=commit] .diff-coverage')?.innerText.includes('执行端版本核对通过') && document.querySelector('[data-call=commit] .diff-coverage')?.innerText.includes('提交前已发给模型 · 完整差异')"
 $null = Invoke-Page $a "document.querySelector('.show-diff').click()"
-Wait-PageState $a "!!document.querySelector('[data-call=commit][open] .diff .added') && !!document.querySelector('[data-call=commit] .diff .removed') && !document.querySelector('[data-call=preview]').open"
+Wait-PageState $a "!!document.querySelector('[data-call=commit][open] .diff .added') && !!document.querySelector('[data-call=commit] .diff .removed') && !document.querySelector('[data-call=preview]').open && !!document.querySelector('[data-call=commit] .patch-source-jump')"
 Save-View $a 'diff'
+$null = Invoke-Page $a "document.querySelector('[data-call=commit] .patch-source-jump').click()"
+Wait-PageState $a "!!document.querySelector('.source-panel.docked') && document.querySelector('.source-lines')?.innerText.includes('Start at Program.cs.')"
+$null = Invoke-Page $a "document.querySelector('.source-panel header button').click()"
+Wait-PageState $a "!document.querySelector('.source-panel')"
 $null = Invoke-BrowserCommand $b Page.navigate @{url=(Invoke-Page $a 'location.href')}
 $null = Invoke-BrowserCommand $b Page.bringToFront
-Wait-PageState $b "!!document.querySelector('.writes')"
+Wait-PageState $b "!!document.querySelector('.inspector-tab[data-tab=changes] small')"
 $null = Invoke-Page $b "document.querySelector('.open-details').click()"
 Wait-PageState $b "!!document.querySelector('.inspecting') && document.querySelector('.inspector').getBoundingClientRect().right <= innerWidth+1 && document.documentElement.scrollWidth <= innerWidth"
 Save-View $b 'inspector-mobile'

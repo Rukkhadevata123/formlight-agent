@@ -27,14 +27,15 @@ $null = Invoke-Page $a "document.querySelector('.preview-command').click()"
 Wait-PageState $a "document.querySelector('.command-preview pre')?.textContent==='personalization-browser Explain personalization-src/my file.cs'"
 $null = Invoke-Page $a "document.querySelector('.use-command').click()"
 Wait-PageState $a "document.querySelector('textarea').value==='personalization-browser Explain personalization-src/my file.cs' && !document.querySelector('.command-preview') && !document.querySelector('.facts')"
+$null = Invoke-Page $a "document.querySelector('.turn-options').click()"
+Wait-PageState $a "!!document.querySelector('#turn-options-menu:popover-open')"
 $null = Invoke-Page $a @'
-document.querySelector('.personalization').open=true;
 for (const [selector,value] of [['.rule-paths','personalization-src/my file.cs'],['.manual-skills','browser-skill']]) {
     const field=document.querySelector(selector);field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
 }
 '@
-Wait-PageState $a "document.querySelector('.personalization').innerText.includes('role:ordinary')"
+Wait-PageState $a "document.querySelector('.personalization').innerText.includes('role:ordinary') && document.querySelector('.turn-options')?.dataset.active==='true'"
 Save-View $a 'personalization'
-$null = Invoke-Page $a "document.querySelector('.send').click()"
+$null = Invoke-Page $a "document.querySelector('#turn-options-menu')?.hidePopover();document.querySelector('.send').click()"
 Wait-PageState $a "!!document.querySelector('.facts') && document.body.innerText.includes('已核对个性化规则')"
 'PASS role setting, local command preview, scoped rule and manual skill delivery'

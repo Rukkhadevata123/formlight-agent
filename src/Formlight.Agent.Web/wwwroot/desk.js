@@ -88,10 +88,12 @@ document.addEventListener('click', event => {
 
 function placeMenu(menu) {
     const anchor = menu.previousElementSibling.getBoundingClientRect();
-    const width = Math.min(innerWidth - 24, menu.classList.contains('model-picker') ? 314 : 246);
+    const isOptions = menu.classList.contains('options-popover');
+    const width = Math.min(innerWidth - 24, isOptions ? 344 : menu.classList.contains('model-picker') ? 314 : 246);
     const above = anchor.top > innerHeight - anchor.bottom;
+    const rawLeft = isOptions ? anchor.right - width : anchor.left;
     menu.style.width = width + 'px';
-    menu.style.left = Math.max(12, Math.min(innerWidth - width - 12, anchor.left)) + 'px';
+    menu.style.left = Math.max(12, Math.min(innerWidth - width - 12, rawLeft)) + 'px';
     menu.style.maxHeight = Math.max(96, (above ? anchor.top : innerHeight - anchor.bottom) - 20) + 'px';
     menu.style.top = above ? 'auto' : anchor.bottom + 7 + 'px';
     menu.style.bottom = above ? innerHeight - anchor.top + 7 + 'px' : 'auto';
@@ -99,8 +101,9 @@ function placeMenu(menu) {
 
 document.addEventListener('beforetoggle', event => {
     const menu = event.target;
-    if (!menu.matches('.choice-menu') || event.newState !== 'open') return;
+    if (!menu.matches('.choice-menu, .options-popover') || event.newState !== 'open') return;
     placeMenu(menu);
+    if (!menu.matches('.choice-menu')) return;
     queueMicrotask(() => {
         if (menu.matches(':popover-open'))
             (menu.querySelector('[aria-checked=true]') || menu.querySelector('button'))?.focus({preventScroll: true});
@@ -108,7 +111,7 @@ document.addEventListener('beforetoggle', event => {
 }, true);
 
 window.addEventListener('resize', () => {
-    const menu = document.querySelector('.choice-menu:popover-open');
+    const menu = document.querySelector('.choice-menu:popover-open, .options-popover:popover-open');
     if (menu) placeMenu(menu);
 });
 
@@ -127,6 +130,11 @@ document.addEventListener('keydown', event => {
         return;
     }
     if (event.key === 'Escape') {
+        const popover = document.querySelector('.options-popover:popover-open');
+        if (popover) {
+            popover.hidePopover();
+            return;
+        }
         const overlay = document.querySelector('.shade:not(.source-shade)') ||
             document.querySelector('.expanded .curtain, .inspecting .curtain') ||
             document.querySelector('.source-panel.docked .source-close');

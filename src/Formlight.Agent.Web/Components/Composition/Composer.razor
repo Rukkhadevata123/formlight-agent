@@ -17,20 +17,6 @@ else
 <div class="composer">
     @if (Active is null && !Draft.Aside)
     {
-        <details class="personalization">
-            <summary>角色模型、规则与技能</summary>
-            <label><input type="checkbox" @bind="_useRole" />采用模式角色（取消则采用模型选择器）</label>
-            <label>规则目标路径（分号分隔）<input class="rule-paths" @bind="_rulePaths" placeholder="src/file.cs;tests/test.cs" /></label>
-            <label>手动 Skill（分号分隔）<input class="manual-skills" @bind="_manualSkills" /></label>
-            @if (RolePreview is { } role)
-            {
-                <small>本轮模型：@role.Choice.Label · @role.Source</small>
-            }
-            @if (SummaryPreview is { } summary)
-            {
-                <small>摘要模型：@summary.Choice.Label · 仅文本历史和证据</small>
-            }
-        </details>
         @if (TransferNeeded)
         {
             <label class="warning"><input class="history-transfer" type="checkbox" @bind="TransferConfirmed" />确认向 @RolePreview?.Choice.Label / @SummaryPreview?.Choice.Label 发送历史文本、摘要和工具证据。</label>
@@ -71,10 +57,6 @@ else
         {
             <QuestionPanel @key="question.Id" Question="question" Turn="questionTurn.TurnId" Disabled="@(Active?.ControlsClosed == true)" Resolved="ResolveQuestion" />
         }
-    }
-    @if (Active is null && Editing && !Draft.Aside && !Draft.Compact)
-    {
-        <label class="job-opt-in"><input type="checkbox" @bind="_autoJobContinue" />后台作业完成后自动续接（本轮；空闲时仅只读核对）</label>
     }
     @if (NeedsConfirmation && !Draft.Aside)
     {
@@ -257,9 +239,44 @@ else
                                 Selected="@_effort" Caption="@caption" Compact="@compact"
                                 Items="EffortOptions(model)" Changed="v => _effort = v" />
                 }
-                <button class="icon-button record-turn" aria-label="录制本轮" disabled="@(Draft.Aside)" aria-pressed="@(_record ? "true" : "false")"
-                        title="录制本轮请求片段与事件供本机回放" @onclick="() => _record = !_record"><Icon Name="activity"/></button>
-                <button class="icon-button edit-provider" aria-label="管理模型" title="管理模型和思考选项" @onclick="Manage"><Icon Name="tune"/></button>
+                <button type="button" class="turn-options" popovertarget="turn-options-menu" disabled="@(Draft.Aside)"
+                        data-active="@(HasCustomTurnOptions ? "true" : "false")" aria-label="本轮选项" title="角色模型、规则路径、手动技能、后台续接与录制">
+                    <Icon Name="tune" /><span>选项</span>
+                    @if (HasCustomTurnOptions) { <i class="options-dot" aria-hidden="true"></i> }
+                </button>
+                <div id="turn-options-menu" class="options-popover" popover="auto" role="dialog" aria-label="本轮选项">
+                    <div class="personalization">
+                        <div class="options-section-title">角色模型、规则与技能</div>
+                        <label class="option-check"><input type="checkbox" @bind="_useRole" /><span>采用模式角色（取消则采用模型选择器）</span></label>
+                        <label class="option-field"><span>规则目标路径（分号分隔）</span><input class="rule-paths" @bind="_rulePaths" placeholder="src/file.cs;tests/test.cs" /></label>
+                        <label class="option-field"><span>手动 Skill（分号分隔）</span><input class="manual-skills" @bind="_manualSkills" placeholder="skill-name" /></label>
+                        @if (RolePreview is { } role)
+                        {
+                            <small class="option-meta">本轮模型：@role.Choice.Label · @role.Source</small>
+                        }
+                        @if (SummaryPreview is { } summary)
+                        {
+                            <small class="option-meta">摘要模型：@summary.Choice.Label · 仅文本历史和证据</small>
+                        }
+                    </div>
+                    <div class="options-section">
+                        <div class="options-section-title">本轮行为</div>
+                        @if (Editing && !Draft.Compact)
+                        {
+                            <label class="option-check job-opt-in"><input type="checkbox" @bind="_autoJobContinue" /><span>后台作业完成后自动续接（空闲时仅只读核对）</span></label>
+                        }
+                        <button type="button" class="record-turn option-toggle" aria-label="录制本轮" disabled="@(Draft.Aside)"
+                                aria-pressed="@(_record ? "true" : "false")" title="录制本轮请求片段与事件供本机回放" @onclick="() => _record = !_record">
+                            <Icon Name="activity" /><span>录制本轮请求与事件</span><small>@(_record ? "已开启" : "关闭")</small>
+                        </button>
+                    </div>
+                    <div class="options-footer">
+                        <button type="button" class="edit-provider option-manage" popovertarget="turn-options-menu" popovertargetaction="hide"
+                                aria-label="管理模型" title="管理模型和思考选项" @onclick="Manage">
+                            <Icon Name="tune" /><span>管理模型提供方</span>
+                        </button>
+                    </div>
+                </div>
             }
         }
         else
@@ -384,6 +401,8 @@ else
 
     private bool _useRole = true;
     private string _rulePaths = "", _manualSkills = "";
+    private bool HasCustomTurnOptions => !_useRole || !string.IsNullOrWhiteSpace(_rulePaths) ||
+        !string.IsNullOrWhiteSpace(_manualSkills) || (Editing && _autoJobContinue) || _record;
     private string? _transfer;
     private CommandPreview? _commandPreview;
     private string? _commandInvocation;

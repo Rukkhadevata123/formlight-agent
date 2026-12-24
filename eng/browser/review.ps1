@@ -9,6 +9,8 @@ Wait-PageState $a "document.querySelector('[role=alert]')?.innerText.includes('�
 $null = Invoke-Page $a "document.querySelector('.modes button:last-child').click()"
 Wait-PageState $a "!document.querySelector('.review-options')"
 Send-Prompt $a '在临时项目中，用 Bash 修改 Bounds.cs 的数组下标。'
+Wait-PageState $a "!!document.querySelector('.inspector-tab[data-tab=changes] small')"
+$null = Invoke-Page $a "document.querySelector('.inspector-tab[data-tab=changes]').click()"
 Wait-PageState $a "document.querySelector('.git-file')?.innerText.includes('来源待核对') && !!document.querySelector('.git-panel summary')"
 $null = Invoke-Page $a "document.querySelector('.git-panel summary').click()"
 Wait-PageState $a "document.querySelector('.git-panel .added')?.innerText.includes('a[a.Length]') && !!document.querySelector('.git-panel .removed')"

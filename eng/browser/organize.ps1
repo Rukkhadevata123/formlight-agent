@@ -1,4 +1,4 @@
-﻿# Verify sidebar rename/pin/archive/restore, two-tab conflict, full-text search & cross-page jump,
+# Verify sidebar rename/pin/archive/restore, two-tab conflict, full-text search & cross-page jump,
 # same-conversation tool-receipt quoting, deletion invalidation, and safe Markdown/JSONL export.
 $null = Invoke-BrowserCommand $a Page.bringToFront
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
@@ -8,8 +8,11 @@ Wait-PageState $a "!!document.querySelector('.welcome textarea')"
 Select-Workspace $a $root -Recent
 
 # Seed a 14-turn conversation (exceeding PageSize=12) whose Turn 1 reads a Chinese path with emoji output and recording.
+$null = Invoke-Page $a "document.querySelector('.turn-options').click()"
+Wait-PageState $a "!!document.querySelector('#turn-options-menu:popover-open')"
 $null = Invoke-Page $a "document.querySelector('.record-turn').click()"
 Wait-PageState $a "document.querySelector('.record-turn')?.ariaPressed==='true'"
+$null = Invoke-Page $a "document.querySelector('#turn-options-menu')?.hidePopover()"
 Send-Prompt $a 'organize-seed 请核对中文路径与工具结果'
 Wait-PageState $a "document.querySelectorAll('.turn').length===1 && document.querySelector('.facts')?.innerText.includes('Completed')"
 $mainUrl = Invoke-Page $a 'location.href'

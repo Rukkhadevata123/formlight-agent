@@ -12,9 +12,13 @@
         }
         else
         {
-            <details class="tool-group" @key="first.Anchor">
+            <details class="tool-group @(group.ParallelReadWave ? "parallel-wave" : null)" @key="first.Anchor">
                 <summary>
                     <Icon Name="@first.Icon" />
+                    @if (group.ParallelReadWave)
+                    {
+                        <span class="wave-badge">并行只读</span>
+                    }
                     <span class="argument">@group.Title</span>
                     @if (group.PartialSearch)
                     {
@@ -23,6 +27,10 @@
                     else
                     {
                         <small class="success">@(first.Name == "bash" ? "全部通过" : "已完成")</small>
+                    }
+                    @if (group.DurationMs is { } ms)
+                    {
+                        <small class="tool-time">@TurnDetails.Time(ms)</small>
                     }
                     <Icon Name="down" />
                 </summary>

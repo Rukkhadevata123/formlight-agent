@@ -96,10 +96,14 @@ Wait-PageState $a "document.querySelector('button.effort').dataset.choice==='hig
 'PASS removing a selected effort blocks submission until the user chooses another level'
 Wait-PageState $a "Array.from(document.querySelectorAll('.toolbar .picker')).every(p=>p.querySelector('.icon:last-child').getBoundingClientRect().left - p.querySelector('.choice-title').getBoundingClientRect().right <= 8)"
 Wait-PageState $a "document.querySelector('.record-turn').getAttribute('aria-pressed')==='false'"
+$null = Invoke-Page $a "document.querySelector('.turn-options').click()"
+Wait-PageState $a "!!document.querySelector('#turn-options-menu:popover-open')"
 $null = Invoke-Page $a "document.querySelector('.record-turn').click()"
-Wait-PageState $a "!!document.querySelector('.capture-notice')"
+Wait-PageState $a "!!document.querySelector('.capture-notice') && document.querySelector('.turn-options')?.dataset.active==='true'"
+$null = Invoke-Page $a "document.querySelector('#turn-options-menu')?.hidePopover()"
 Send-Prompt $a 'model-check 核实当前项目的入口'
 Wait-PageState $a "document.querySelector('.prose')?.innerText.includes('Received alternate / high') && document.querySelector('.turn-effort')?.innerText==='high'"
+$null = Invoke-Page $a "document.querySelector('.inspector-tab[data-tab=usage]').click()"
 Wait-PageState $a "document.querySelector('.costs')?.innerText.includes('USD') && document.querySelector('.costs').innerText.includes('费用未知')"
 'PASS known request estimate and missing cache usage shown separately'
 if (!(Invoke-Page $a "document.querySelector('.output').textContent.includes('A different entry point.')")) { throw 'Same-name workspace cross-read' }

@@ -36,7 +36,7 @@
                     <button class="show-diff" aria-expanded="@(_expanded ? "true" : "false")" @onclick="ToggleDiff">@(_expanded ? "收起" : "查看写入差异")</button>
                 </div>
             }
-            <PatchView Patch="change" ShowDiff="@(Tool.PreviewAnchor is null || _expanded)" />
+            <PatchView Patch="change" Turn="Turn" ShowDiff="@(Tool.PreviewAnchor is null || _expanded)" />
             @if (AllowQuote && Turn != Guid.Empty && change.Commit is { State: "Committed", CleanupIncomplete: false } receipt)
             {
                 @if (Target?.Host == $"local:{Environment.MachineName}")

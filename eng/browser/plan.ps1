@@ -8,7 +8,7 @@ Select-Workspace $a $root -Recent
 $null = Invoke-Page $a "document.querySelector('.plan-mode').click()"
 Wait-PageState $a "document.querySelector('.plan-mode').ariaPressed==='true'"
 Send-Prompt $a 'plan-browser-draft 只读调查'
-Wait-PageState $a "document.querySelector('.task-plan summary')?.textContent.includes('Draft') && !!document.querySelector('.facts') && !!document.querySelector('.resume-plan')"
+Wait-PageState $a "document.querySelector('.task-plan')?.dataset.status==='Draft' && document.querySelector('.task-plan summary')?.textContent.includes('草案') && !!document.querySelector('.facts') && !!document.querySelector('.resume-plan')"
 $planUrl = Invoke-Page $a 'location.href'
 $null = Invoke-BrowserCommand $b Page.navigate @{url=$planUrl}
 Wait-PageState $b "!!document.querySelector('.pause-plan')"
@@ -17,13 +17,13 @@ Wait-PageState $a "!!document.querySelector('.plan-approval') && document.queryS
 $null = Invoke-Page $a "document.querySelector('.plan-approval').click()"
 Wait-PageState $a "document.querySelector('.plan-approval').checked && !document.querySelector('.send').disabled"
 $null = Invoke-Page $b "document.querySelector('.pause-plan').click()"
-Wait-PageState $a "document.querySelector('.task-plan summary')?.textContent.includes('Paused') && !document.querySelector('.plan-approval').checked && document.querySelector('.send').disabled"
+Wait-PageState $a "document.querySelector('.task-plan')?.dataset.status==='Paused' && document.querySelector('.task-plan summary')?.textContent.includes('已暂停') && !document.querySelector('.plan-approval').checked && document.querySelector('.send').disabled"
 Save-View $a 'plan-approval'
 $null = Invoke-Page $a "document.querySelector('.plan-approval').click()"
 Send-Prompt $a 'plan-browser-edit 按已确认计划实施'
 Wait-PageState $a "document.querySelectorAll('.facts').length===2 && document.querySelector('article:last-child .task-plan')?.innerText.includes('No test was run') && document.querySelector('article:last-child .task-plan')?.innerText.includes('0 项验证通过')"
 $null = Invoke-BrowserCommand $a Page.reload
-Wait-PageState $a "document.querySelector('article:last-child .task-plan summary')?.textContent.includes('Paused') && !!document.querySelector('.clear-plan')"
+Wait-PageState $a "document.querySelector('article:last-child .task-plan')?.dataset.status==='Paused' && document.querySelector('article:last-child .task-plan summary')?.textContent.includes('已暂停') && !!document.querySelector('.clear-plan')"
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=360;height=780;deviceScaleFactor=1;mobile=$true}
 Wait-PageState $a "document.querySelector('.send').getBoundingClientRect().right<=innerWidth && document.documentElement.scrollWidth<=innerWidth"
 Save-View $a 'plan-mobile'

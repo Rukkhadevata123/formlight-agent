@@ -4,6 +4,7 @@
     <h3>模型角色</h3>
     <p>角色可选择提供方、模型、预设和思考档位。摘要仅发送文本历史及证据，跨提供方需本轮确认。</p>
     @{ var choices = Choices; }
+    <div class="role-grid">
     @foreach (var role in ProviderCatalog.RoleNames)
     {
         var saved = Desk.Providers.Role(role);
@@ -34,6 +35,7 @@
             else if (saved is not null) { <small>配置失效，请重新选择。</small> }
         </div>
     }
+    </div>
     @if (_error is not null) { <p role="alert">@_error</p> }
 </section>
 

@@ -1,7 +1,7 @@
 @inject AgentDesk Desk
 @implements IDisposable
 
-<DeskPanel @ref="_panel" Title="模型提供方" Closed="Close">
+<DeskPanel @ref="_panel" Title="模型提供方" Css="provider-panel" Closed="Close">
     <p>使用 Responses API，支持 HTTPS 与本机回环 HTTP（127.0.0.1、[::1]、localhost）。切换提供方后，下一轮会把当前对话的历史片段发送给所选服务。</p>
     <RoleEditor />
     @foreach (var item in Providers.Where(p => p.Primary))

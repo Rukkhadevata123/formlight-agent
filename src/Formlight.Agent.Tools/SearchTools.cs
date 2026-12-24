@@ -17,7 +17,9 @@ public static partial class WorkspaceTools
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
-            var query = ParseQuery<FileQuery>(arguments, static q => q.Validate());
+            var query = ParseQuery<FileQuery>(arguments,
+                static q => q with { Name = EmptyToNull(q.Name), Glob = EmptyToNull(q.Glob) },
+                static q => q.Validate());
             return async (_, token) =>
             {
                 var result = await session.FindFilesAsync(query, token);
@@ -37,7 +39,9 @@ public static partial class WorkspaceTools
 
         public ToolOperation Prepare(ToolContext context, JsonElement arguments)
         {
-            var query = ParseQuery<TextQuery>(arguments, static q => q.Validate());
+            var query = ParseQuery<TextQuery>(arguments,
+                static q => q with { Glob = EmptyToNull(q.Glob) },
+                static q => q.Validate());
             return async (_, token) =>
             {
                 var result = await session.SearchTextAsync(query, token);
@@ -56,11 +60,16 @@ public static partial class WorkspaceTools
         }
     }
 
-    private static T ParseQuery<T>(JsonElement arguments, Action<T> validate)
+    private static string? EmptyToNull(string? value)
+    {
+        return value is "" ? null : value;
+    }
+
+    private static T ParseQuery<T>(JsonElement arguments, Func<T, T> normalize, Action<T> validate)
     {
         try
         {
-            var query = arguments.Deserialize<T>(Arguments)!;
+            var query = normalize(arguments.Deserialize<T>(Arguments)!);
             validate(query);
             return query;
         }

@@ -9,6 +9,51 @@ namespace Formlight.Agent.Checks;
 
 internal static class OutputChecks
 {
+    internal static async Task EmptySearchFilters(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        File.WriteAllText(Path.Combine(files.First, "source.cs"), "unique-search-marker");
+        var tools = WorkspaceTools.Create(session);
+        var context = new ToolContext(Guid.NewGuid(), []);
+        async Task<ToolResult> Run(string name, string args)
+        {
+            var tool = tools.Single(t => t.Definition.Name == name);
+            return await tool.Prepare(context, JsonElement.Parse(args))(new("test", name, args), token);
+        }
+        foreach (var (name, empty, omitted) in new[]
+        {
+            ("find_files", """{"name":"","glob":""}""", "{}"),
+            ("search_text", """{"query":"unique-search-marker","glob":""}""", """{"query":"unique-search-marker"}""")
+        })
+        {
+            var actual = await Run(name, empty);
+            var expected = await Run(name, omitted);
+            Expect(actual.Status == ToolStatus.Completed && expected.Status == ToolStatus.Completed &&
+                JsonElement.Parse(actual.Content).GetProperty("data").GetRawText() ==
+                JsonElement.Parse(expected.Content).GetProperty("data").GetRawText(),
+                "Empty optional filters must behave like omitted filters.");
+        }
+        foreach (var (name, args) in new[]
+        {
+            ("find_files", """{"name":17}"""),
+            ("find_files", """{"name":"","name":null}"""),
+            ("find_files", """{"glob":"../*"}"""),
+            ("search_text", """{"query":"","glob":""}"""),
+            ("search_text", """{"query":"marker","name":""}"""),
+            ("search_text", """{"query":"marker","directory":""}""")
+        })
+        {
+            try
+            {
+                await Run(name, args);
+                throw new InvalidOperationException($"Invalid search accepted: {name} {args}");
+            }
+            catch (ToolArgumentException) { }
+        }
+    }
+
     internal static async Task SearchPages(CancellationToken token)
     {
         using var files = new WorkspaceFixture();

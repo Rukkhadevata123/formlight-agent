@@ -468,6 +468,20 @@ internal static class ConversationFeatureChecks
         await Run(["ask", .. settings, "--root", files.First, "seed"]);
         var origin = options.Home.Store.Latest().Single();
         var id = origin.ConversationId.ToString();
+        Expect(await Run(["history", .. settings, id]) == await Run(["history", id, .. settings]),
+            "History settings placement changed the result.");
+        foreach (var invalid in new string[][]
+        {
+            ["history", id, "--settings"],
+            ["history", .. settings, id, .. settings],
+            ["history", id, "--settings", "--unknown"],
+            ["history", "invalid-id", .. settings]
+        })
+        {
+            using var rejected = new StringWriter();
+            Expect(await cli.RunAsync(invalid, rejected, trace, token) == 2 && rejected.ToString().Length == 0,
+                "History accepted malformed settings or ID.");
+        }
         var note = await Run(["remember", id, "1", "conversation", "private-note", "--kind", "preference", "--path", "guide.txt", .. settings]);
         var list = await Run(["memories", id, .. settings]);
         Expect(list.Contains(note, StringComparison.Ordinal) && list.Contains("Preference", StringComparison.Ordinal), "Missing note or kind.");
@@ -557,6 +571,8 @@ internal static class ConversationFeatureChecks
         var procNote = await Run(["remember", id, "1", "conversation", "entry-note", .. settings]);
         foreach (var (label, cliArgs) in new (string, string[])[]
         {
+            ("history-prefix", ["history", .. settings, id]),
+            ("history-suffix", ["history", id, .. settings]),
             ("memory", ["memory", id, procNote, "--disable", .. settings]),
             ("rename", ["rename", id, "入口命名", .. settings]),
             ("pin", ["pin", id, .. settings]),

@@ -114,7 +114,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 
 `/compact` 是可选的独立请求，使用本轮选择的模型，标准输出为摘要。标准错误记录覆盖范围，历史里的 `result.steps[].compaction` 保存成功标记与独立保留的事实。自动压缩与正常问答共用请求上限。详见[压缩长对话](usage.md#压缩长对话)。
 
-用标准错误中显示的实际 ID 替换占位符。`history` 每行输出一条 JSON（包含显示标题 `title`、`pinned` 与 `archived` 状态），无需模型密钥。指定对话后按新到旧列出完整轮次。若使用自定义配置，沿用 `history --settings PATH [ID]`。重新选择同一工作区和本轮模式，程序会核对目录身份、Git 仓库和分支或分离提交。
+用标准错误中显示的实际 ID 替换占位符。`history` 每行输出一条 JSON（包含显示标题 `title`、`pinned` 与 `archived` 状态），无需模型密钥。指定对话后按新到旧列出完整轮次。若使用自定义配置，`history --settings PATH [ID]` 与 `history ID --settings PATH` 均可。重新选择同一工作区和本轮模式，程序会核对目录身份、Git 仓库和分支或分离提交。
 
 续问时，标准错误中的 `History` 行列出历史输入的估算 token、所选轮次、工具回执数量和省略情况。历史中的文件内容与测试结果来自当时的工作区。
 

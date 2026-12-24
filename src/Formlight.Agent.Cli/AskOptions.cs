@@ -27,6 +27,11 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
 
         var review = args[0] == "review";
         var history = args[0] == "history";
+        if (history && args is ["history", var conversationId, "--settings", var settingsPath] &&
+            Guid.TryParse(conversationId, out _))
+        {
+            args = ["history", "--settings", settingsPath, conversationId];
+        }
         Dictionary<string, string> options = [];
         List<string> files = [], images = [], quotes = [], paths = [], skills = [];
         var i = 1;

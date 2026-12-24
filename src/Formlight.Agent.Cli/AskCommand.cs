@@ -30,7 +30,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Formlight.Agent.Cli export ID [--format markdown|jsonl] [--settings PATH]" +
         "\n       Formlight.Agent.Cli recording CONVERSATION TURN [--delete] [--settings PATH]" +
         "\n       Formlight.Agent.Cli models PROVIDER_ID [--refresh] [--settings PATH]" +
-        "\n       Formlight.Agent.Cli history [--settings PATH] [ID]\n       Formlight.Agent.Cli providers [--settings PATH]";
+        "\n       Formlight.Agent.Cli history [--settings PATH] [ID] | history ID --settings PATH\n       Formlight.Agent.Cli providers [--settings PATH]";
 
     private static readonly JsonSerializerOptions Export = new(JsonSerializerDefaults.Web)
     {

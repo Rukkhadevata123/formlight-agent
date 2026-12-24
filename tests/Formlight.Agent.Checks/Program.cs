@@ -164,6 +164,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(OutputChecks.RecoverLog),
         new(OutputChecks.ReadCoverage),
         new(OutputChecks.SearchPages),
+        new(OutputChecks.EmptySearchFilters),
         new(WebChecks.WebLookup),
         new(WebChecks.WebBoundaries),
         new(OutputChecks.PageLimits),

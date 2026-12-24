@@ -41,7 +41,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `ReviewUnverifiedWorktree` | 在两次采样间等长改写大文件，保留暂存层及其他文件，工作区内容标为待核对 |
 | `GitAttribution` | 实际执行补丁和 Bash。两层同时修改、重命名、既有未跟踪文件、外部续写同一文件，核对持久化状态与写入回执的 `changeId` |
 
-[PresentationChecks](../tests/Formlight.Agent.Checks/PresentationChecks.cs) 核对有缺报时的计量、追加与排队的输入限制、草稿恢复时的模式与比较范围、历史分页和录制删除后的刷新。
+[PresentationChecks](../tests/Formlight.Agent.Checks/PresentationChecks.cs) 核对有缺报时的计量、追加与排队的输入限制、草稿恢复时的模式与比较范围、历史分页、跨页跳转（`ReadThrough`）、改名后的过期分页拒绝和录制删除后的刷新。
 
 [SelectionChecks](../tests/Formlight.Agent.Checks/SelectionChecks.cs) 对照 Web 和 CLI 发到模拟端点的模型 ID 和思考档位，覆盖省略参数、显式关闭、无效选择与删除。工作区检查覆盖空列表启动、目录占用、重试、空闲释放、重启、原路径替换和历史绑定。
 
@@ -101,7 +101,7 @@ CI 在 Windows 和 Linux 上运行完整离线清单及真实 CLI 入口。
 | `ResponsesStopBeforeDispatch` | 截断、错误、流与完整响应不一致时不启动工具，HTTP 429 默认不重试 |
 | `RateLimit` | 模拟 HTTP 429，推进手动时钟，核对等待上限、取消、预留总结、二次限流、缺报用量、请求与回执配对及两次更正的送达 |
 | `IncompleteAnswer` | 区分缺少结束事件、服务报告失败和提前结束，保留允许显示的正文、原因和已知用量，不分派工具 |
-| [`AsideIsolation`、`BranchAndQuote`、`ExplicitMemory`、`ConversationCli`](../tests/Formlight.Agent.Checks/ConversationFeatureChecks.cs) | 同步检查主线请求、队列、费用与历史，分叉时剔除预演编号，验证引用选区和记忆范围，删除原对话后仍能续接分支 |
+| [`AsideIsolation`、`BranchAndQuote`、`ManageAndSearch`、`ExportSafety`、`ExplicitMemory`、`ConversationCli`](../tests/Formlight.Agent.Checks/ConversationFeatureChecks.cs) | 同步检查主线请求、队列、费用与历史，分叉时剔除预演编号，验证同对话与工具回执引用（LF 规范化、emoji UTF-16 边界、4096 上限与删除失效）、重命名/固定/归档/恢复与并发版本冲突、中文路径与同名对话的分页可取消检索及按需读原文、Markdown/JSONL 安全导出（排除录制/私有推理/凭据/记忆/本机路径）及 CLI 命令 |
 | [`FailedAdmission`、`FailedPublication`、`ReadCheckpoints`、`IsolatedNotes`、`LatestConstraint`](../tests/Formlight.Agent.Checks/RecoveryChecks.cs) | 首轮和续接初始化失败后能重试，排队后继在首次请求前失败可恢复且不会重放，序列化、文件替换和分叉失败后的原件与临时文件，只读回执落盘，隔离损坏或来源不符的记忆，512 字符下手动和自动压缩保留更正 |
 | [SourceBoundaries、AttachmentAdmission、AttachmentRequests、AttachmentCompaction](../tests/Formlight.Agent.Checks/AttachmentChecks.cs) | 中文与空格路径、重名筛选、越界、文件替换和错误工作区，图片大小与模型能力，Web 和 CLI 的实际 SDK 请求、压缩、录制与跨轮隔离 |
 | `Markdown` | 每个前缀均可渲染，原始 HTML、图片和危险链接不能成为活动内容 |
@@ -241,6 +241,8 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 附件用例把目标文件放在首批 200 个候选之后，连续输入不同关键词，在重名文件中选择带空格的中文路径和行号。浏览器核对 `search_text` 命中位置，检查选中文字、超大图片提示、粘贴和拖入、切换模型以及窄屏下的源码跳转。模拟端点检查实际图片项和引用范围。
 
 [联网场景](../eng/browser/web.ps1)用模拟服务检查单轮授权、来源链接、正文读取标记、独立费用和窄屏布局。CI 不使用真实凭据。手工验收只使用公开关键词和文档，分别核对搜索摘要、正文出处和服务商账单。
+
+[整理与检索场景](../eng/browser/organize.ps1)在 14 轮长对话和同名对话上验证双标签页并发改名冲突与同步、固定分组和刷新持久化、中文路径与 emoji 工具结果的全文检索与按需读原文、跨 12 轮分页跳转并展开目标工具回执、同对话单条工具回执引用、删除后撤销检索入口并拒绝旧预览重新读取且使另一标签页未发送引用失效、导出前范围与敏感信息提示、Markdown/JSONL 实测下载与隐私字段排除、归档/恢复、360 像素窄屏布局以及未登录 `/export` 重定向和删除后 404。
 
 撤回用例把四个字和两个换行接到 8,190 个字符的草稿后，核对超限提示、禁用发送和删减后恢复。代码框用例在桌面和手机上比较代码框与输入框的左右边缘，检查截断后的 C++、C# 高亮、未知语言、框内横向滚动、明暗配色以及复制原文。截图时会将正文中的临时测试目录替换为示例路径。
 

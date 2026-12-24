@@ -79,7 +79,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 
 `/compact` 是可选的独立请求，使用本轮选择的模型，标准输出为摘要。标准错误记录覆盖范围，历史里的 `result.steps[].compaction` 保存成功标记与独立保留的事实。自动压缩与正常问答共用请求上限。详见[压缩长对话](usage.md#压缩长对话)。
 
-用标准错误中显示的实际 ID 替换占位符。`history` 每行输出一条 JSON，无需模型密钥。指定对话后按新到旧列出完整轮次。若使用自定义配置，沿用 `history --settings PATH [ID]`。重新选择同一工作区和本轮模式，程序会核对目录身份、Git 仓库和分支或分离提交。
+用标准错误中显示的实际 ID 替换占位符。`history` 每行输出一条 JSON（包含显示标题 `title`、`pinned` 与 `archived` 状态），无需模型密钥。指定对话后按新到旧列出完整轮次。若使用自定义配置，沿用 `history --settings PATH [ID]`。重新选择同一工作区和本轮模式，程序会核对目录身份、Git 仓库和分支或分离提交。
 
 续问时，标准错误中的 `History` 行列出历史输入的估算 token、所选轮次、工具回执数量和省略情况。历史中的文件内容与测试结果来自当时的工作区。
 
@@ -94,9 +94,10 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --resume ID "/btw 这里的异步取消如何生效？"
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --quote ID:2:answer:1-80 "解释这段回答。"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --resume ID --quote ID:1:tool:call-1:1-120 "结合这条工具输出继续排查。"
 ```
 
-`--quote` 可在普通 `ask`、`review` 和 `edit` 中重复使用，最多 3 次。将 `answer` 换成 `prompt` 可引用该轮问题。最后两个数字是换行统一为 LF 后的 UTF-16 字符位置，从 1 开始且包含结束位置。省略 `:1-80` 表示全文，超过 4,096 个单元时请指定范围。仅选择其他对话中已完成的问答。
+`--quote` 可在普通 `ask`、`review` 和 `edit` 中重复使用，最多 3 次，支持引用当前对话或其他对话中已保存的内容。将 `answer` 换成 `prompt` 可引用该轮问题，使用 `tool:CALL_ID` 可引用指定工具回执。最后两个数字是换行统一为 LF 后的 UTF-16 字符位置，从 1 开始且包含结束位置。省略 `:1-80` 表示全文，超过 4,096 个单元时请指定范围。
 
 以下本机操作不请求模型，也不修改项目。使用自定义配置时把 `--settings PATH` 放在命令末尾。
 
@@ -105,9 +106,15 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- fork ID 2
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- remember ID 2 conversation "示例使用 PowerShell。"
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- memories ID
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- forget ID NOTE_ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- rename ID "设计复盘"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- pin ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- archive ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- restore ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- search "示例 源码" --limit 20
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- export ID --format jsonl
 ```
 
-`fork` 输出新对话 ID，按正常方式在同一工作区续接。历史中的 `inherited` 记录来源和继承的回答。`remember` 输出记忆 ID，范围用 `conversation` 或 `workspace`。`memories` 在标准输出返回可用条目的 JSON 数组，跳过无法核实的记忆文件时向标准错误输出提示。`forget` 的第一个参数用来源对话 ID，第二个参数用记忆 ID。范围、预算和删除规则见[手动保存记忆](usage.md#手动保存记忆)。
+`fork` 输出新对话 ID，按正常方式在同一工作区续接。历史中的 `inherited` 记录来源和继承的回答。`remember` 输出记忆 ID，范围用 `conversation` 或 `workspace`。`memories` 在标准输出返回可用条目的 JSON 数组，跳过无法核实的记忆文件时向标准错误输出提示。`forget` 的第一个参数用来源对话 ID，第二个参数用记忆 ID。`rename`（传 `--clear` 恢复默认标题）、`pin`/`unpin`、`archive`/`restore` 原子更新独立元数据 `thread-meta`，不改动轮号；`search` 支持 `--conversation`、`--project`、`--active-only`、`--offset`、`--limit` 返回分页摘录；`export` 仅输出用户可见的允许字段（`--format markdown` 或 `jsonl`）。范围、预算和删除规则见[手动保存记忆](usage.md#手动保存记忆)与[会话整理、全文检索与导出](usage.md#会话整理全文检索与导出)。
 
 ## 录制一轮并离线回放
 

@@ -46,7 +46,9 @@ internal static class PresentationChecks
             "An unavailable delivery mode was enabled.");
         var excessive = Decide(new(new string('a', 8193)), sealedTurn, queue: true);
         Expect(excessive is { CanSend: false, Blocked: false, Remaining: -1 }, "Over-limit shortcut must retain the draft.");
-        var quote = new ConversationQuote(new(turn.ConversationId, turn.TurnId, 1), false, 0, "sample");
+        var quote = new ConversationQuote(new(turn.ConversationId, turn.TurnId, 1), QuoteKind.Prompt, 0, "sample");
+        var toolQuote = new ConversationQuote(new(turn.ConversationId, turn.TurnId, 1), QuoteKind.ToolResult, 0, "out", "call-1", "bash", 0);
+        Expect(toolQuote.Label.Contains("工具 bash (call-1)", StringComparison.Ordinal), "Tool quote label omitted tool identity.");
         var submitted = drafts[key] with
         {
             Mode = DraftMode.Review,
@@ -94,26 +96,42 @@ internal static class PresentationChecks
         using var files = new WorkspaceFixture();
         var options = await ConfigureLocalAsync(files, token);
         var choice = options.Providers.Choices().Single();
-        var fixture = new ResponseFixture(ResponseFixture.Answer("one"), ResponseFixture.Answer("two"), ResponseFixture.Answer("three"));
+        var responses = Enumerable.Range(1, 15).Select(n => ResponseFixture.Answer($"reply-{n}")).ToArray();
+        var fixture = new ResponseFixture(responses);
         await using var desk = Open(options, fixture, token);
-        var id = await desk.StartAsync(new("first", "local", choice, false, null, null, false, Record: true));
+        var id = await desk.StartAsync(new("turn-1", "local", choice, false, null, null, false, Record: true));
         await FinishedAsync(desk, id, token);
         var first = desk.Threads().Single();
-        foreach (var text in new[] { "second", "third" })
+        for (var n = 2; n <= 15; n++)
         {
-            await desk.StartAsync(new(text, "local", choice, false, id, desk.Threads().Single().LastTurn, false));
+            await desk.StartAsync(new($"turn-{n}", "local", choice, false, id, desk.Threads().Single().LastTurn, false));
             await FinishedAsync(desk, id, token);
         }
         var current = desk.Threads().Single();
-        Expect(desk.ReadEarlier(first, 3, 2) is null && desk.ReadEarlier(current, 3, 1) is [{ Sequence: 2 }] &&
-            desk.ReadEarlier(current, 3, 12) is [{ Sequence: 1, Result.Recording: not null }, { Sequence: 2 }],
+        Expect(desk.Read(id, 12).Select(t => t.Sequence).SequenceEqual(Enumerable.Range(4, 12)),
+            "Default page size did not return the newest 12 turns.");
+        Expect(desk.ReadEarlier(first, 4, 2) is null && desk.ReadEarlier(current, 4, 1) is [{ Sequence: 3 }] &&
+            desk.ReadEarlier(current, 4, 12) is [{ Sequence: 1, Result.Recording: not null }, { Sequence: 2 }, { Sequence: 3 }],
             "Earlier history duplicated, reordered or crossed a new turn.");
+
+        // Cross-page jump target in turn 2 must load turns 2..15 without altering turn sequence numbers.
+        var jumped = desk.ReadThrough(id, targetSequence: 2, minimumCount: 12);
+        Expect(jumped.Select(t => t.Sequence).SequenceEqual(Enumerable.Range(2, 14)),
+            "Cross-page ReadThrough did not cover the older jump target.");
+
+        // Renaming advances MetadataVersion/Revision and invalidates stale earlier-page snapshots.
+        var renamed = desk.Rename(current, "分页跳转测试");
+        Expect(desk.ReadEarlier(current, 4, 2) is null &&
+            desk.ReadEarlier(renamed, 4, 2) is [{ Sequence: 2 }, { Sequence: 3 }],
+            "Stale thread metadata was accepted by ReadEarlier.");
+
         desk.DeleteRecording(id, first.LastTurn);
-        Expect(desk.ReadEarlier(current, 3, 2) is null &&
+        Expect(desk.ReadEarlier(renamed, 4, 3) is null &&
             desk.ReadEarlier(desk.Threads().Single(), 2, 2) is [{ Sequence: 1, Result.Recording: null }],
             "Deleted recording stayed in a stale page.");
         desk.Delete(desk.Threads().Single());
-        Expect(desk.ReadEarlier(current, 3, 12) is null, "Deleted thread admitted a stale page.");
+        Expect(desk.ReadEarlier(renamed, 4, 12) is null && desk.ReadThrough(id, 1, 12).Length == 0,
+            "Deleted thread admitted a stale page or cross-page read.");
     }
 
     private static TurnRecord Record(TurnResult result)

@@ -17,4 +17,16 @@ if ($current.Count -ne 1 -or $current[0].Value -eq 'stale' -or $cookies[$csrf] -
 }
 $invalid = Invoke-WebRequest -TimeoutSec 10 "${url}login" -WebSession $session -Method Post -Body @{accessCode='invalid'} -SkipHttpErrorCheck
 if ($invalid.StatusCode -ne 400) { throw 'Missing antiforgery token was accepted.' }
-'PASS foreign origin rejection, fresh antiforgery cookie, port-scoped cleanup and rejection of missing token'
+$handler = [Net.Http.HttpClientHandler]::new()
+$handler.AllowAutoRedirect = $false
+$client = [Net.Http.HttpClient]::new($handler)
+try {
+    $unauthExport = $client.GetAsync("${url}export/$([guid]::NewGuid())?format=markdown").GetAwaiter().GetResult()
+    if ([int]$unauthExport.StatusCode -ne 302 -or "$($unauthExport.Headers.Location)" -notmatch '/login') {
+        throw "Unauthenticated export was not redirected to login (got $([int]$unauthExport.StatusCode))."
+    }
+} finally {
+    $client.Dispose()
+    $handler.Dispose()
+}
+'PASS foreign origin rejection, fresh antiforgery cookie, port-scoped cleanup, missing token and unauthenticated export rejection'

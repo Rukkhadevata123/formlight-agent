@@ -10,7 +10,34 @@ public sealed record ConversationSummary(Guid Id, Guid LastTurn, string Title, s
     string? Model, bool Active, string? Error = null, int Revision = 0)
 {
     internal ReviewTarget? Review { get; init; }
+
+    /// <summary>Prompt-derived fallback summary, kept separate from a user-assigned display name.</summary>
+    public string PromptTitle { get; init; } = Title;
+
+    /// <summary>User-assigned display title, or null when using PromptTitle.</summary>
+    public string? CustomTitle { get; init; }
+
+    /// <summary>Whether the conversation is pinned above regular active threads.</summary>
+    public bool Pinned { get; init; }
+
+    /// <summary>When the conversation was pinned.</summary>
+    public DateTimeOffset? PinnedAt { get; init; }
+
+    /// <summary>Whether the conversation is archived out of the active sidebar.</summary>
+    public bool Archived { get; init; }
+
+    /// <summary>When the conversation was archived.</summary>
+    public DateTimeOffset? ArchivedAt { get; init; }
+
+    /// <summary>Optimistic concurrency version for thread-meta mutations.</summary>
+    public int MetadataVersion { get; init; }
 }
+
+/// <summary>Cross-page navigation destination from search hits or previews.</summary>
+public sealed record JumpTarget(Guid ConversationId, Guid TurnId, int Sequence, string? CallId = null);
+
+/// <summary>Pre-selected source when opening the quote picker from one turn, tool receipt or search preview.</summary>
+public sealed record QuotePreset(Guid ConversationId, int Sequence, QuoteKind Kind, string? CallId = null, int? ReceiptIndex = null);
 
 /// <summary>Current turn with transient model text.</summary>
 public sealed record ActiveView(TurnRecord Turn, string Draft, bool Cancelling, bool CanSteer,

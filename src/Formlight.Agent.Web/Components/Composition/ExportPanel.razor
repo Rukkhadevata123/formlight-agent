@@ -1,0 +1,94 @@
+@inject AgentDesk Desk
+
+<DeskPanel @ref="_panel" Title="导出对话" Css="export-panel" Closed="Closed">
+    @if (_error is not null)
+    {
+        <p role="alert">@_error</p>
+        <footer><button @onclick="Cancel">关闭</button></footer>
+    }
+    else if (_scope is { } scope)
+    {
+        <p class="export-title"><strong>@scope.Title</strong></p>
+        <div class="export-scope">
+            <div class="kv"><span>对话标识</span><span>@(scope.ConversationId.ToString("N")[..8]) · @(scope.Archived ? "已归档" : scope.Pinned ? "已固定" : "活跃")</span></div>
+            @if (scope.Title != scope.PromptTitle)
+            {
+                <div class="kv"><span>原问题摘要</span><span>@scope.PromptTitle</span></div>
+            }
+            <div class="kv"><span>工作区</span><span>@(Desk.Options.Workspaces.Find(scope.ProjectId)?.Name ?? scope.ProjectId)</span></div>
+            @if (scope.Branch is not null || scope.Commit is not null)
+            {
+                <div class="kv"><span>Git 起点</span><span>@(scope.Branch ?? scope.Commit)</span></div>
+            }
+            <div class="kv"><span>包含内容</span><span>@scope.TurnCount 轮对话 · @scope.ToolReceiptCount 条工具回执 · @scope.AttachmentLabelCount 条附件说明</span></div>
+            <div class="kv"><span>时间范围</span><span>@scope.FirstTurnAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") — @scope.LastTurnAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</span></div>
+        </div>
+
+        @if (scope.HasTruncatedReceipts)
+        {
+            <small class="accent">部分工具回执在保存时已截断，导出文件仅包含本机已保存的片段。</small>
+        }
+
+        <div class="export-warning" role="note">
+            <Icon Name="warn"/>
+            <div>
+                <strong>敏感信息与导出范围提示</strong>
+                <p>导出文件可能包含项目源码片段、文件路径、命令输出、错误日志与网页来源。分享或上传前请先核对内容。</p>
+                <small>仅导出用户可见且允许导出的字段，不会打包原始会话目录，也不包含本轮录制、私有推理项、提供方密钥或本机绝对路径。</small>
+            </div>
+        </div>
+
+        <div class="export-format">
+            <span>导出格式</span>
+            <div class="scope-options">
+                <button type="button" class="format-markdown" aria-pressed="@(_format == ExportFormat.Markdown ? "true" : "false")"
+                        @onclick="() => _format = ExportFormat.Markdown">Markdown (.md)</button>
+                <button type="button" class="format-jsonl" aria-pressed="@(_format == ExportFormat.Jsonl ? "true" : "false")"
+                        @onclick="() => _format = ExportFormat.Jsonl">JSONL (.jsonl)</button>
+            </div>
+        </div>
+
+        <footer>
+            <button type="button" @onclick="Cancel">取消</button>
+            <a class="primary export-download" href="@DownloadUrl" download>
+                <Icon Name="download"/>导出 @(_format == ExportFormat.Markdown ? "Markdown" : "JSONL")
+            </a>
+        </footer>
+    }
+</DeskPanel>
+
+@code {
+    [Parameter, EditorRequired] public Guid ConversationId { get; set; }
+    [Parameter, EditorRequired] public EventCallback Closed { get; set; }
+
+    private DeskPanel _panel = default!;
+    private ExportPreview? _scope;
+    private ExportFormat _format = ExportFormat.Markdown;
+    private string? _error;
+
+    private string DownloadUrl => $"/export/{ConversationId}?format={(_format == ExportFormat.Markdown ? "markdown" : "jsonl")}";
+
+    protected override void OnParametersSet()
+    {
+        _error = null;
+        _scope = null;
+        try
+        {
+            _scope = Desk.PreviewExport(ConversationId);
+        }
+        catch (InvalidDataException error)
+        {
+            _error = error.Message;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _error = "无法读取对话导出范围，请检查历史目录后重试。";
+        }
+    }
+
+    private async Task Cancel()
+    {
+        if (await _panel.ExitAsync())
+            await Closed.InvokeAsync();
+    }
+}

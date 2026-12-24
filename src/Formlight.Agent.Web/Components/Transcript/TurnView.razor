@@ -74,7 +74,8 @@
         else if (!string.IsNullOrWhiteSpace(step.Item.Text)) { <MessageText Text="@step.Item.Text"/> }
         @if (Details.Traces[step.Index].Length > 0)
         {
-            <ToolTrace @key="step.Index" Calls="Details.Traces[step.Index]" Conversation="Record.ConversationId" />
+            <ToolTrace @key="step.Index" Calls="Details.Traces[step.Index]" Conversation="Record.ConversationId"
+                       Sequence="Record.Sequence" AllowQuote="@(Active is null && !Locked && !Record.NeedsReview)" Quote="Quote" />
         }
     }
     @foreach (var note in Record.Instructions.Where(i => Record.Result.StepFor(i.RequestNumber) is null))
@@ -201,6 +202,8 @@
             }
             @if (Record.Answer is not null && !Record.NeedsReview)
             {
+                <button class="quote-turn" title="引用本轮内容" disabled="@Locked"
+                        @onclick="() => Quote.InvokeAsync(new(Record.ConversationId, Record.Sequence, QuoteKind.Answer))"><Icon Name="quote"/>引用</button>
                 <button class="remember" title="从本轮保存记忆" disabled="@Locked" @onclick="() => _remember = true"><Icon Name="bookmark"/>记住</button>
                 <button class="fork" disabled="@Locked" title="从本轮创建独立对话，不回滚文件" @onclick="() => _fork = true"><Icon Name="branch"/>分叉</button>
             }
@@ -237,6 +240,7 @@
     [Parameter] public bool Latest { get; set; }
     [Parameter] public EventCallback<TurnRecord> Continue { get; set; }
     [Parameter] public EventCallback<TurnLocation> Fork { get; set; }
+    [Parameter] public EventCallback<QuotePreset> Quote { get; set; }
     private bool _fork, _remember;
 
     private Task CreateBranch()

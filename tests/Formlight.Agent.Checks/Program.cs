@@ -83,6 +83,8 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(RecoveryChecks.LatestConstraint),
         new(ConversationFeatureChecks.AsideIsolation),
         new(ConversationFeatureChecks.BranchAndQuote),
+        new(ConversationFeatureChecks.ManageAndSearch),
+        new(ConversationFeatureChecks.ExportSafety),
         new(ConversationFeatureChecks.ConversationCli),
         new(ConversationFeatureChecks.ExplicitMemory),
         new(ConversationChecks.Steering),

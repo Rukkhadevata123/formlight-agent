@@ -8,7 +8,8 @@
 
 <div class="shell @(_drawer ? "expanded" : "") @(_collapsed ? "collapsed" : "") @(_inspect ? "inspecting" : "") @(_hideDetails ? "hidden-details" : "")" data-version="@_version">
     <button class="curtain" aria-label="关闭抽屉" @onclick="CloseDrawer"></button>
-    <ConversationRail Threads="_threads" Selected="ConversationId" Delete="Delete" Close="CloseDrawer"
+    <ConversationRail Threads="_threads" Selected="ConversationId" CurrentProject="@_project"
+                      Delete="Delete" Jump="JumpTo" Export="OpenExport" Quote="StartQuote" Close="CloseDrawer"
                       Collapse="() => _collapsed = true" Manage="Manage" Preferences="() => { CloseDrawer(); _preferences = true; }" />
     <main class="workbench">
         <header class="top">
@@ -22,6 +23,15 @@
                 <span class="branch" title="本轮开始时 · @reference"><Icon Name="branch" /><span>@reference</span></span>
             }
             <small class="local"><i class="dot success"></i>本机</small>
+            @if (_thread is { } activeThread)
+            {
+                @if (activeThread.Archived)
+                {
+                    <span class="archived-pill">已归档</span>
+                }
+                <button class="icon-button export-thread" title="导出对话" aria-label="导出对话"
+                        @onclick="() => OpenExport(activeThread.Id)"><Icon Name="download"/></button>
+            }
             <button class="icon-button theme" title="切换明暗主题" aria-label="切换明暗主题"><Icon Name="moon"/><Icon Name="sun"/></button>
             @if (Latest is { Record.Inherited: null })
             {
@@ -49,8 +59,8 @@
                         {
                             var next = index + 1 < _history.Length ? _history[index + 1] : _running;
                             <TurnView @key="item.Record.TurnId" Details="item" Active="@null" Inspect="InspectTurn"
-                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" Fork="Fork" Locked="@(_active is not null)"
-                                      Latest="@(next is null)" Continue="ContinueTurn" />
+                                      QueueStarted="@(next?.Record.FromQueue == true)" Restore="Restore" Fork="Fork" Quote="StartQuote"
+                                      Locked="@(_active is not null)" Latest="@(next is null)" Continue="ContinueTurn" />
                         }
                         @if (_running is not null)
                         {
@@ -79,6 +89,8 @@
                 {
                     <SideReply @key="(_project, ConversationId)" @ref="_aside" />
                     <Composer @key="(_project, ConversationId, _thread?.LastTurn)" DraftKey="(_project, ConversationId)" Empty="@(ConversationId is null)"
+                              Archived="@(_thread?.Archived == true)" RestoreThread="RestoreCurrent"
+                              QuoteRequest="_quoteRequest" QuoteRequestHandled="() => _quoteRequest = null"
                               Previous="@(_active is null ? Latest?.Record : null)"
                               Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
                               Submitted="Submit" Stop="Stop" Finish="FinishEarly" Manage="Manage" Withdraw="Withdraw" />
@@ -117,6 +129,10 @@
     {
         <HarnessPanel @key="_project" Project="@_project" Model="@_providers.FirstOrDefault(p => p.Label == _selected)"
                       Closed="() => _preferences = false" />
+    }
+    @if (_exporting is { } exportId)
+    {
+        <ExportPanel ConversationId="exportId" Closed="() => _exporting = null" />
     }
     @if (_managing) { <ProviderPanel Providers="_providers" Closed="ClosePanel" /> }
 </div>

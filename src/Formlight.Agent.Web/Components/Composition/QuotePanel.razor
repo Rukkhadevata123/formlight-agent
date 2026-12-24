@@ -1,44 +1,65 @@
 @inject AgentDesk Desk
 @inject DeskInterop Browser
 
-<DeskPanel Title="引用其他对话" @ref="_panel" Css="source-panel quote-panel" Closed="Closed">
+<DeskPanel Title="引用对话记录" @ref="_panel" Css="source-panel quote-panel" Closed="Closed">
     @if (_source is null)
     {
-        <p>选择一轮已完成的问答。原对话不会继续运行。</p>
-        <input class="source-path" type="search" aria-label="搜索其他对话" placeholder="搜索对话或工作区" @bind="_search" @bind:event="oninput"/>
+        <p>选择当前或其他对话中已保存的问题、回答或工具回执。原对话不会继续运行。</p>
+        <input class="source-path" type="search" aria-label="搜索可引用的对话" placeholder="搜索对话标题或工作区" @bind="_search" @bind:event="oninput"/>
         <div class="source-list quote-list">
             @foreach (var item in Matches())
             {
                 <button @key="item.Id" @onclick="() => Open(item)">
-                    <Icon Name="chat"/><span>@item.Title<small>@Workspace(item) · @(item.Id.ToString("N")[..8]) · @item.Updated.ToLocalTime().ToString("MM-dd HH:mm")</small></span>
+                    <Icon Name="@(item.Id == Current ? "bookmark" : "chat")"/>
+                    <span>
+                        @item.Title
+                        <small>@(item.Id == Current ? "当前对话 · " : "")@(item.Archived ? "已归档 · " : "")@Workspace(item) · @(item.Id.ToString("N")[..8]) · @item.Updated.ToLocalTime().ToString("MM-dd HH:mm")</small>
+                    </span>
                 </button>
             }
-            @if (!Matches().Any()) { <small>没有可引用的其他对话。</small> }
+            @if (!Matches().Any()) { <small>没有可引用的对话。</small> }
         </div>
     }
     else
     {
-        <p>@_source.Title</p>
-        <small>来源 · @(Desk.Options.Workspaces.Find(_source.Project)?.Root ?? _source.Project)</small>
+        <p>@_source.Title @( _source.Id == Current ? "（当前对话）" : "")</p>
+        <small>来源 · @(Desk.Options.Workspaces.Find(_source.Project)?.Root ?? _source.Project) · @(_source.Id.ToString("N")[..8])</small>
         @if (_source.Project != Project)
         {
             <p class="accent">来源在另一个工作区。请核对文字和目标模型。</p>
         }
         <div class="quote-controls">
-            <button @onclick="Back">重选对话</button>
+            <button type="button" @onclick="Back">重选对话</button>
             <label>第 <input type="number" min="1" max="@_last" aria-label="来源轮次" @bind="_number" @bind:after="Read"/> / @_last 轮</label>
             <div class="scope-options">
-                <button aria-pressed="@(!_answer ? "true" : "false")" @onclick="() => Switch(false)">问题</button>
-                <button aria-pressed="@(_answer ? "true" : "false")" @onclick="() => Switch(true)">回答</button>
+                <button type="button" class="quote-kind-prompt" aria-pressed="@(_kind == QuoteKind.Prompt ? "true" : "false")" @onclick="() => Switch(QuoteKind.Prompt)">问题</button>
+                <button type="button" class="quote-kind-tool" disabled="@(_receipts.Length == 0)" aria-pressed="@(_kind == QuoteKind.ToolResult ? "true" : "false")"
+                        @onclick="() => Switch(QuoteKind.ToolResult)">工具回执@(_receipts.Length > 0 ? $" ({_receipts.Length})" : "")</button>
+                <button type="button" class="quote-kind-answer" aria-pressed="@(_kind == QuoteKind.Answer ? "true" : "false")" @onclick="() => Switch(QuoteKind.Answer)">回答</button>
             </div>
         </div>
+        @if (_kind == QuoteKind.ToolResult && _receipts.Length > 0)
+        {
+            <div class="quote-receipts" aria-label="已保存的工具回执">
+                @foreach (var item in _receipts)
+                {
+                    <button type="button" @key="item.Index" class="quote-receipt-item" data-call="@item.CallId"
+                            aria-pressed="@(_receiptIndex == item.Index ? "true" : "false")"
+                            @onclick="() => SelectReceipt(item)">
+                        <strong>@item.ToolName</strong>
+                        <span>@item.CallId</span>
+                        <small>@item.Status · @item.Text.Length.ToString("N0") 字符@(item.Truncated ? " · 原回执已截断" : "")</small>
+                    </button>
+                }
+            </div>
+        }
         @if (_turn is not null)
         {
-            <textarea class="source-text" @key="(_turn.TurnId, _answer)" @ref="_body" readonly @onselect="CheckSelection" aria-label="原文" spellcheck="false">@_text</textarea>
+            <textarea class="source-text" @key="(_turn.TurnId, _kind, _receiptIndex)" @ref="_body" readonly @onselect="CheckSelection" aria-label="原文" spellcheck="false">@_text</textarea>
             <small>共 @_text.Length.ToString("N0") 个字符，可选取其中一段，最多 @ConversationQuote.Limit 个字符。</small>
             <div class="quote-preview">
-                <button @onclick="Preview">预览选区</button>
-                <button disabled="@(_text.Length > ConversationQuote.Limit)" @onclick="PreviewWhole">预览全文</button>
+                <button type="button" @onclick="Preview">预览选区</button>
+                <button type="button" disabled="@(_text.Length > ConversationQuote.Limit)" @onclick="PreviewWhole">预览全文</button>
                 @if (_selection is { } selection)
                 {
                     <small>@selection.Label · @selection.Text.Length 字符</small>
@@ -47,7 +68,7 @@
             </div>
             <footer>
                 <small>仅将预览内容随本轮发送至 @Destination</small>
-                <button class="primary" disabled="@(_selection is null)" @onclick="Attach">添加引用</button>
+                <button type="button" class="primary" disabled="@(_selection is null)" @onclick="Attach">添加引用</button>
             </footer>
         }
     }
@@ -58,23 +79,41 @@
     [Parameter, EditorRequired] public string Project { get; set; } = "";
     [Parameter] public Guid? Current { get; set; }
     [Parameter] public string? Destination { get; set; }
+    [Parameter] public QuotePreset? Preset { get; set; }
     [Parameter] public EventCallback<ConversationQuote> Selected { get; set; }
     [Parameter, EditorRequired] public EventCallback Closed { get; set; }
+
     private DeskPanel _panel = default!;
     private ElementReference _body;
     private ConversationSummary[] _threads = [];
     private ConversationSummary? _source;
     private TurnRecord? _turn;
+    private SavedToolReceipt[] _receipts = [];
+    private string? _callId;
+    private int? _receiptIndex;
     private ConversationQuote? _selection;
     private string _text = "", _search = "";
     private string? _error;
-    private bool _answer = true;
+    private QuoteKind _kind = QuoteKind.Answer;
     private int _last, _number;
     private long _preview;
 
     protected override void OnInitialized()
     {
-        _threads = [.. Desk.Threads().Where(t => t.Id != Current)];
+        var all = Desk.Threads();
+        _threads = Current is { } currentId
+            ? [.. all.OrderByDescending(t => t.Id == currentId)]
+            : all;
+
+        if (Preset is { } preset && _threads.FirstOrDefault(t => t.Id == preset.ConversationId) is { } target)
+        {
+            _source = target;
+            _number = preset.Sequence;
+            _kind = preset.Kind;
+            _callId = preset.CallId;
+            _receiptIndex = preset.ReceiptIndex;
+            Read(initial: false, loadLast: true);
+        }
     }
 
     private string Workspace(ConversationSummary thread)
@@ -85,6 +124,7 @@
     private IEnumerable<ConversationSummary> Matches()
     {
         return _threads.Where(t => t.Title.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+            t.PromptTitle.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
             Workspace(t).Contains(_search, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -94,18 +134,42 @@
         _source = null;
         _error = null;
         _turn = null;
+        _receipts = [];
+        _callId = null;
+        _receiptIndex = null;
         _selection = null;
     }
 
-    private void Switch(bool answer)
+    private void Switch(QuoteKind kind)
     {
-        _answer = answer;
+        _kind = kind;
+        if (kind != QuoteKind.ToolResult)
+        {
+            _callId = null;
+            _receiptIndex = null;
+        }
+        else if (_receipts.Length > 0 && (_receiptIndex is null || !_receipts.Any(r => r.Index == _receiptIndex)))
+        {
+            _callId = _receipts[0].CallId;
+            _receiptIndex = _receipts[0].Index;
+        }
+        Read();
+    }
+
+    private void SelectReceipt(SavedToolReceipt receipt)
+    {
+        _kind = QuoteKind.ToolResult;
+        _callId = receipt.CallId;
+        _receiptIndex = receipt.Index;
         Read();
     }
 
     private void Open(ConversationSummary thread)
     {
         _source = thread;
+        _kind = QuoteKind.Answer;
+        _callId = null;
+        _receiptIndex = null;
         Read(initial: true);
     }
 
@@ -114,7 +178,7 @@
         Read(initial: false);
     }
 
-    private void Read(bool initial)
+    private void Read(bool initial, bool loadLast = false)
     {
         _preview++;
         _selection = null;
@@ -124,15 +188,42 @@
         {
             var id = _source!.Id;
             var store = Desk.Options.Home.Store;
-            if (initial)
+            if (initial || loadLast)
             {
-                _last = store.Recent(id).First().Sequence;
-                _number = store.Recent(id).FirstOrDefault(t => t.Answer is not null && !t.NeedsReview)?.Sequence ?? _last;
+                var recent = store.Recent(id).ToArray();
+                if (recent.Length == 0)
+                    throw new InvalidDataException("找不到来源对话。");
+                _last = recent[0].Sequence;
+                if (initial)
+                {
+                    _number = recent.FirstOrDefault(t => t.Answer is not null && !t.NeedsReview)?.Sequence ?? _last;
+                }
             }
             if (_number < 1 || _number > _last)
                 throw new InvalidDataException("请核对轮次。");
+
             var turn = store.At(id, _number);
-            _text = ConversationQuote.Body(turn, _answer);
+            _receipts = [.. ConversationQuote.QuotableReceipts(turn)];
+            if (_kind == QuoteKind.ToolResult)
+            {
+                if (_receipts.Length == 0)
+                    throw new InvalidDataException("这一轮没有可引用的已保存工具回执。");
+                var selected = _receiptIndex is { } idx
+                    ? _receipts.FirstOrDefault(r => r.Index == idx)
+                    : _callId is not null
+                        ? _receipts.FirstOrDefault(r => r.CallId == _callId)
+                        : _receipts[0];
+                selected ??= _receipts[0];
+                _callId = selected.CallId;
+                _receiptIndex = selected.Index;
+            }
+            else
+            {
+                _callId = null;
+                _receiptIndex = null;
+            }
+
+            _text = ConversationQuote.Body(turn, _kind, _callId, _receiptIndex);
             _turn = turn;
         }
         catch (InvalidDataException e) { _error = e.Message; }
@@ -146,7 +237,7 @@
     {
         _preview++;
         _error = null;
-        try { _selection = ConversationQuote.Select(_turn!, _answer); }
+        try { _selection = ConversationQuote.Select(_turn!, _kind, callId: _callId, receiptIndex: _receiptIndex); }
         catch (InvalidDataException e) { _error = e.Message; }
     }
 
@@ -165,13 +256,15 @@
     {
         var revision = ++_preview;
         var turn = _turn;
-        var answer = _answer;
+        var kind = _kind;
+        var callId = _callId;
+        var receiptIndex = _receiptIndex;
         var selection = await Browser.SelectionAsync(_body);
         if (turn is null || revision != _preview || selection is not [var start, var end])
             return;
         _error = null;
         _selection = null;
-        try { _selection = ConversationQuote.Select(turn, answer, start, end); }
+        try { _selection = ConversationQuote.Select(turn, kind, start, end, callId, receiptIndex); }
         catch (InvalidDataException e) { _error = e.Message; }
     }
 

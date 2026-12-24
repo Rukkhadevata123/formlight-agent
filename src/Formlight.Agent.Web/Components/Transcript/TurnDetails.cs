@@ -49,6 +49,7 @@ public sealed class TurnDetails
             _ => record.Model ?? "模型未知"
         };
         Steps = new ToolDisplay[record.Result.Steps.Length][];
+        var ordinal = 0;
         foreach (var (index, step) in record.Result.Steps.Index())
         {
             // Completed, immutable receipts can outlive a progress update. Patch coverage changes with later requests.
@@ -57,10 +58,15 @@ public sealed class TurnDetails
                 previous.Steps[index].All(tool => !tool.Pending && tool.Patch is null))
             {
                 Steps[index] = previous.Steps[index];
+                ordinal += step.Exchanges.Length;
                 continue;
             }
+            var baseOrdinal = ordinal;
             Steps[index] = [.. step.Exchanges.Select((exchange, n) => new ToolDisplay(exchange,
-                $"tool-{record.TurnId:N}-{index}-{n}", running && record.Result.RequestForStep(index) == record.Result.RequestNumber))];
+                $"tool-{record.TurnId:N}-{index}-{n}",
+                running && record.Result.RequestForStep(index) == record.Result.RequestNumber,
+                baseOrdinal + n))];
+            ordinal += step.Exchanges.Length;
         }
         Calls = [.. Steps.SelectMany(s => s)];
         Traces = JoinPageBatches();
@@ -150,6 +156,8 @@ public sealed class ToolDisplay
 {
     internal ToolExchange Exchange { get; }
     internal string Anchor { get; }
+    internal int Ordinal { get; }
+    internal bool CanQuote { get; }
     internal string Name => Exchange.Call.Name;
     internal string Argument { get; }
     internal string Summary { get; }
@@ -190,11 +198,14 @@ public sealed class ToolDisplay
         _ => "terminal"
     };
 
-    internal ToolDisplay(ToolExchange exchange, string anchor, bool activeBatch)
+    internal ToolDisplay(ToolExchange exchange, string anchor, bool activeBatch, int ordinal = 0)
     {
         Exchange = exchange;
         Anchor = anchor;
+        Ordinal = ordinal;
         var (call, result) = exchange;
+        CanQuote = !(activeBatch && result.Status is ToolStatus.Uncertain or ToolStatus.Skipped) &&
+            ToolReceiptText.ExtractReceipt(exchange, ordinal).CanQuote;
         if (result.Status == ToolStatus.InvalidArguments)
         {
             Status = "参数有误";

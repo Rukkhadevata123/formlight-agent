@@ -8,7 +8,7 @@
         }
         else if (group.Items.Count == 1)
         {
-            <ToolCallView @key="first.Anchor" Tool="first" />
+            <ToolCallView @key="first.Anchor" Tool="first" Conversation="Conversation" Sequence="Sequence" AllowQuote="AllowQuote" Quote="Quote" />
         }
         else
         {
@@ -28,7 +28,7 @@
                 </summary>
                 @foreach (var call in group.Items)
                 {
-                    <ToolCallView @key="call.Anchor" Tool="call" />
+                    <ToolCallView @key="call.Anchor" Tool="call" Conversation="Conversation" Sequence="Sequence" AllowQuote="AllowQuote" Quote="Quote" />
                 }
             </details>
         }
@@ -37,5 +37,8 @@
 
 @code {
     [Parameter, EditorRequired] public Guid Conversation { get; set; }
+    [Parameter] public int Sequence { get; set; }
+    [Parameter] public bool AllowQuote { get; set; }
+    [Parameter] public EventCallback<QuotePreset> Quote { get; set; }
     [Parameter, EditorRequired] public ToolDisplay[] Calls { get; set; } = [];
 }

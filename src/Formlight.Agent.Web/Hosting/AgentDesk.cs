@@ -128,28 +128,56 @@ internal sealed class AgentDesk : IAsyncDisposable
         finally { _registry.Release(); }
     }
 
-    private ConversationSummary Describe(TurnRecord record, ConversationSummary? previous = null)
+    private ConversationSummary Describe(TurnRecord record, ConversationSummary? previous = null, ConversationMetadata? metadata = null)
     {
-        var prompt = record.Prompt.Trim();
-        if (ContextCheckpoint.Focus(prompt) is not null || ConversationContext.IsContinuation(prompt))
+        string? metadataError = null;
+        if (metadata is null)
         {
-            prompt = previous?.Title ?? _store.Recent(record.ConversationId).Skip(1)
-                .FirstOrDefault(r => ContextCheckpoint.Focus(r.Prompt) is null &&
-                    !ConversationContext.IsContinuation(r.Prompt))?.Prompt.Trim() ?? prompt;
+            if (previous is not null)
+            {
+                metadata = new(previous.CustomTitle, previous.Pinned, previous.PinnedAt,
+                    previous.Archived, previous.ArchivedAt, previous.MetadataVersion);
+            }
+            else
+            {
+                try { metadata = _store.ReadMetadata(record.ConversationId); }
+                catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                {
+                    _log.LogWarning("Conversation metadata for {Conversation} could not be read ({Error})",
+                        record.ConversationId, error.GetType().Name);
+                    metadata = ConversationMetadata.Empty;
+                    metadataError = "对话元数据无法读取，已保留原文件。";
+                }
+            }
         }
-        var title = Utf16Text.Shorten(prompt, 80);
-        if (record.Inherited is not null)
-            title = $"分支 · {title}";
-        return new(record.ConversationId, record.TurnId, title, record.Target.ProjectId, record.StartedAt, record.Model, false)
+
+        var promptTitle = _store.DerivePromptTitle(record, previous?.PromptTitle);
+        var displayTitle = metadata.Title ?? promptTitle;
+        return new(record.ConversationId, record.TurnId, displayTitle, record.Target.ProjectId, record.StartedAt,
+            record.Model, false, metadataError, previous?.Revision ?? 0)
         {
-            Review = record.Review?.Target
+            Review = record.Review?.Target,
+            PromptTitle = promptTitle,
+            CustomTitle = metadata.Title,
+            Pinned = metadata.Pinned,
+            PinnedAt = metadata.PinnedAt,
+            Archived = metadata.Archived,
+            ArchivedAt = metadata.ArchivedAt,
+            MetadataVersion = metadata.Version
         };
     }
 
     internal ConversationSummary[] Threads()
     {
         lock (_gate)
-            return [.. _threads.Values.Select(t => t.Summary).OrderByDescending(t => t.Updated)];
+        {
+            return [.. _threads.Values.Select(t => t.Summary)
+                .OrderBy(t => t.Archived)
+                .ThenByDescending(t => !t.Archived && t.Pinned)
+                .ThenByDescending(t => t.Archived ? t.ArchivedAt ?? t.Updated : t.Updated)
+                .ThenByDescending(t => t.PinnedAt ?? DateTimeOffset.MinValue)
+                .ThenBy(t => t.Id)];
+        }
     }
 
     internal (ConversationSummary[] Threads, ActiveView? Active) View(Guid? selected)
@@ -190,6 +218,154 @@ internal sealed class AgentDesk : IAsyncDisposable
             }
             var start = Math.Max(1, before - count);
             return [.. Enumerable.Range(start, before - start).Select(n => _store.At(expected.Id, n))];
+        }
+    }
+
+    // Load enough recent turns to cover a jump destination in an older page.
+    internal TurnRecord[] ReadThrough(Guid id, int targetSequence, int minimumCount)
+    {
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.ContainsKey(id))
+                    return [];
+            }
+            var latest = _store.Recent(id).FirstOrDefault();
+            if (latest is null)
+                return [];
+            var clamped = Math.Clamp(targetSequence, 1, latest.Sequence);
+            var needed = Math.Max(minimumCount, latest.Sequence - clamped + 1);
+            return [.. _store.Recent(id).Take(needed).Reverse()];
+        }
+    }
+
+    internal ConversationSummary Rename(ConversationSummary expected, string? title)
+    {
+        return UpdateMetadata(expected, () => _store.Rename(expected.Id, expected.MetadataVersion, title));
+    }
+
+    internal ConversationSummary SetPinned(ConversationSummary expected, bool pinned)
+    {
+        return UpdateMetadata(expected, () => _store.SetPinned(expected.Id, expected.MetadataVersion, pinned));
+    }
+
+    internal ConversationSummary SetArchived(ConversationSummary expected, bool archived)
+    {
+        return UpdateMetadata(expected, () => archived && Jobs.HasActive(expected.Id)
+            ? throw new InvalidDataException("后台任务仍在运行，请先停止任务或等待完成后再归档。")
+            : _store.SetArchived(expected.Id, expected.MetadataVersion, archived));
+    }
+
+    private ConversationSummary UpdateMetadata(ConversationSummary expected, Func<ConversationMetadata> apply)
+    {
+        ConversationSummary updated;
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.TryGetValue(expected.Id, out var current) || current.Busy)
+                    throw new InvalidDataException("对话正在运行或已不存在，请稍后重试。");
+                if (current.Summary.MetadataVersion != expected.MetadataVersion)
+                    throw new InvalidDataException("对话名称或状态已在其他标签页更新，请核对后重试。");
+                var metadata = apply();
+                updated = current.Summary with
+                {
+                    Title = metadata.Title ?? current.Summary.PromptTitle,
+                    CustomTitle = metadata.Title,
+                    Pinned = metadata.Pinned,
+                    PinnedAt = metadata.PinnedAt,
+                    Archived = metadata.Archived,
+                    ArchivedAt = metadata.ArchivedAt,
+                    MetadataVersion = metadata.Version,
+                    Error = null,
+                    Revision = current.Summary.Revision + 1
+                };
+                _threads[expected.Id] = new(updated);
+            }
+        }
+        Updates.Signal();
+        return updated;
+    }
+
+    internal bool CanQuote(ConversationQuote quote)
+    {
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.ContainsKey(quote.Source.ConversationId))
+                    return false;
+            }
+            try
+            {
+                _store.VerifyQuote(quote, destination: null);
+                return true;
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                return false;
+            }
+        }
+    }
+
+    internal async Task<HistorySearchPage> SearchHistoryAsync(string query, Guid? conversationId = null,
+        string? projectId = null, bool includeArchived = true, int offset = 0, int limit = 20,
+        CancellationToken cancellationToken = default)
+    {
+        System.Collections.Immutable.ImmutableHashSet<Guid> allowed;
+        lock (_gate)
+            allowed = [.. _threads.Keys];
+        var scope = new HistorySearchScope
+        {
+            ConversationId = conversationId,
+            ProjectId = projectId,
+            AllowedConversations = allowed,
+            IncludeArchived = includeArchived
+        };
+        var request = new HistorySearchQuery(query, scope, offset, limit);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, cancellationToken);
+        return await Task.Run(() => _store.SearchHistory(request, linked.Token), linked.Token);
+    }
+
+    internal HistorySegmentRead ReadHistorySegment(HistorySegmentKey key, int start = 0, int? maxLength = null)
+    {
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.ContainsKey(key.Location.ConversationId))
+                    throw new InvalidDataException("原对话已删除或不可访问，无法读取原文。");
+            }
+            return _store.ReadHistorySegment(key, start, maxLength);
+        }
+    }
+
+    internal ExportPreview PreviewExport(Guid conversationId)
+    {
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.ContainsKey(conversationId))
+                    throw new InvalidDataException("原对话已删除或不可访问，无法导出。");
+            }
+            return _store.PreviewExport(conversationId);
+        }
+    }
+
+    internal ExportDocument ExportConversation(Guid conversationId, ExportFormat format)
+    {
+        lock (_history)
+        {
+            string workspaceLabel;
+            lock (_gate)
+            {
+                if (!_threads.TryGetValue(conversationId, out var current))
+                    throw new InvalidDataException("原对话已删除或不可访问，无法导出。");
+                workspaceLabel = Options.Workspaces.Find(current.Summary.Project)?.Name ?? current.Summary.Project;
+            }
+            return _store.ExportConversation(conversationId, format, workspaceLabel);
         }
     }
 
@@ -267,9 +443,11 @@ internal sealed class AgentDesk : IAsyncDisposable
             {
                 if (!_threads.TryGetValue(expected.Id, out var current) || current.Busy || current.Summary.LastTurn != expected.LastTurn)
                     throw new InvalidDataException("对话正在运行或已更新，请重新确认。");
+                if (current.Summary.MetadataVersion != expected.MetadataVersion)
+                    throw new InvalidDataException("对话名称或状态已更改，请重新确认删除。");
                 if (Jobs.HasActive(expected.Id))
                     throw new InvalidDataException("后台任务仍在运行，请先停止任务或等待完成。");
-                _store.Delete(expected.Id, expected.LastTurn, notes);
+                _store.Delete(expected.Id, expected.LastTurn, notes, expected.MetadataVersion);
                 _threads.Remove(expected.Id);
             }
             MemoriesChanged();
@@ -359,6 +537,8 @@ internal sealed class AgentDesk : IAsyncDisposable
                 {
                     throw new InvalidDataException("对话正在准备或已更新，请核对最新一轮。");
                 }
+                if (previous.Summary.Archived)
+                    throw new InvalidDataException("这段对话已归档，请先恢复后再继续发送。");
                 previous.Preparing = true;
             }
             _preparing.Add(ready.Task);

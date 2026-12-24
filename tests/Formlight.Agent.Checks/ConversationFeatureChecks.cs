@@ -81,8 +81,9 @@ internal static class ConversationFeatureChecks
                 0 => ToolStream("preview", "apply_patch", patch),
                 1 => Answer("left🌿ONLY-THISright " + JsonElement.Parse(LastOutput(body.GetProperty("input"))).GetProperty("callId").GetString()),
                 2 => Answer("ORIGINAL-LATER"),
-                3 => Answer("BRANCH"),
-                4 => Answer("QUOTED"),
+                3 => Answer("SAME-QUOTED"),
+                4 => Answer("BRANCH"),
+                5 => Answer("QUOTED"),
                 _ => throw new InvalidOperationException("Unexpected request.")
             }
         };
@@ -91,18 +92,40 @@ internal static class ConversationFeatureChecks
         await FinishedAsync(desk, id, token);
         var first = store.At(id, 1);
         var preview = first.Result.Steps[0].Exchanges.Single().Result.OutputId!.Value.ToString();
-        var quote = ConversationQuote.Select(first, true, 6, 15);
+        var quote = ConversationQuote.Select(first, QuoteKind.Answer, 6, 15);
         Expect(quote.Text == "ONLY-THIS", "Wrong UTF-16 selection.");
-        Reject(() => ConversationQuote.Select(first, true, 5, 12));
-        Reject(() => ConversationQuote.Select(first, true, 1, 100));
+        Reject(() => ConversationQuote.Select(first, QuoteKind.Answer, 5, 12));
+        Reject(() => ConversationQuote.Select(first, QuoteKind.Answer, 1, 100));
         Reject(() => store.VerifyQuote(quote with { Text = "forged" }, null));
-        Reject(() => store.VerifyQuote(quote, id));
+        // P2.2 extends quoting to allow same-conversation and saved tool-receipt references.
+        store.VerifyQuote(quote, id);
+        var receipts = ConversationQuote.QuotableReceipts(first);
+        Expect(receipts is [{ CallId: "preview", ToolName: "apply_patch" }], "Missing saved tool receipt for quoting.");
+        var toolBody = ConversationQuote.Body(first, QuoteKind.ToolResult, "preview", 0);
+        var pendingStart = toolBody.IndexOf("pending", StringComparison.Ordinal);
+        Expect(pendingStart >= 0 && !toolBody.Contains(preview, StringComparison.Ordinal),
+            $"Tool receipt quote body omitted diff or leaked outputId handle: {toolBody}");
+        var toolQuote = ConversationQuote.Select(first, QuoteKind.ToolResult, pendingStart, pendingStart + 7, "preview", 0);
+        Expect(toolQuote.Text == "pending" && toolQuote.ToolName == "apply_patch", "Wrong tool receipt quote.");
+        store.VerifyQuote(toolQuote, id);
+        Reject(() => store.VerifyQuote(toolQuote with { ToolName = "bash" }, id));
+        Reject(() => store.VerifyQuote(toolQuote with { CallId = "other" }, id));
+        Reject(() => ConversationQuote.Select(first, QuoteKind.ToolResult, 0, 4, "missing"));
         Reject(() => store.Fork(first.Location with { TurnId = Guid.NewGuid() }));
         await desk.StartAsync(new("ORIGINAL-NEXT", "local", choice, false, id, first.TurnId, false));
         await FinishedAsync(desk, id, token);
         Expect(!transport.Requests[2].GetRawText().Contains(preview, StringComparison.Ordinal),
             "An expired preview quoted by the assistant reached the next request.");
-        var original = JsonSerializer.Serialize(desk.Read(id, 2));
+        var second = store.At(id, 2);
+        await desk.StartAsync(new("same-thread-quote", "local", choice, false, id, second.TurnId, false,
+            Inputs: new() { Quotes = [quote, toolQuote] }));
+        await FinishedAsync(desk, id, token);
+        var sameThreadWire = transport.Requests[3].GetRawText();
+        Expect(sameThreadWire.Contains("ONLY-THIS", StringComparison.Ordinal) &&
+            sameThreadWire.Contains("pending", StringComparison.Ordinal) &&
+            !sameThreadWire.Contains(preview, StringComparison.Ordinal),
+            "Same-conversation answer and tool-receipt quotes were not delivered cleanly.");
+        var original = JsonSerializer.Serialize(desk.Read(id, 3));
         var branch = desk.Fork(first.Location);
         var inherited = store.At(branch, 1);
         Expect(inherited.ConversationId != id && inherited.TurnId != first.TurnId && inherited.Inherited?.Source == first.Location &&
@@ -114,23 +137,58 @@ internal static class ConversationFeatureChecks
             !JsonSerializer.Serialize(inherited).Contains(preview, StringComparison.Ordinal), "Fork inherited live state.");
         await desk.StartAsync(new("continue", "local", choice, false, branch, inherited.TurnId, false));
         await FinishedAsync(desk, branch, token);
-        var continued = transport.Requests[3].GetRawText();
+        var continued = transport.Requests[4].GetRawText();
         Expect(continued.Contains("ORIGINAL-FIRST", StringComparison.Ordinal) && continued.Contains("ONLY-THIS", StringComparison.Ordinal) &&
             !continued.Contains("ORIGINAL-NEXT", StringComparison.Ordinal) && !continued.Contains(preview, StringComparison.Ordinal) &&
             !File.Exists(Path.Combine(files.First, "fork.txt")) && store.At(branch, 2).PriorCosts!.Missing == 0,
             "Fork omitted the selected answer, copied a later task or retained a preview or charge.");
 
         var cited = await desk.StartAsync(new("explain", "local", choice, false, null, null, false, Record: true,
-            Inputs: new() { Quotes = [quote] }));
+            Inputs: new() { Quotes = [quote, toolQuote] }));
         await FinishedAsync(desk, cited, token);
-        var request = transport.Requests[4].GetRawText();
-        Expect(request.Contains("ONLY-THIS", StringComparison.Ordinal) && !request.Contains("right", StringComparison.Ordinal) &&
+        var request = transport.Requests[5].GetRawText();
+        Expect(request.Contains("ONLY-THIS", StringComparison.Ordinal) && request.Contains("pending", StringComparison.Ordinal) &&
+            !request.Contains("right", StringComparison.Ordinal) &&
             !request.Contains("ORIGINAL-FIRST", StringComparison.Ordinal) &&
             !JsonSerializer.Serialize(store.At(cited, 1)).Contains("ONLY-THIS", StringComparison.Ordinal) &&
-            original == JsonSerializer.Serialize(desk.Read(id, 2)), "Quote leaked adjacent text or modified source.");
+            original == JsonSerializer.Serialize(desk.Read(id, 3)), "Quote leaked adjacent text or modified source.");
+        Expect(desk.CanQuote(quote) && desk.CanQuote(toolQuote), "Valid quotes reported unavailable before deletion.");
         desk.Delete(desk.Threads().Single(t => t.Id == id));
+        Expect(!desk.CanQuote(quote) && !desk.CanQuote(toolQuote), "Deleted source left unsent quotes valid.");
         Reject(() => store.VerifyQuote(quote, cited));
-        Expect(new AgentHome(path).Store.At(branch, 1).Answer == inherited.Answer, "Fork depended on deleted source.");
+        Reject(() => store.VerifyQuote(toolQuote, cited));
+        Expect(store.At(cited, 1).AttachmentLabels.Length == 2 &&
+            new AgentHome(path).Store.At(branch, 1).Answer == inherited.Answer,
+            "Deleting source affected already-sent quote labels or an existing fork.");
+
+        // Confirm LF normalization, UTF-16 boundaries and 4096-unit limit on emoji tool results.
+        var emojiStore = new ConversationStore(Path.Combine(files.Home, "emoji-quotes"));
+        var target = new WorkspaceBinding("local", "main", "main", null, "local:TEST", "dir-emoji");
+        var emojiPayload = JsonSerializer.Serialize(new
+        {
+            callId = Guid.NewGuid().ToString(),
+            outcome = "Completed",
+            cleanup = "Complete",
+            data = new { exitCode = 0, outputTruncated = false, stdout = "A\r\n🚀B\r\n" + new string('z', 4100), stderr = "⚠️ERR" }
+        });
+        Guid emojiConv;
+        using (var turn = emojiStore.Begin(target, "emoji tool check"))
+        {
+            emojiConv = turn.Snapshot.ConversationId;
+            var tool = Tools.WorkspaceTools.ReadFile((_, _, _, _) => Task.FromResult(new ToolResult(ToolStatus.Completed, emojiPayload)));
+            var model = new RecordingModel([.. Call("emoji-call", """{"path":"emoji.log"}"""), new ResponseCompleted()],
+                [new TextDelta("done"), new ResponseCompleted()]);
+            await new AgentLoop(model, [tool]).RunAsync(turn, token);
+        }
+        var savedEmoji = emojiStore.At(emojiConv, 1);
+        var normalizedTool = ConversationQuote.Body(savedEmoji, QuoteKind.ToolResult, "emoji-call", 0);
+        Expect(normalizedTool.StartsWith("A\n🚀B\n", StringComparison.Ordinal) && normalizedTool.Contains("stderr:\n⚠️ERR", StringComparison.Ordinal),
+            "Tool receipt did not normalize CRLF to LF or combine stderr.");
+        Expect(ConversationQuote.Select(savedEmoji, QuoteKind.ToolResult, 2, 5, "emoji-call", 0).Text == "🚀B",
+            "Emoji tool selection failed at valid surrogate boundary.");
+        Reject(() => ConversationQuote.Select(savedEmoji, QuoteKind.ToolResult, 3, 5, "emoji-call", 0)); // Split high/low surrogate of 🚀
+        Reject(() => ConversationQuote.Select(savedEmoji, QuoteKind.ToolResult, 0, 4097, "emoji-call", 0)); // Exceeds 4096 limit
+        Reject(() => ConversationQuote.Select(savedEmoji, QuoteKind.ToolResult, 1, 2, "emoji-call", 0)); // Whitespace only
     }
 
     internal static async Task ExplicitMemory(CancellationToken token)
@@ -185,7 +243,12 @@ internal static class ConversationFeatureChecks
         using var files = new WorkspaceFixture();
         var path = files.Settings;
         var options = await ConfigureLocalAsync(files, token);
-        var service = new ResponseFixture(Answer("leftRIGHT"), Answer("quoted"));
+        File.WriteAllText(Path.Combine(files.First, "guide.txt"), "alpha🚀beta\n");
+        var service = new ResponseFixture(
+            ToolStream("read-1", "read_file", """{"path":"guide.txt"}"""),
+            Answer("leftRIGHT"),
+            Answer("quoted"),
+            Answer("same-and-tool"));
         using var http = new HttpClient(service);
         var cli = new AskCommand(http);
         using var trace = new StringWriter();
@@ -208,8 +271,293 @@ internal static class ConversationFeatureChecks
         await Run(["forget", id, note, .. settings]);
         Expect(await Run(["memories", id, .. settings]) == "[]", "Failed to forget note.");
         await Run(["ask", .. settings, "--root", files.First, "--quote", $"{id}:1:answer:5-9", "different"]);
-        var sent = service.Requests[1].GetRawText();
-        Expect(service.Requests.Count == 2 && sent.Contains("RIGHT", StringComparison.Ordinal) &&
-            !sent.Contains("leftRIGHT", StringComparison.Ordinal), "CLI quote or offline commands sent extra data.");
+        var sent = service.Requests[2].GetRawText();
+        Expect(sent.Contains("RIGHT", StringComparison.Ordinal) &&
+            !sent.Contains("leftRIGHT", StringComparison.Ordinal), "CLI quote sent extra data.");
+
+        // Same-conversation answer + tool-receipt quote via CLI.
+        await Run(["ask", .. settings, "--root", files.First, "--resume", id,
+            "--quote", $"{id}:1:answer:5-9", "--quote", $"{id}:1:tool:read-1:6-11", "check-tool"]);
+        var toolTexts = service.Requests[3].GetProperty("input").EnumerateArray()
+            .Where(item => item.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+            .SelectMany(item => item.GetProperty("content").EnumerateArray())
+            .Where(part => part.TryGetProperty("text", out _))
+            .Select(part => part.GetProperty("text").GetString() ?? "")
+            .ToArray();
+        Expect(service.Requests.Count == 4 &&
+            toolTexts.Any(t => t.Contains("RIGHT", StringComparison.Ordinal)) &&
+            toolTexts.Any(t => t.Contains("🚀beta", StringComparison.Ordinal)),
+            "CLI same-conversation or tool quote failed.");
+
+        // Offline CLI rename, pin, archive, restore, search and export.
+        using (var renamedDoc = JsonDocument.Parse(await Run(["rename", id, "CLI 命名", .. settings])))
+            Expect(renamedDoc.RootElement.GetProperty("title").GetString() == "CLI 命名", "CLI rename failed.");
+        using (var pinnedDoc = JsonDocument.Parse(await Run(["pin", id, .. settings])))
+            Expect(pinnedDoc.RootElement.GetProperty("pinned").GetBoolean(), "CLI pin failed.");
+        using (var archivedDoc = JsonDocument.Parse(await Run(["archive", id, .. settings])))
+            Expect(archivedDoc.RootElement.GetProperty("archived").GetBoolean(), "CLI archive failed.");
+        using (var searchDoc = JsonDocument.Parse(await Run(["search", "🚀beta", "--conversation", id, .. settings])))
+        {
+            var hits = searchDoc.RootElement.GetProperty("hits").EnumerateArray().ToArray();
+            Expect(hits.Any(h => h.GetProperty("segment").GetProperty("kind").GetString() == "ToolResult" &&
+                h.GetProperty("segment").GetProperty("callId").GetString() == "read-1"), "CLI search missed tool result.");
+        }
+        var exportedMd = await Run(["export", id, "--format", "markdown", .. settings]);
+        var exportedJsonl = await Run(["export", id, "--format", "jsonl", .. settings]);
+        var jsonlLines = exportedJsonl.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        using (var headerDoc = JsonDocument.Parse(jsonlLines[0]))
+        using (var turnDoc = JsonDocument.Parse(jsonlLines[1]))
+        {
+            Expect(exportedMd.Contains("# CLI 命名", StringComparison.Ordinal) &&
+                exportedMd.Contains("🚀beta", StringComparison.Ordinal) &&
+                headerDoc.RootElement.GetProperty("type").GetString() == "conversation" &&
+                headerDoc.RootElement.GetProperty("title").GetString() == "CLI 命名" &&
+                turnDoc.RootElement.GetProperty("tools")[0].GetProperty("output").GetString()!.Contains("🚀beta", StringComparison.Ordinal),
+                "CLI export failed.");
+        }
+        using (var restoredDoc = JsonDocument.Parse(await Run(["restore", id, .. settings])))
+            Expect(!restoredDoc.RootElement.GetProperty("archived").GetBoolean(), "CLI restore failed.");
+        using (var unpinnedDoc = JsonDocument.Parse(await Run(["unpin", id, .. settings])))
+            Expect(!unpinnedDoc.RootElement.GetProperty("pinned").GetBoolean(), "CLI unpin failed.");
+        using var clearedDoc = JsonDocument.Parse(await Run(["rename", id, "--clear", .. settings]));
+        Expect(clearedDoc.RootElement.GetProperty("title").ValueKind == JsonValueKind.Null, "CLI clear title failed.");
+    }
+
+    internal static async Task ManageAndSearch(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        files.PrepareFiles();
+        var path = files.Settings;
+        var chineseDir = Directory.CreateDirectory(Path.Combine(files.First, "示例 源码"));
+        File.WriteAllText(Path.Combine(chineseDir.FullName, "核心.cs"), "public static class CoreApp { // 🚀 校验通过\n}\n");
+        var options = await ConfigureAsync(path, token, "--root", files.First, "--workspace", "other", files.Second);
+        var choice = options.Providers.Choices().Single();
+        var store = options.Home.Store;
+
+        var step = 0;
+        var transport = new ResponseFixture
+        {
+            Respond = _ => step++ switch
+            {
+                0 => ToolStream("read-cn", "read_file", """{"path":"示例 源码/核心.cs"}"""),
+                1 => Answer("已读取 `示例 源码/核心.cs`，包含 🚀 校验通过。"),
+                2 => Answer("第二轮跟进完成。"),
+                3 => ToolStream("bash-emoji", "bash", """{"command":"printf '🎯 第二个同名对话\\n'"}"""),
+                4 => Answer("同名对话的另一份结果。"),
+                5 => Answer("其他工作区讨论。"),
+                6 => Answer("恢复后的续问结果。"),
+                _ => throw new InvalidOperationException("Unexpected request.")
+            }
+        };
+
+        Guid firstId, secondId, otherId;
+        HistorySegmentKey deletedSegment;
+        await using (var desk = Open(options, transport, token))
+        {
+            firstId = await desk.StartAsync(new("同名问题 · 核对入口", "local", choice, false, null, null, false));
+            await FinishedAsync(desk, firstId, token);
+            var firstTurn1 = store.At(firstId, 1);
+
+            await desk.StartAsync(new("继续核对第二轮", "local", choice, false, firstId, firstTurn1.TurnId, false));
+            await FinishedAsync(desk, firstId, token);
+
+            secondId = await desk.StartAsync(new("同名问题 · 核对入口", "local", choice, false, null, null, false));
+            await FinishedAsync(desk, secondId, token);
+
+            otherId = await desk.StartAsync(new("独立工作区问题", "other", choice, false, null, null, false));
+            await FinishedAsync(desk, otherId, token);
+
+            // Separate display title from original prompt; simulate two tabs racing on MetadataVersion = 0.
+            var tabAView = desk.Threads().Single(t => t.Id == firstId);
+            var tabBView = tabAView;
+            Expect(tabAView.CustomTitle is null && tabAView.PromptTitle == tabAView.Title, "Default title was not separated.");
+            Reject(() => desk.Rename(tabAView, "   "));
+            Reject(() => desk.Rename(tabAView, "bad\ntitle"));
+            Reject(() => desk.Rename(tabAView, new string('x', ConversationMetadata.TitleLimit + 1)));
+
+            var renamedA = desk.Rename(tabAView, "同名专题");
+            Expect(renamedA.Title == "同名专题" && renamedA.CustomTitle == "同名专题" &&
+                renamedA.PromptTitle == tabAView.PromptTitle && renamedA.MetadataVersion == 1,
+                "Rename did not preserve original prompt title or advance version.");
+            Reject(() => desk.Rename(tabBView, "旧标签改名"));
+            var renamedSecond = desk.Rename(desk.Threads().Single(t => t.Id == secondId), "同名专题");
+            Expect(renamedSecond.Title == "同名专题", "Same-title rename on second conversation failed.");
+
+            // Pin firstId -> sorts ahead of newer unpinned active threads.
+            var pinned = desk.SetPinned(renamedA, true);
+            Expect(desk.Threads()[0].Id == firstId && pinned.Pinned, "Pinned thread did not sort first.");
+
+            // Search across custom title, Chinese path, and emoji tool results with paging and scope filters.
+            var titlePage = await desk.SearchHistoryAsync("同名专题", limit: 1, cancellationToken: token);
+            Expect(titlePage.Hits.Length == 1 && titlePage.HasMore, "Search paging did not report HasMore.");
+            var titlePage2 = await desk.SearchHistoryAsync("同名专题", offset: 1, limit: 10, cancellationToken: token);
+            var matchedIds = titlePage.Hits.Concat(titlePage2.Hits).Select(h => h.Segment.Location.ConversationId).Distinct().ToArray();
+            Expect(matchedIds.Contains(firstId) && matchedIds.Contains(secondId),
+                "Same-title conversations were conflated in search.");
+
+            var pathPage = await desk.SearchHistoryAsync("示例 源码/核心.cs", cancellationToken: token);
+            Expect(pathPage.Hits.Any(h => h.Segment.Kind == HistorySnippetKind.FilePath && h.Segment.CallId == "read-cn" &&
+                h.Path == "示例 源码/核心.cs"), "Chinese file path search hit missing call ID or path.");
+
+            var emojiPage = await desk.SearchHistoryAsync("🚀 校验通过", cancellationToken: token);
+            var toolHit = emojiPage.Hits.Single(h => h.Segment.Kind == HistorySnippetKind.ToolResult && h.Segment.CallId == "read-cn");
+            Expect(ToolReceiptText.IsWellFormedUtf16(toolHit.Excerpt) && toolHit.ToolName == "read_file",
+                "Emoji excerpt split a surrogate pair or missed tool name.");
+            var fullSegment = desk.ReadHistorySegment(toolHit.Segment);
+            Expect(fullSegment.Text.Contains("CoreApp", StringComparison.Ordinal) && fullSegment.TotalLength >= toolHit.Excerpt.Length,
+                "On-demand segment read did not return full saved tool output.");
+
+            var otherScoped = await desk.SearchHistoryAsync("核心.cs", projectId: "other", cancellationToken: token);
+            Expect(otherScoped.Hits.IsEmpty, "Project scope leaked hits from another workspace.");
+
+            var secondEmojiPage = await desk.SearchHistoryAsync("🎯 第二个同名对话", cancellationToken: token);
+            deletedSegment = secondEmojiPage.Hits.Single(h => h.Segment.Kind == HistorySnippetKind.ToolResult).Segment;
+
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            var threwCancel = false;
+            try { _ = store.SearchHistory(new("核心.cs"), cancelled.Token); }
+            catch (OperationCanceledException) { threwCancel = true; }
+            Expect(threwCancel, "Search did not honor CancellationToken.");
+        }
+
+        // Restart host: verify custom titles, pins, and exact turn sequence numbers survived.
+        var reloadedOptions = await Web.Hosting.WebOptions.LoadAsync(["--settings", path, "--root", files.First, "--workspace", "other", files.Second], token);
+        await using var restarted = Open(reloadedOptions, transport, token);
+        var afterRestart = restarted.Threads().Single(t => t.Id == firstId);
+        Expect(afterRestart is { Title: "同名专题", CustomTitle: "同名专题", Pinned: true, Archived: false, MetadataVersion: 2 } &&
+            restarted.Read(firstId, 10).Select(t => t.Sequence).SequenceEqual([1, 2]),
+            "Metadata did not survive restart or altered turn sequence numbers.");
+
+        // Archive -> blocks sending, excluded when IncludeArchived=false, sorted separately; Restore -> resumes & keeps custom title.
+        var archived = restarted.SetArchived(afterRestart, true);
+        Expect(archived.Archived && restarted.Threads()[^1].Id == firstId, "Archived thread did not move to archived ordering.");
+        var activeOnly = await restarted.SearchHistoryAsync("示例 源码/核心.cs", includeArchived: false, cancellationToken: token);
+        Expect(activeOnly.Hits.IsEmpty, "Archived thread leaked into active-only search.");
+        var archiveBlocked = false;
+        try { await restarted.StartAsync(new("blocked", "local", choice, false, firstId, archived.LastTurn, false)); }
+        catch (InvalidDataException) { archiveBlocked = true; }
+        Expect(archiveBlocked, "Archived conversation admitted a new turn.");
+
+        var restored = restarted.SetArchived(archived, false);
+        Expect(!restored.Archived && restored.Pinned && restored.Title == "同名专题",
+            "Restore did not preserve pin state or custom title.");
+        await restarted.StartAsync(new("恢复后续问", "local", choice, false, firstId, restored.LastTurn, false));
+        await FinishedAsync(restarted, firstId, token);
+        Expect(restarted.Threads().Single(t => t.Id == firstId).Title == "同名专题" &&
+            restarted.Read(firstId, 10).Select(t => t.Sequence).SequenceEqual([1, 2, 3]),
+            "New turn after restore overwrote custom title or altered sequence numbers.");
+
+        // Stale MetadataVersion blocks Delete; Delete revokes search and invalidates old segment reads.
+        var staleSecond = restarted.Threads().Single(t => t.Id == secondId);
+        var updatedSecond = restarted.SetArchived(staleSecond, true);
+        Reject(() => restarted.Delete(staleSecond));
+        restarted.Delete(updatedSecond);
+        var afterDeleteSearch = await restarted.SearchHistoryAsync("🎯 第二个同名对话", cancellationToken: token);
+        Expect(afterDeleteSearch.Hits.IsEmpty, "Deleted conversation remained searchable.");
+        Reject(() => restarted.ReadHistorySegment(deletedSegment));
+        Reject(() => reloadedOptions.Home.Store.ReadHistorySegment(deletedSegment));
+        Expect(restarted.Read(firstId, 10).Select(t => t.Sequence).SequenceEqual([1, 2, 3]),
+            "Deleting sibling conversation affected remaining sequences.");
+
+        // Corrupt thread-meta must block Delete safely without modifying or removing the file.
+        var metaPath = Path.Combine(reloadedOptions.Conversations, otherId.ToString("N"), "thread-meta");
+        File.WriteAllText(metaPath, "{corrupt");
+        Reject(() => reloadedOptions.Home.Store.Delete(otherId, restarted.Threads().Single(t => t.Id == otherId).LastTurn));
+        Expect(File.ReadAllText(metaPath) == "{corrupt", "Corrupt thread-meta was modified during rejected delete.");
+    }
+
+    internal static async Task ExportSafety(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        var path = files.Settings;
+        var chineseDir = Directory.CreateDirectory(Path.Combine(files.First, "示例 源码"));
+        File.WriteAllText(Path.Combine(chineseDir.FullName, "导出样例.cs"), "```cs\n// 🚀 导出测试\n```\n");
+        var options = await ConfigureLocalAsync(files, token);
+        var choice = options.Providers.Choices().Single();
+        var transport = new ResponseFixture(
+            ToolStream("read-export", "read_file", """{"path":"示例 源码/导出样例.cs"}"""),
+            DiagnosticExportAnswer("已完成 `示例 源码/导出样例.cs` 的核对，结果正常 🚀。"));
+        await using var desk = Open(options, transport, token);
+        var id = await desk.StartAsync(new("请核对导出样例并录制", "local", choice, false, null, null, false, Record: true));
+        await FinishedAsync(desk, id, token);
+
+        var store = options.Home.Store;
+        var turn = store.At(id, 1);
+        Expect(turn.Result.Recording is not null &&
+            turn.Result.Diagnostics?.Requests.LastOrDefault()?.Report?.Summary == "PRIVATE-SUMMARY-DO-NOT-EXPORT",
+            "Fixture did not record private summary and recording.");
+        store.Remember(turn.Location, MemoryScope.Conversation, "PRIVATE-NOTE-DO-NOT-EXPORT");
+        desk.Rename(desk.Threads().Single(t => t.Id == id), "导出核对 · 🌿");
+
+        var preview = desk.PreviewExport(id);
+        Expect(preview is { Title: "导出核对 · 🌿", TurnCount: 1, ToolReceiptCount: 1 }, "Export preview counts mismatch.");
+
+        var md = desk.ExportConversation(id, ExportFormat.Markdown);
+        var jsonl = desk.ExportConversation(id, ExportFormat.Jsonl);
+        Expect(md.FileName.EndsWith(".md", StringComparison.Ordinal) && jsonl.FileName.EndsWith(".jsonl", StringComparison.Ordinal),
+            "Unexpected export filename extensions.");
+
+        // Both formats preserve user-visible Chinese paths, emoji, and tool outputs with safe fences.
+        Expect(md.Content.Contains("# 导出核对 · 🌿", StringComparison.Ordinal) &&
+            md.Content.Contains("示例 源码/导出样例.cs", StringComparison.Ordinal) &&
+            md.Content.Contains("🚀 导出测试", StringComparison.Ordinal) &&
+            md.Content.Contains("````\n```cs", StringComparison.Ordinal),
+            "Markdown export missed visible fields or broke backtick fences.");
+
+        var lines = jsonl.Content.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Expect(lines.Length == 2, $"Expected 1 header + 1 turn JSONL lines, got {lines.Length}.");
+        using var headerDoc = JsonDocument.Parse(lines[0]);
+        using var turnDoc = JsonDocument.Parse(lines[1]);
+        Expect(headerDoc.RootElement.GetProperty("type").GetString() == "conversation" &&
+            headerDoc.RootElement.GetProperty("title").GetString() == "导出核对 · 🌿" &&
+            turnDoc.RootElement.GetProperty("type").GetString() == "turn" &&
+            turnDoc.RootElement.GetProperty("tools")[0].GetProperty("output").GetString()!.Contains("🚀 导出测试", StringComparison.Ordinal),
+            "JSONL export structure or UTF-8 content mismatch.");
+
+        // Neither format leaks recordings, private reasoning, credentials, manual notes, or raw disk paths.
+        foreach (var content in new[] { md.Content, jsonl.Content })
+        {
+            Expect(!content.Contains("PRIVATE-SUMMARY-DO-NOT-EXPORT", StringComparison.Ordinal) &&
+                !content.Contains("ENCRYPTED-SECRET-DO-NOT-EXPORT", StringComparison.Ordinal) &&
+                !content.Contains("PRIVATE-NOTE-DO-NOT-EXPORT", StringComparison.Ordinal) &&
+                !content.Contains("recording", StringComparison.OrdinalIgnoreCase) &&
+                !content.Contains(files.First, StringComparison.OrdinalIgnoreCase) &&
+                !content.Contains("dummy-fixture", StringComparison.OrdinalIgnoreCase),
+                "Export leaked forbidden internal, recording, private reasoning, or credential data.");
+        }
+
+        desk.Delete(desk.Threads().Single(t => t.Id == id), store.NotesForDeletion(id));
+        Reject(() => desk.PreviewExport(id));
+        Reject(() => desk.ExportConversation(id, ExportFormat.Markdown));
+        Reject(() => desk.ExportConversation(id, ExportFormat.Jsonl));
+
+        static string DiagnosticExportAnswer(string text)
+        {
+            var message = new
+            {
+                type = "message",
+                id = "export-msg",
+                role = "assistant",
+                content = new[] { new { type = "output_text", text, annotations = Array.Empty<object>() } }
+            };
+            var summary = new
+            {
+                type = "reasoning",
+                id = "export-reasoning",
+                encrypted_content = "ENCRYPTED-SECRET-DO-NOT-EXPORT",
+                summary = new[] { new { type = "summary_text", text = "PRIVATE-SUMMARY-DO-NOT-EXPORT" } }
+            };
+            return Event(new { type = "response.output_text.delta", delta = text }) + Event(new
+            {
+                type = "response.completed",
+                response = new
+                {
+                    status = "completed",
+                    output = new object[] { summary, message },
+                    usage = new { input_tokens = 120, output_tokens = 40, total_tokens = 160 }
+                }
+            });
+        }
     }
 }

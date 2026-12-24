@@ -149,6 +149,23 @@ public sealed partial class ConversationStore(string directory)
             ? entry : throw new InvalidDataException("Invalid conversation history.");
     }
 
+    private int ReadFileBytes(string file, ref byte[] buffer)
+    {
+        lock (_publication)
+        {
+            RejectLink(file);
+            using var input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var length = checked((int)input.Length);
+            if (length > buffer.Length)
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+                buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(length);
+            }
+            input.ReadExactly(buffer, 0, length);
+            return length;
+        }
+    }
+
     private T Load<T>(string file) where T : class
     {
         FileStream input;
@@ -239,7 +256,8 @@ public sealed partial class ConversationStore(string directory)
     }
 
     /// <summary>Remove the confirmed conversation without touching a workspace or its recovery store.</summary>
-    public void Delete(Guid id, Guid expectedLastTurn, ReadOnlySpan<SavedMemory> expectedNotes = default)
+    public void Delete(Guid id, Guid expectedLastTurn, ReadOnlySpan<SavedMemory> expectedNotes = default,
+        int? expectedMetadataVersion = null)
     {
         var path = PathFor(id);
         RejectLink(_root);
@@ -249,6 +267,7 @@ public sealed partial class ConversationStore(string directory)
         var removed = Path.Combine(_root, $".deleting-{id:N}-{Guid.NewGuid():N}");
         int count;
         bool hasNotes;
+        bool hasMetadata;
         using (Reserve(path))
         {
             var latest = Recent(id).FirstOrDefault() ?? throw new InvalidDataException("Missing conversation.");
@@ -268,7 +287,14 @@ public sealed partial class ConversationStore(string directory)
             hasNotes = File.Exists(Path.Combine(path, NotesFile));
             if (!expectedNotes.SequenceEqual(ReadNotes(id)))
                 throw new InvalidDataException("对话记忆已更改，请重新确认删除。");
-            if (Directory.EnumerateFileSystemEntries(path).Count() != count + (hasMarker ? 1 : 0) + (hasNotes ? 1 : 0))
+            var metadataPath = Path.Combine(path, MetadataFile);
+            RejectLink(metadataPath);
+            hasMetadata = File.Exists(metadataPath);
+            var metadata = ReadMetadata(id);
+            if (expectedMetadataVersion.HasValue && metadata.Version != expectedMetadataVersion.Value)
+                throw new InvalidDataException("对话名称或状态已更改，请重新确认删除。");
+            var expectedEntries = count + (hasMarker ? 1 : 0) + (hasNotes ? 1 : 0) + (hasMetadata ? 1 : 0);
+            if (Directory.EnumerateFileSystemEntries(path).Count() != expectedEntries)
                 throw new InvalidDataException("对话目录中存在额外文件，已停止删除。");
             for (var number = 1; number <= count; number++)
             {
@@ -278,12 +304,15 @@ public sealed partial class ConversationStore(string directory)
                     throw new InvalidDataException("对话记录不完整，已停止删除。");
             }
             // Publish the removal in one rename. A crash during cleanup cannot resurrect an older turn.
-            Directory.Move(path, removed);
+            lock (_publication)
+                Directory.Move(path, removed);
         }
         for (var number = 1; number <= count; number++)
             File.Delete(FileFor(removed, number));
         if (hasNotes)
             File.Delete(Path.Combine(removed, NotesFile));
+        if (hasMetadata)
+            File.Delete(Path.Combine(removed, MetadataFile));
         File.Delete(Path.Combine(removed, "writer.lock"));
         Directory.Delete(removed);
     }

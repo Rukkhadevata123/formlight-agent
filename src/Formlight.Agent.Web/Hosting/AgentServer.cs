@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using Formlight.Agent.Core;
 using Formlight.Agent.Models;
 using Formlight.Agent.Web.Components;
 using Formlight.Agent.Web.Components.Composition;
@@ -92,6 +93,26 @@ public static class AgentServer
                 return Results.NotFound();
             var stream = desk.Jobs.Download(conversation, operation, file, out var name);
             return stream is null ? Results.NotFound() : Results.File(stream, "application/octet-stream", name);
+        });
+        app.MapGet("/export/{conversation:guid}", (AgentDesk desk, Guid conversation, string? format) =>
+        {
+            ExportFormat? chosen = format?.ToLowerInvariant() switch
+            {
+                null or "" or "markdown" or "md" => ExportFormat.Markdown,
+                "jsonl" => ExportFormat.Jsonl,
+                _ => null
+            };
+            if (chosen is null)
+                return Results.BadRequest();
+            try
+            {
+                var doc = desk.ExportConversation(conversation, chosen.Value);
+                return Results.File(Encoding.UTF8.GetBytes(doc.Content), doc.ContentType, doc.FileName);
+            }
+            catch (InvalidDataException)
+            {
+                return Results.NotFound();
+            }
         });
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
         app.MapPost("/login", async (HttpContext context, [FromForm] string? accessCode, [FromForm] string? returnUrl) =>

@@ -34,7 +34,9 @@ public partial class Home
     private Checkout? _selection;
     private string? _nextProject;
     private bool _choosing, _settings, _preferences;
-    private Guid? _inspected;
+    private Guid? _inspected, _exporting;
+    private JumpTarget? _pendingJump, _pendingReveal;
+    private QuotePreset? _quoteRequest;
     private string[] _fields = StatusLayout.Daily;
     private int ActiveJobs => ConversationId is { } id ? Desk.Jobs.ActiveCount(id) : 0;
     private bool _drawer, _collapsed, _managing, _hideDetails, _inspect;
@@ -54,6 +56,11 @@ public partial class Home
         {
             _fields = StatusLayout.Validate(fields);
             StateHasChanged();
+        }
+        if (_pendingReveal is { } reveal && _history.Any(t => t.Record.TurnId == reveal.TurnId))
+        {
+            _pendingReveal = null;
+            await Browser.RevealTurnAsync(reveal.TurnId, reveal.CallId);
         }
     }
 
@@ -109,6 +116,7 @@ public partial class Home
             _selection = Checkout;
             _choosing = _settings = _preferences = false;
             _inspected = null;
+            _exporting = null;
             _citation = null;
             _selected = _thread?.Model
                 ?? _providers.FirstOrDefault(p => p.IsDefault)?.Label;
@@ -120,14 +128,83 @@ public partial class Home
             _selection = null;
             _project = "";
         }
-        if (reset || _thread != before)
+        if (reset && _pendingJump is { } jump && _thread is not null && jump.ConversationId == _thread.Id)
+        {
+            _pendingJump = null;
+            LoadThrough(jump.Sequence);
+            _pendingReveal = jump;
+        }
+        else if (reset || _thread != before)
+        {
             ReadHistory();
+        }
     }
 
     private void ReadHistory()
     {
         _history = _thread is null ? [] :
             [.. Desk.Read(_thread.Id, _count).Where(r => r.TurnId != _active?.Turn.TurnId).Select(r => new TurnDetails(r))];
+    }
+
+    private void LoadThrough(int sequence)
+    {
+        if (_thread is null)
+            return;
+        var loaded = Desk.ReadThrough(_thread.Id, sequence, _count);
+        var paged = (loaded.Length + PageSize - 1) / PageSize * PageSize;
+        _count = Math.Max(_count, Math.Max(PageSize, paged));
+        _history = [.. loaded.Where(r => r.TurnId != _active?.Turn.TurnId).Select(r => new TurnDetails(r))];
+    }
+
+    private void JumpTo(JumpTarget target)
+    {
+        CloseDrawer();
+        if (ConversationId == target.ConversationId && _thread is not null)
+        {
+            LoadThrough(target.Sequence);
+            _pendingReveal = target;
+            return;
+        }
+        _pendingJump = target;
+        Navigation.NavigateTo($"/{target.ConversationId}");
+    }
+
+    private void OpenExport(Guid id)
+    {
+        CloseDrawer();
+        _exporting = id;
+    }
+
+    private void StartQuote(QuotePreset preset)
+    {
+        CloseDrawer();
+        if (Checkout is null)
+        {
+            _error = "请先选择工作区，再引用历史记录。";
+            return;
+        }
+        if (_thread?.Archived == true)
+        {
+            _error = "当前对话已归档，请先恢复对话或新建对话后再添加引用。";
+            return;
+        }
+        _quoteRequest = preset;
+    }
+
+    private void RestoreCurrent()
+    {
+        if (_thread is not { Archived: true } current)
+            return;
+        try
+        {
+            Desk.SetArchived(current, archived: false);
+            _error = null;
+        }
+        catch (InvalidDataException error) { _error = error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _error = "无法恢复对话，请检查历史目录。";
+        }
     }
 
     private void Older()

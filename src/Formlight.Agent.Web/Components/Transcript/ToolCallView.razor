@@ -56,16 +56,32 @@
         }
         @if (!string.IsNullOrEmpty(Tool.Output)) { <pre>@Tool.Output</pre> }
         @if (!string.IsNullOrEmpty(Tool.Error)) { <pre class="danger">@Tool.Error</pre> }
-        <footer>@Tool.Receipt <span>@Tool.Exchange.Call.Id</span></footer>
+        <footer>
+            <span>@Tool.Receipt</span>
+            <span class="tool-footer-right">
+                @if (AllowQuote && Tool.CanQuote && Quote.HasDelegate)
+                {
+                    <button type="button" class="quote-tool" title="引用此工具回执"
+                            @onclick="() => Quote.InvokeAsync(new(Conversation, Sequence, QuoteKind.ToolResult, Tool.Exchange.Call.Id, Tool.Ordinal))">
+                        <Icon Name="quote"/>引用回执
+                    </button>
+                }
+                <span>@Tool.Exchange.Call.Id</span>
+            </span>
+        </footer>
     </div>
 </details>
 
 @code {
     [Parameter, EditorRequired] public ToolDisplay Tool { get; set; } = default!;
+    [Parameter] public Guid Conversation { get; set; }
+    [Parameter] public int Sequence { get; set; }
+    [Parameter] public bool AllowQuote { get; set; }
+    [Parameter] public EventCallback<QuotePreset> Quote { get; set; }
 
     // Streaming text after a tool should not re-render its entire diff or output.
     private ToolDisplay? _previous;
-    private bool _changed, _expanded;
+    private bool _changed, _expanded, _previousAllowQuote;
 
     private void ToggleDiff()
     {
@@ -76,8 +92,10 @@
     protected override void OnParametersSet()
     {
         _changed = _previous is null || !ReferenceEquals(_previous.Exchange, Tool.Exchange) || _previous.Pending != Tool.Pending
-            || _previous.Coverage != Tool.Coverage || _previous.Ranges != Tool.Ranges || _previous.PreviewAnchor != Tool.PreviewAnchor;
+            || _previous.Coverage != Tool.Coverage || _previous.Ranges != Tool.Ranges || _previous.PreviewAnchor != Tool.PreviewAnchor
+            || _previousAllowQuote != AllowQuote;
         _previous = Tool;
+        _previousAllowQuote = AllowQuote;
     }
 
     protected override bool ShouldRender() => _changed;

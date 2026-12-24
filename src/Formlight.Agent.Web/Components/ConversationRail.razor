@@ -1,3 +1,4 @@
+@implements IAsyncDisposable
 @inject AgentDesk Desk
 
 <aside class="rail">
@@ -6,36 +7,288 @@
         <button class="icon-button mobile" aria-label="收起侧栏" @onclick="Close"><Icon Name="close" /></button>
     </header>
     <a class="new" href="/" @onclick="Close"><Icon Name="new" />新对话</a>
-    <label class="find"><Icon Name="search"/><input type="search" aria-label="搜索对话" placeholder="搜索对话" @bind="_query" @bind:event="oninput"/><kbd>Ctrl K</kbd></label>
-    <nav>
-        @{ var matches = Threads.Where(t => t.Title.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase)).GroupBy(Group).ToArray(); }
-        @foreach (var group in matches)
+    <label class="find">
+        <Icon Name="search"/>
+        <input type="search" aria-label="搜索对话与正文" placeholder="搜索对话、路径或工具结果"
+               value="@_query" @oninput="OnQueryInput" @onkeydown="OnQueryKeyDown"/>
+        @if (!string.IsNullOrEmpty(_query))
         {
-            <h2>@group.Key</h2>
-            @foreach (var item in group)
+            <button type="button" class="clear-search" aria-label="清除搜索" @onclick="ClearSearch"><Icon Name="close"/></button>
+        }
+        else
+        {
+            <kbd>Ctrl K</kbd>
+        }
+    </label>
+
+    @if (!string.IsNullOrWhiteSpace(_query))
+    {
+        <div class="search-controls">
+            <div class="search-scope" role="group" aria-label="搜索范围">
+                <button type="button" class="scope-all" aria-pressed="@(_scope == "all" ? "true" : "false")" @onclick='() => ChangeScopeAsync("all")'>全部</button>
+                @if (!string.IsNullOrEmpty(CurrentProject))
+                {
+                    <button type="button" class="scope-project" aria-pressed="@(_scope == "project" ? "true" : "false")" @onclick='() => ChangeScopeAsync("project")'>当前工作区</button>
+                }
+                @if (Selected.HasValue)
+                {
+                    <button type="button" class="scope-current" aria-pressed="@(_scope == "current" ? "true" : "false")" @onclick='() => ChangeScopeAsync("current")'>当前对话</button>
+                }
+            </div>
+            <label class="search-archived-toggle">
+                <input type="checkbox" checked="@_includeArchived" @onchange="ToggleSearchArchivedAsync" />
+                <span>含已归档</span>
+            </label>
+        </div>
+
+        <nav class="search-results" aria-label="全文检索结果">
+            @if (_searchError is not null)
             {
-                <div @key="item.Id" class="thread-row">
-                    <a href="/@item.Id" class="thread" aria-current="@(item.Id == Selected ? "page" : null)"
-                        title="@item.Title" @onclick="Close">
-                        @if (item.Active) { <i class="busy"></i> } else { <Icon Name="chat"/> }
-                        <span>@item.Title</span>
-                    </a>
-                    @if (!item.Active)
+                <p role="alert">@_searchError</p>
+            }
+            else if (_searching && _hits.Count == 0)
+            {
+                <small class="search-status">正在搜索…</small>
+            }
+            else if (_hits.Count == 0)
+            {
+                <small class="search-status">没有匹配的记录。</small>
+            }
+            else
+            {
+                <small class="search-status">
+                    已显示 @_hits.Count 条摘录@(_searchHasMore ? "（还有更多）" : "")
+                    @if (_skippedConversations > 0)
                     {
-                        <button class="trash" title="删除对话" aria-label="删除对话" @onclick="() => Prepare(item)"><Icon Name="delete"/></button>
+                        <span> · 跳过 @_skippedConversations 个异常对话</span>
+                    }
+                </small>
+                <div class="search-hits">
+                    @foreach (var hit in _hits)
+                    {
+                        var (before, match, after) = SplitExcerpt(hit);
+                        <div @key="@HitKey(hit)" class="search-hit" data-conversation="@hit.Segment.Location.ConversationId" data-sequence="@hit.Segment.Location.Sequence">
+                            <div class="search-hit-head">
+                                <strong title="@hit.ConversationTitle">@hit.ConversationTitle</strong>
+                                <small>@(hit.Segment.Location.ConversationId.ToString("N")[..8]) · 第 @hit.Segment.Location.Sequence 轮@(hit.Archived ? " · 已归档" : "")</small>
+                            </div>
+                            <div class="search-hit-meta">
+                                <span class="search-badge">@KindLabel(hit.Segment.Kind)</span>
+                                @if (hit.ToolName is not null)
+                                {
+                                    <span class="search-tool">@hit.ToolName@(hit.Segment.CallId is not null ? $" ({hit.Segment.CallId})" : "")</span>
+                                }
+                                @if (hit.Path is not null && hit.Segment.Kind != HistorySnippetKind.FilePath)
+                                {
+                                    <span class="search-path" title="@hit.Path">@hit.Path</span>
+                                }
+                                @if (hit.ExcerptTruncated)
+                                {
+                                    <span class="search-truncated">摘录已截断</span>
+                                }
+                                @if (hit.SourceTruncated)
+                                {
+                                    <span class="search-truncated accent">原回执已截断</span>
+                                }
+                            </div>
+                            <p class="search-excerpt">@before<mark>@match</mark>@after</p>
+                            <div class="search-hit-actions">
+                                <button type="button" class="hit-read" @onclick="() => OpenPreview(hit)">查看原文</button>
+                                <button type="button" class="hit-jump" @onclick="() => JumpToHitAsync(hit)">跳转</button>
+                            </div>
+                        </div>
                     }
                 </div>
+                @if (_searchHasMore)
+                {
+                    <button type="button" class="search-more" disabled="@_searching" @onclick="LoadMoreAsync">
+                        @(_searching ? "正在加载…" : "加载更多结果")
+                    </button>
+                }
             }
-        }
-        @if (Threads.Count == 0) { <small>发起对话后，记录会保存在这里。</small> }
-        else if (matches.Length == 0) { <small>没有匹配的对话。</small> }
-    </nav>
-    @if (Selected.HasValue) { <img src="coast.svg" class="coast" alt="" /> }
+        </nav>
+    }
+    else
+    {
+        <nav>
+            @{
+                var pinned = Threads.Where(t => !t.Archived && t.Pinned).ToArray();
+                var active = Threads.Where(t => !t.Archived && !t.Pinned).GroupBy(Group).ToArray();
+                var archived = Threads.Where(t => t.Archived).ToArray();
+            }
+            @if (pinned.Length > 0)
+            {
+                <section class="rail-section">
+                    <h2 class="group-pinned">已固定</h2>
+                    @foreach (var item in pinned)
+                    {
+                        <div @key='("pinned", item.Id)' class="thread-row pinned">
+                            <a href="/@item.Id" class="thread" aria-current="@(item.Id == Selected ? "page" : null)"
+                               title="@Tooltip(item)" @onclick="Close">
+                                @if (item.Active) { <i class="busy"></i> } else { <Icon Name="pin"/> }
+                                <span>@item.Title</span>
+                            </a>
+                            @if (!item.Active)
+                            {
+                                <button type="button" class="trash" title="删除对话" aria-label="删除对话" @onclick="() => PrepareDelete(item)"><Icon Name="delete"/></button>
+                                <button type="button" class="thread-more" title="管理对话" aria-label="管理对话" @onclick="() => OpenManage(item)"><Icon Name="more"/></button>
+                            }
+                        </div>
+                    }
+                </section>
+            }
+            @foreach (var group in active)
+            {
+                <section @key="group.Key" class="rail-section">
+                    <h2>@group.Key</h2>
+                    @foreach (var item in group)
+                    {
+                        <div @key='("active", item.Id)' class="thread-row">
+                            <a href="/@item.Id" class="thread" aria-current="@(item.Id == Selected ? "page" : null)"
+                               title="@Tooltip(item)" @onclick="Close">
+                                @if (item.Active) { <i class="busy"></i> } else { <Icon Name="chat"/> }
+                                <span>@item.Title</span>
+                            </a>
+                            @if (!item.Active)
+                            {
+                                <button type="button" class="trash" title="删除对话" aria-label="删除对话" @onclick="() => PrepareDelete(item)"><Icon Name="delete"/></button>
+                                <button type="button" class="thread-more" title="管理对话" aria-label="管理对话" @onclick="() => OpenManage(item)"><Icon Name="more"/></button>
+                            }
+                        </div>
+                    }
+                </section>
+            }
+            @if (archived.Length > 0)
+            {
+                <button type="button" class="rail-archived-toggle" aria-expanded="@(_showArchived ? "true" : "false")"
+                        @onclick="() => _showArchived = !_showArchived">
+                    <Icon Name="archive"/><span>已归档 (@archived.Length)</span><Icon Name="@(_showArchived ? "up" : "down")"/>
+                </button>
+                @if (_showArchived)
+                {
+                    <div class="archived-list">
+                        @foreach (var item in archived)
+                        {
+                            <div @key='("archived", item.Id)' class="thread-row archived">
+                                <a href="/@item.Id" class="thread" aria-current="@(item.Id == Selected ? "page" : null)"
+                                   title="@Tooltip(item)" @onclick="Close">
+                                    <Icon Name="archive"/>
+                                    <span>@item.Title</span>
+                                </a>
+                                <button type="button" class="trash" title="删除对话" aria-label="删除对话" @onclick="() => PrepareDelete(item)"><Icon Name="delete"/></button>
+                                <button type="button" class="thread-more" title="管理对话" aria-label="管理对话" @onclick="() => OpenManage(item)"><Icon Name="more"/></button>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+            @if (Threads.Count == 0) { <small>发起对话后，记录会保存在这里。</small> }
+            else if (pinned.Length == 0 && active.Length == 0 && !_showArchived) { <small>所有对话均已归档，可展开下方「已归档」查看。</small> }
+        </nav>
+    }
+
+    @if (Selected.HasValue && string.IsNullOrWhiteSpace(_query)) { <img src="coast.svg" class="coast" alt="" /> }
     <div class="rail-actions">
         <button class="manage" @onclick="Manage"><Icon Name="key" />模型提供方</button>
         <button class="preferences icon-button" aria-label="运行偏好" title="运行偏好" @onclick="Preferences"><Icon Name="tune"/></button>
     </div>
 </aside>
+
+@if (_managing is { } managed)
+{
+    <DeskPanel @ref="_managePanel" Title="管理对话" Css="thread-manage-panel" Closed="CloseManage">
+        <div class="thread-manage-meta">
+            <div class="kv"><span>对话标识</span><span>@(managed.Id.ToString("N")[..8]) · @(managed.Archived ? "已归档" : managed.Pinned ? "已固定" : "活跃")</span></div>
+            <div class="kv"><span>原问题摘要</span><span>@managed.PromptTitle</span></div>
+            <div class="kv"><span>工作区</span><span>@(Desk.Options.Workspaces.Find(managed.Project)?.Name ?? managed.Project)</span></div>
+        </div>
+        <form class="rename-form" @onsubmit="SaveRenameAsync" @onsubmit:preventDefault>
+            <label>显示名称
+                <input name="thread-title" aria-label="对话名称" maxlength="@ConversationMetadata.TitleLimit"
+                       @bind="_renameInput" @bind:event="oninput" placeholder="输入对话名称" />
+            </label>
+            <div class="rename-actions">
+                <button type="submit" class="primary save-rename" disabled="@string.IsNullOrWhiteSpace(_renameInput)">保存名称</button>
+                @if (managed.CustomTitle is not null)
+                {
+                    <button type="button" class="reset-title" @onclick="ResetTitleAsync">恢复默认名称</button>
+                }
+            </div>
+        </form>
+        @if (_manageError is not null)
+        {
+            <div class="manage-conflict" role="alert">
+                <span>@_manageError</span>
+                @if (_manageStale)
+                {
+                    <button type="button" class="sync-thread" @onclick="SyncManaged">同步最新状态</button>
+                }
+            </div>
+        }
+        <div class="thread-manage-actions">
+            @if (!managed.Archived)
+            {
+                <button type="button" class="toggle-pin" @onclick="TogglePinAsync">
+                    <Icon Name="pin"/>@(managed.Pinned ? "取消固定" : "固定对话")
+                </button>
+            }
+            <button type="button" class="toggle-archive" @onclick="ToggleArchiveAsync">
+                <Icon Name="@(managed.Archived ? "restore" : "archive")"/>@(managed.Archived ? "恢复对话" : "归档对话")
+            </button>
+            <button type="button" class="open-export" @onclick="OpenExportFromManageAsync">
+                <Icon Name="download"/>导出对话
+            </button>
+            <button type="button" class="open-delete danger" @onclick="OpenDeleteFromManageAsync">
+                <Icon Name="delete"/>删除对话
+            </button>
+        </div>
+        <footer><button type="button" @onclick="CancelManageAsync">关闭</button></footer>
+    </DeskPanel>
+}
+
+@if (_previewHit is { } previewHit)
+{
+    <DeskPanel @ref="_previewPanel" Title="检索原文预览" Css="search-preview-panel" Closed="ClosePreview">
+        <div class="search-preview-meta">
+            <div class="kv"><span>来源对话</span><span>@previewHit.ConversationTitle · @(previewHit.Segment.Location.ConversationId.ToString("N")[..8])</span></div>
+            <div class="kv"><span>位置</span><span>第 @previewHit.Segment.Location.Sequence 轮 · @KindLabel(previewHit.Segment.Kind)</span></div>
+            @if (previewHit.ToolName is not null)
+            {
+                <div class="kv"><span>工具调用</span><span>@previewHit.ToolName (@previewHit.Segment.CallId)</span></div>
+            }
+            @if (previewHit.Path is not null)
+            {
+                <div class="kv"><span>相关路径</span><span>@previewHit.Path</span></div>
+            }
+            @if (_previewRead is { } loaded)
+            {
+                <div class="kv">
+                    <span>字符范围</span>
+                    <span>@(loaded.Start + 1)–@loaded.End / 共 @loaded.TotalLength.ToString("N0") 字符@(loaded.Truncated ? "（已按上限截断显示）" : "")@(loaded.SourceTruncated ? " · 原回执已截断" : "")</span>
+                </div>
+            }
+        </div>
+        @if (_previewError is not null)
+        {
+            <p role="alert">@_previewError</p>
+        }
+        else if (_previewRead is { } read)
+        {
+            <pre class="search-full-text">@read.Text</pre>
+        }
+        <footer>
+            <button type="button" class="preview-reload" @onclick="ReloadPreview">重新读取</button>
+            @if (_previewRead is not null && CanQuoteHit(previewHit))
+            {
+                <button type="button" class="preview-quote" @onclick="QuotePreviewAsync"><Icon Name="quote"/>引用此段</button>
+            }
+            @if (_previewRead is not null)
+            {
+                <button type="button" class="primary preview-jump" @onclick="JumpPreviewAsync">跳转至第 @previewHit.Segment.Location.Sequence 轮</button>
+            }
+        </footer>
+    </DeskPanel>
+}
 
 @if (_confirm is { } pending)
 {
@@ -53,59 +306,4 @@
             <button class="primary" disabled="@(_notes is null)" @onclick="() => Confirm(pending)">确认删除</button>
         </footer>
     </DeskPanel>
-}
-
-@code {
-    [Parameter] public EventCallback<(ConversationSummary Thread, SavedMemory[] Notes)> Delete { get; set; }
-    private ConversationSummary? _confirm;
-    private SavedMemory[]? _notes;
-
-    private void Prepare(ConversationSummary item)
-    {
-        _confirm = item;
-        try { _notes = Desk.Options.Home.Store.NotesForDeletion(item.Id); }
-        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {
-            _notes = null;
-        }
-    }
-
-    private DeskPanel _panel = default!;
-
-    private void Clear()
-    {
-        _confirm = null;
-        _notes = null;
-    }
-
-    private async Task Cancel()
-    {
-        if (await _panel.ExitAsync())
-            Clear();
-    }
-
-    private async Task Confirm(ConversationSummary item)
-    {
-        if (_notes is not { } notes || !await _panel.ExitAsync())
-            return;
-        Clear();
-        await Delete.InvokeAsync((item, notes));
-    }
-
-    [Parameter, EditorRequired] public IReadOnlyList<ConversationSummary> Threads { get; set; } = [];
-    [Parameter] public Guid? Selected { get; set; }
-    [Parameter] public EventCallback Close { get; set; }
-    [Parameter] public EventCallback Collapse { get; set; }
-    [Parameter] public EventCallback Manage { get; set; }
-    [Parameter] public EventCallback Preferences { get; set; }
-    private string _query = "";
-
-    private static string Group(ConversationSummary thread) => (DateTime.Today - thread.Updated.LocalDateTime.Date).Days switch
-    {
-        <= 0 => "今天",
-        1 => "昨天",
-        < 7 => "最近 7 天",
-        < 30 => "最近 30 天",
-        _ => "更早"
-    };
 }

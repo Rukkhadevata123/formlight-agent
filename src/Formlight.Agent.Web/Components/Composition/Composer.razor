@@ -1,9 +1,19 @@
+@inject AgentDesk Desk
 @inject ComposerDrafts Drafts
 
 @{
     var delivery = Delivery(_queue);
     var remaining = delivery.Remaining;
 }
+@if (Archived && Active is null)
+{
+    <div class="archived-banner" role="status">
+        <span><Icon Name="archive"/>这段对话已归档。恢复后可继续发送消息，当前仍可查看、搜索、引用、分叉或导出。</span>
+        <button type="button" class="primary restore-thread" @onclick="RestoreThread"><Icon Name="restore"/>恢复对话</button>
+    </div>
+}
+else
+{
 <div class="composer">
     @if (_webProvider is { } web && CanAttach)
     {
@@ -36,9 +46,11 @@
         <div class="attachments" aria-label="本轮附件">
             @foreach (var quote in Attachments.Quotes)
             {
-                <button class="quoted" title="@quote.Text" aria-label="移除 @quote.Label" disabled="@Busy"
+                var invalid = !Desk.CanQuote(quote);
+                <button class="quoted @(invalid ? "invalid-quote" : "")" title="@(invalid ? "来源对话已删除或不可用，请移除" : quote.Text)"
+                        aria-label="移除 @quote.Label" disabled="@Busy"
                         @onclick="() => Attachments = Attachments with { Quotes = Attachments.Quotes.Remove(quote) }">
-                    <Icon Name="chat"/><span>@quote.Label</span><Icon Name="close"/>
+                    <Icon Name="@(invalid ? "warn" : "chat")"/><span>@quote.Label</span><Icon Name="close"/>
                 </button>
             }
             @foreach (var item in Attachments.Files)
@@ -148,8 +160,8 @@
                 <button class="attach-file" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem" @onclick="() => _picking = true">
                     <span><strong>引用项目文件</strong><small>全文、行范围或选中文字</small></span><span>@@</span>
                 </button>
-                <button class="attach-quote" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem" @onclick="() => _quoting = true">
-                    <span><strong>引用其他对话</strong><small>选取一段问题或回答</small></span><Icon Name="chat"/>
+                <button class="attach-quote" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem" @onclick="() => { _quotePreset = null; _quoting = true; }">
+                    <span><strong>引用对话记录</strong><small>选取当前或其他对话的问题、回答或工具回执</small></span><Icon Name="chat"/>
                 </button>
                 <button class="attach-image" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem">
                     <span><strong>添加图片</strong><small>@ImageCapability · 可粘贴或拖入</small></span><Icon Name="image"/>
@@ -214,6 +226,7 @@
                 aria-label="发送" title="@(Draft.Aside ? "临时追问 (Enter)" : _queue ? "排到下一轮 (Enter)" : "发送 (Enter)")" @onclick="() => Send(_queue)"><Icon Name="play" /></button>
     </div>
 </div>
+}
 @if (_webOptions)
 {
     <WebOptionsPanel Providers="Providers" Selected="@_webProvider" Closed="() => _webOptions = false"
@@ -221,11 +234,12 @@
 }
 @if (_picking)
 {
-    <SourcePanel ProjectId="@DraftKey.Project" ChooseQuote="() => { _picking = false; _quoting = true; }" Closed="() => _picking = false" Selected="AddSource"/>
+    <SourcePanel ProjectId="@DraftKey.Project" ChooseQuote="() => { _picking = false; _quotePreset = null; _quoting = true; }" Closed="() => _picking = false" Selected="AddSource"/>
 }
 @if (_quoting)
 {
-    <QuotePanel Current="DraftKey.Conversation" Project="@DraftKey.Project" Destination="@Choice?.Label" Selected="AddQuote" Closed="() => _quoting = false"/>
+    <QuotePanel Current="DraftKey.Conversation" Project="@DraftKey.Project" Destination="@Choice?.Label" Preset="_quotePreset"
+                Selected="AddQuote" Closed="CloseQuote"/>
 }
 @if (Empty)
 {
@@ -238,6 +252,10 @@
 
 @code {
     [Parameter] public bool Empty { get; set; }
+    [Parameter] public bool Archived { get; set; }
+    [Parameter] public EventCallback RestoreThread { get; set; }
+    [Parameter] public QuotePreset? QuoteRequest { get; set; }
+    [Parameter] public EventCallback QuoteRequestHandled { get; set; }
     [Parameter] public TurnRecord? Previous { get; set; }
     [Parameter, EditorRequired] public (string Project, Guid? Conversation) DraftKey { get; set; }
     [Parameter] public ActiveView? Active { get; set; }
@@ -302,7 +320,7 @@
         Active.CanSteer ? "补充指令，正在执行的工具会先完成…" : "本轮正在收尾，可选择「下一轮」…" :
         Reviewing ? "希望重点核对哪些行为或风险…" : Editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
         if (Active is null)
             _queue = false;
@@ -311,6 +329,12 @@
         if (!CanAttach)
             _webProvider = null;
         _previousLabel = Selected;
+        if (QuoteRequest is { } preset)
+        {
+            _quotePreset = preset;
+            _quoting = true;
+            await QuoteRequestHandled.InvokeAsync();
+        }
     }
 
     private string DeliveryHint(ActiveView active)

@@ -12,6 +12,8 @@ internal static class BrowserFixture
         var root = Path.Combine(Environment.CurrentDirectory, "demo-project");
         Directory.CreateDirectory(root);
         File.WriteAllText(Path.Combine(root, "guide.txt"), "The entry point is Program.cs.");
+        var chineseDir = Directory.CreateDirectory(Path.Combine(root, "示例 源码"));
+        File.WriteAllText(Path.Combine(chineseDir.FullName, "检索目标.cs"), "// 🚀 跨页工具结果 · 🌿\npublic static class TargetModule { }\n");
         JobChecks.Project(root);
         GeometryChecks.CopyReport(root);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
@@ -55,6 +57,41 @@ internal static class BrowserFixture
                 outputs[0].GetProperty("output").GetString()!.Contains("probe-ok", StringComparison.Ordinal),
                 "Browser probe continuation lost call_id or echo output.");
             return Answer("probe-ok");
+        }
+        var latestPrompt = input.EnumerateArray()
+            .Where(item => item.TryGetProperty("role", out var role) && role.ValueEquals("user") &&
+                item.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+            .SelectMany(item => item.GetProperty("content").EnumerateArray())
+            .Where(part => part.TryGetProperty("text", out _))
+            .Select(part => part.GetProperty("text").GetString() ?? "")
+            .LastOrDefault() ?? "";
+        if (latestPrompt.Contains("organize-tool-quote", StringComparison.Ordinal))
+        {
+            var texts = input.EnumerateArray()
+                .Where(item => item.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+                .SelectMany(item => item.GetProperty("content").EnumerateArray())
+                .Where(part => part.TryGetProperty("text", out _))
+                .Select(part => part.GetProperty("text").GetString() ?? "")
+                .ToArray();
+            Expect(texts.Any(t => t.Contains("🚀 跨页工具结果", StringComparison.Ordinal)),
+                "Same-conversation emoji tool quote did not reach the model.");
+            return Answer("已核对同对话工具回执引用。");
+        }
+        if (latestPrompt.Contains("organize-step", StringComparison.Ordinal))
+        {
+            return Answer("已记录后续进展。");
+        }
+        if (latestPrompt.Contains("organize-seed", StringComparison.Ordinal))
+        {
+            return input.EnumerateArray().Any(i => i.TryGetProperty("output", out _))
+                ? DiagnosticAnswer("已核对 `示例 源码/检索目标.cs` 中的 🚀 跨页工具结果。", "low")
+                : ToolStream("cn-read", "read_file", """{"path":"示例 源码/检索目标.cs"}""");
+        }
+        if (latestPrompt.Contains("organize-twin", StringComparison.Ordinal))
+        {
+            return input.EnumerateArray().Any(i => i.TryGetProperty("output", out _))
+                ? Answer("同名对话的另一条结果已保存。")
+                : ToolStream("twin-emoji", "bash", """{"command":"printf '🎯 第二个同名对话\\n'"}""");
         }
         if (input.GetRawText().Contains("web-lookup-check", StringComparison.Ordinal))
         {

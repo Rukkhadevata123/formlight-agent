@@ -44,3 +44,27 @@ export function readFields() {
 export function writeFields(fields) {
     try { localStorage.setItem(key, JSON.stringify(fields)); } catch {}
 }
+
+let highlightTimer;
+export function revealTurn(turnId, callId) {
+    const article = document.querySelector(`article[data-turn="${turnId}"]`);
+    if (!article) return;
+    let target = article;
+    if (callId) {
+        const match = Array.from(article.querySelectorAll('[data-call]')).find(el => el.dataset.call === callId);
+        if (match) {
+            const group = match.closest('.tool-group');
+            if (group) group.open = true;
+            if (match.matches('details')) match.open = true;
+            target = match;
+        }
+    }
+    document.querySelectorAll('.search-target').forEach(el => el.classList.remove('search-target'));
+    target.classList.add('search-target');
+    target.scrollIntoView({ block: callId ? 'center' : 'start' });
+    const viewport = document.querySelector('.scroll');
+    // Update desk.js scroll tracking immediately so subsequent updates do not pull back to the bottom.
+    viewport?.dispatchEvent(new Event('scroll'));
+    clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => target.classList.remove('search-target'), 2400);
+}

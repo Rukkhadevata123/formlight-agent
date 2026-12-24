@@ -18,10 +18,13 @@ public sealed class AskCommand(HttpClient modelHttp)
         "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
-        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--file PATH[:N-M]] [--image PNG] [--quote ID:TURN:answer|prompt[:FIRST-LAST]] [--resume ID [--reviewed TURN]]" +
+        "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--file PATH[:N-M]] [--image PNG] [--quote ID:TURN:answer|prompt[:FIRST-LAST] | ID:TURN:tool:CALL_ID[:FIRST-LAST]] [--resume ID [--reviewed TURN]]" +
         "\n       --web PROVIDER_ID: allow DeepSeek to receive public keywords and URLs for this turn only." +
         "\n       Formlight.Agent.Cli ask [--resume ID] [--settings PATH] \"/btw QUESTION\"" +
         "\n       Formlight.Agent.Cli fork ID TURN | remember ID TURN conversation|workspace FACT | memories ID | forget ID NOTE_ID [--settings PATH]" +
+        "\n       Formlight.Agent.Cli rename ID TITLE|--clear | pin ID | unpin ID | archive ID | restore ID [--settings PATH]" +
+        "\n       Formlight.Agent.Cli search QUERY [--conversation ID] [--project ID] [--active-only] [--offset N] [--limit N] [--settings PATH]" +
+        "\n       Formlight.Agent.Cli export ID [--format markdown|jsonl] [--settings PATH]" +
         "\n       Formlight.Agent.Cli recording CONVERSATION TURN [--delete] [--settings PATH]" +
         "\n       Formlight.Agent.Cli models PROVIDER_ID [--refresh] [--settings PATH]" +
         "\n       Formlight.Agent.Cli history [--settings PATH] [ID]\n       Formlight.Agent.Cli providers [--settings PATH]";
@@ -34,7 +37,7 @@ public sealed class AskCommand(HttpClient modelHttp)
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        if (args is ["fork" or "remember" or "memories" or "forget", ..])
+        if (args is ["fork" or "remember" or "memories" or "forget" or "rename" or "pin" or "unpin" or "archive" or "restore" or "search" or "export", ..])
             return ConversationCommands.Run(args, output, error);
         var providerId = args is ["models", var directoryId, ..] ? directoryId : null;
         var recording = args is ["recording", _, _, ..];
@@ -263,11 +266,17 @@ public sealed class AskCommand(HttpClient modelHttp)
         }
         foreach (var turn in store.Latest())
         {
+            var metadata = ConversationMetadata.Empty;
+            try { metadata = store.ReadMetadata(turn.ConversationId); }
+            catch (InvalidDataException) { }
             output.WriteLine(JsonSerializer.Serialize(new
             {
                 turn.ConversationId,
                 turn.TurnId,
                 turn.Sequence,
+                title = metadata.Title ?? store.DerivePromptTitle(turn),
+                metadata.Pinned,
+                metadata.Archived,
                 turn.StartedAt,
                 turn.Target,
                 turn.Result.Status,

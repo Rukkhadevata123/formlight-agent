@@ -1,5 +1,6 @@
 using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
+using Formlight.Agent.Web.Hosting;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.JSInterop;
 
@@ -9,6 +10,7 @@ namespace Formlight.Agent.Web.Components.Composition;
 public partial class Composer
 {
     private bool _picking, _quoting, _uploading;
+    private QuotePreset? _quotePreset;
     private string? _attachmentError;
     private bool Busy => _sending || _uploading;
     private ComposerDraft Current { get => Drafts[DraftKey]; set => Drafts[DraftKey] = value; }
@@ -28,9 +30,12 @@ public partial class Composer
     private DraftText Draft => Current.Message;
     private bool CanAttach => Active is null && !Draft.Compact && !Draft.Aside;
 
-    private string? Blocked => Active is not null && Reviewing && !Draft.Aside
+    private string? Blocked => Archived && Active is null
+        ? "这段对话已归档，请先恢复后再发送。" : Active is not null && Reviewing && !Draft.Aside
         ? "此草稿用于审查，请等当前轮次结束后再发送。" : Attachments.IsEmpty ? null :
         !CanAttach ? "附件只能随普通消息发送。请等待本轮结束，或移除附件。" :
+        Attachments.Quotes.Any(q => !Desk.CanQuote(q))
+            ? "引用的原对话已删除或记录已变化，请移除失效引用后再发送。" :
         !Attachments.Images.IsEmpty && Choice?.Capabilities.AcceptsImages != true
             ? "请切换到支持图片的模型，或在模型设置中核对输入类型。" : null;
 
@@ -47,11 +52,18 @@ public partial class Composer
     private void AddQuote(ConversationQuote quote)
     {
         _quoting = false;
+        _quotePreset = null;
         var quotes = Attachments.Quotes;
         if (quotes.Length >= 3)
             _attachmentError = "每轮最多引用 3 段对话。";
         else if (!quotes.Contains(quote))
             Attachments = Attachments with { Quotes = quotes.Add(quote) };
+    }
+
+    private void CloseQuote()
+    {
+        _quoting = false;
+        _quotePreset = null;
     }
 
     private void Remove(SourceSelection file)

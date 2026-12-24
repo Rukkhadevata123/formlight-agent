@@ -51,6 +51,11 @@ internal sealed class DeskInterop(IJSRuntime js) : IAsyncDisposable
         return InvokeAsync<object>(Write, (object)fields);
     }
 
+    internal Task RevealTurnAsync(Guid turnId, string? callId = null)
+    {
+        return InvokeAsync<object>("revealTurn", turnId.ToString(), callId ?? "");
+    }
+
     public async ValueTask DisposeAsync()
     {
         try

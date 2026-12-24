@@ -212,6 +212,15 @@ nav > small { display: block; margin: 1rem .9rem; }
 .request-panel .git-panel small { margin-left: auto; }
 .review-coverage { padding: 9px 12px; margin: 0 0 14px; border: 1px solid var(--line); border-radius: 10px; line-height: 1.8; }
 .review-coverage summary { cursor: pointer; font-weight: 600; }
+.task-plan { padding: 10px 12px; margin: 0 0 14px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.task-plan summary { cursor: pointer; font-weight: 600; }
+.task-plan p { margin: 8px 0; }
+.task-plan ol { padding-inline-start: 22px; }
+.task-plan li { margin: 5px 0; }
+.task-plan > small { display: block; color: var(--soft); margin-top: 5px; }
+.goal-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; overflow-wrap: anywhere; }
+.goal-controls > small, .goal-controls > label { flex-basis: 100%; }
+.goal-controls button { border: 1px solid var(--line); padding: 4px 8px; font-size: 12px; }
 .review-coverage .icon { width: 14px; margin-inline: 4px; vertical-align: middle; }
 .review-options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .review-options .picker { font-size: 13px; color: var(--accent); background: var(--blush); }

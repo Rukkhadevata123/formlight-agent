@@ -9,6 +9,8 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
     string? Model = null, string? Effort = null, string? Preset = null, bool Record = false)
 {
     internal ReviewTarget? Review { get; init; }
+    internal bool Planning { get; init; }
+    internal Guid? PlanApproval { get; init; }
     internal string? WebProvider { get; init; }
     internal string[] Files { get; init; } = [];
     internal string[] Quotes { get; init; } = [];
@@ -16,7 +18,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
 
     internal static AskOptions? Parse(string[] args)
     {
-        if (args is not ["ask" or "edit" or "review" or "history", ..])
+        if (args is not ["ask" or "edit" or "plan" or "review" or "history", ..])
             return null;
 
         var review = args[0] == "review";
@@ -49,7 +51,7 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
                 continue;
             }
             if (name != "--settings" && !(review && name is "--commit" or "--base") && (history || name is not ("--provider" or "--resume" or "--reviewed" or "--root"
-                or "--project" or "--workspace" or "--minimcp-config" or "--model" or "--effort" or "--preset" or "--web")))
+                or "--project" or "--workspace" or "--minimcp-config" or "--model" or "--effort" or "--preset" or "--web" or "--approve-plan")))
             {
                 return null;
             }
@@ -89,6 +91,15 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
             reviewed = id;
         }
 
+        Guid? approval = null;
+        if (options.TryGetValue("--approve-plan", out var version))
+        {
+            if (args[0] != "edit" || !resume.HasValue || !Guid.TryParse(version, out var parsed) || parsed == Guid.Empty)
+                return null;
+            approval = parsed;
+        }
+        if (args[0] == "plan" && options.ContainsKey("--web"))
+            return null;
         var service = options.GetValueOrDefault("--minimcp-config");
         var root = options.GetValueOrDefault("--root");
         var project = options.GetValueOrDefault("--project");
@@ -110,6 +121,8 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
             service, settings, args[i], args[0] == "edit", resume, reviewed, confirm, options.GetValueOrDefault("--provider"),
             options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"), record)
         {
+            Planning = args[0] == "plan",
+            PlanApproval = approval,
             Files = [.. files],
             WebProvider = options.GetValueOrDefault("--web"),
             Images = [.. images],

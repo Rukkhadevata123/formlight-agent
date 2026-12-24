@@ -26,9 +26,32 @@
             </button>
         }
         @if (Record.Editing) { <small>编辑</small> }
+        @if (Record.Planning) { <small>只读计划</small> }
         @if (Record.Review is not null) { <small>只读审查</small> }
         <time>@Record.StartedAt.ToLocalTime().ToString("HH:mm")</time>
     </div>
+    @if (Record.Plan is { Status: not PlanStatus.Cleared } plan && (Record.Planning || Record.Editing || Latest))
+    {
+        <details class="task-plan" open="@(Active is not null || Latest)">
+            <summary>任务清单 · @(plan.Status == PlanStatus.Active && Active is null ? "待重新确认" : plan.Status.ToString()) · @plan.Steps.Count(s => s.Status == PlanStepStatus.Completed)/@plan.Steps.Length （模型报告）</summary>
+            <p>@plan.Goal</p>
+            <p>验收条件：@plan.Acceptance</p>
+            <ol>
+                @foreach (var step in plan.Steps)
+                {
+                    <li @key="step.Id"><strong>@step.Status</strong> · @step.Description
+                        @if (step.Note is { } note) { <small> · @note</small> }
+                    </li>
+                }
+            </ol>
+            <small>剩余目标预算：@plan.RemainingRequests 次请求。@plan.Stop</small>
+            @if (Record.Result.Evidence is { } planEvidence)
+            {
+                <small>本轮实际证据：@planEvidence.Commits 次补丁写入，@planEvidence.Passed 项验证通过，@planEvidence.Failed 项失败，@planEvidence.Pending 项待验证。</small>
+            }
+            else { <small>当前没有已确认的验证证据。</small> }
+        </details>
+    }
     @if (Record.Review is { } review)
     {
         <details class="review-coverage">
@@ -204,7 +227,7 @@
             {
                 <button class="continue-turn" title="将继续放入输入框，确认模式和预算后发送"
                         @onclick="() => Continue.InvokeAsync(Record)">
-                    <Icon Name="play"/>@(Record.Review is not null ? "继续审查" : Record.Editing ? "继续编辑" : "继续问答")
+                    <Icon Name="play"/>@(Record.Review is not null ? "继续审查" : Record.Planning ? "继续计划" : Record.Editing ? "继续编辑" : "继续问答")
                 </button>
             }
             @if (Record.Answer is not null && !Record.NeedsReview)

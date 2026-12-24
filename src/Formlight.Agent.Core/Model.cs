@@ -37,6 +37,11 @@ public sealed record ModelRequest(
     /// <summary>Read-only review, including when synthesizing a tool-free answer.</summary>
     public bool Reviewing { get; init; }
 
+    /// <summary>Read-only planning.</summary>
+    public bool Planning { get; init; }
+    /// <summary>Current goal snapshot, separate from tool evidence.</summary>
+    public TaskPlan? Plan { get; init; }
+
     /// <summary>A non-persistent question with no execution tools or continuation.</summary>
     public bool Aside { get; init; }
 

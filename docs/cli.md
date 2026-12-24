@@ -36,6 +36,18 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --prov
 
 `ask`、`review`、`edit` 均支持 `--web`。启用后，DeepSeek 收到模型生成的搜索词和公开网址。标准错误单列搜索、读取、复用、费用估算和实际来源，标准输出保留回答。下一轮需显式再次开启。详见[联网查资料](usage.md#联网查资料)。
 
+## 计划模式和目标
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- plan --root /path/to/project "先调查并列出验收清单"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- goal CONVERSATION_ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --root /path/to/project --resume CONVERSATION_ID --approve-plan VERSION "核对状态并实施"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- goal CONVERSATION_ID pause VERSION
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- goal CONVERSATION_ID clear VERSION
+```
+
+`goal` 是本机离线命令，返回计划版本、任务步骤、剩余预算和工作区绑定。每次实施都需要传入当前版本；暂停、清除、模型更新和新的实施轮次会使旧版本失效。计划支持附件和历史检索，不提供 Bash、补丁、后台任务或联网。真实 `plan` 与 `edit` 仍消耗模型额度。缺少可验证目录身份时不授予计划编辑。参见[计划模式](usage.md#计划模式与跨轮目标)。
+
 ## 只读审查
 
 ```sh

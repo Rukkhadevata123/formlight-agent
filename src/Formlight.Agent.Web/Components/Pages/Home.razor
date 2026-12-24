@@ -94,7 +94,7 @@
                               QuoteRequest="_quoteRequest" QuoteRequestHandled="() => _quoteRequest = null"
                               Previous="@(_active is null ? Latest?.Record : null)"
                               Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
-                              Submitted="Submit" Stop="Stop" Finish="FinishEarly" Manage="Manage" Withdraw="Withdraw" />
+                              Submitted="Submit" Stop="Stop" Finish="FinishEarly" Manage="Manage" Withdraw="Withdraw" ChangeGoal="ChangeGoal" />
                 }
                 @if (Latest is { Record.Inherited: null } latest)
                 {

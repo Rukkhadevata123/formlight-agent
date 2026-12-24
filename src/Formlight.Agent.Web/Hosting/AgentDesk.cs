@@ -10,7 +10,8 @@ using Formlight.Execution;
 namespace Formlight.Agent.Web.Hosting;
 
 internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
-    Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false, TurnInputs? Inputs = null);
+    Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false, TurnInputs? Inputs = null,
+    bool Planning = false, Guid? PlanApproval = null);
 
 // One host owns the workspaces and running turns. Blazor circuits own only their subscriptions.
 internal sealed class AgentDesk : IAsyncDisposable
@@ -247,6 +248,24 @@ internal sealed class AgentDesk : IAsyncDisposable
     internal ConversationSummary Rename(ConversationSummary expected, string? title)
     {
         return UpdateMetadata(expected, () => _store.Rename(expected.Id, expected.MetadataVersion, title));
+    }
+
+    internal void ChangePlan(Guid id, Guid turn, Guid version, PlanStatus status)
+    {
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.TryGetValue(id, out var current) || current.Busy || current.Summary.Archived ||
+                    current.Summary.LastTurn != turn || Jobs.HasActive(id))
+                {
+                    throw new InvalidDataException("对话或后台任务仍在运行，或对话已更新。");
+                }
+                _store.ChangePlan(id, turn, version, status);
+                _threads[id] = new(current.Summary with { Revision = current.Summary.Revision + 1 });
+            }
+        }
+        Updates.Signal();
     }
 
     internal ConversationSummary SelectHistory(ConversationSummary expected, TurnLocation source, HistoryChoice choice)
@@ -662,7 +681,9 @@ internal sealed class AgentDesk : IAsyncDisposable
                     input.ExpectedTurn, input.Reviewed ? input.ExpectedTurn : null,
                     Effort: input.Effort, FromQueue: predecessor is not null, Record: input.Record, Inputs: input.Inputs)
                 {
-                    PreviousReview = previous?.Summary.Review
+                    PreviousReview = previous?.Summary.Review,
+                    Planning = input.Planning,
+                    PlanApproval = input.PlanApproval
                 };
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
                     (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn, _gitReport, webHttp: _http);
@@ -761,7 +782,8 @@ internal sealed class AgentDesk : IAsyncDisposable
         // the follow-up. Reopening history (including after a crash) never replays a queued prompt.
         var saved = run.Turn.Snapshot;
         if (failure is null && saved.Result.Status == TurnStatus.Completed && !saved.NeedsReview &&
-            !saved.FollowUps.IsEmpty && !run.Cancelling && !_shutdown.IsCancellationRequested)
+            !saved.FollowUps.IsEmpty && !run.Cancelling && !_shutdown.IsCancellationRequested &&
+            !(saved.Editing && saved.Plan is { Status: not PlanStatus.Cleared }))
         {
             try
             {
@@ -769,7 +791,8 @@ internal sealed class AgentDesk : IAsyncDisposable
                 var provider = Providers.ForFollowUp(run.Provider);
                 await AdmitAsync(new(prompt, saved.Target.ProjectId, provider, saved.Editing,
                     id, saved.TurnId, false, Selection: run.Workspace,
-                    Inputs: saved.Review is { } review && ContextCheckpoint.Focus(prompt) is null ? new() { Review = review.Target } : null), run);
+                    Inputs: saved.Review is { } review && ContextCheckpoint.Focus(prompt) is null ? new() { Review = review.Target } : null,
+                    Planning: saved.Planning && ContextCheckpoint.Focus(prompt) is null), run);
                 return;
             }
             catch (Exception error)

@@ -43,7 +43,7 @@ public static partial class WorkspaceTools
 
     /// <summary>Patch dispatch is opt-in. Output lookups use only the current turn.</summary>
     public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false, Func<string, string>? redact = null,
-        JobTools? jobs = null, SkillReader? skills = null, bool reviewing = false)
+        JobTools? jobs = null, SkillReader? skills = null, bool reviewing = false, bool planning = false)
     {
         IAgentTool[] tools =
         [
@@ -54,11 +54,11 @@ public static partial class WorkspaceTools
             }),
             new FindFilesTool(session),
             new SearchTextTool(session),
-            .. reviewing ? Array.Empty<IAgentTool>() : [new BashTool(session)],
+            .. reviewing || planning ? Array.Empty<IAgentTool>() : [new BashTool(session)],
             new ReadOutputTool()
         ];
-        if (reviewing && (includePatch || jobs is not null))
-            throw new ArgumentException("Review does not allow patches or jobs.");
+        if ((reviewing || planning) && (includePatch || jobs is not null))
+            throw new ArgumentException("Read-only modes do not allow patches or jobs.");
         if (includePatch)
         {
             var preview = new PatchTool(session);

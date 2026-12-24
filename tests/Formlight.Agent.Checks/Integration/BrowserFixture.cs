@@ -65,6 +65,20 @@ internal static class BrowserFixture
             .Where(part => part.TryGetProperty("text", out _))
             .Select(part => part.GetProperty("text").GetString() ?? "")
             .LastOrDefault() ?? "";
+        if (latestPrompt.Contains("plan-browser-edit", StringComparison.Ordinal))
+        {
+            var observed = input.EnumerateArray().Any(i => i.TryGetProperty("call_id", out var id) && id.ValueEquals("browser-plan-progress") && i.TryGetProperty("output", out _));
+            return observed ? Answer("任务进度已记录，未运行验证。") : ToolStream("browser-plan-progress", "update_plan", PlanChecks.Done);
+        }
+        if (latestPrompt.Contains("plan-browser-draft", StringComparison.Ordinal))
+        {
+            var observed = input.EnumerateArray().Any(i => i.TryGetProperty("call_id", out var id) && id.ValueEquals("browser-plan-draft") && i.TryGetProperty("output", out _));
+            if (observed)
+                return Answer("只读计划等待确认。");
+            var tools = body.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray();
+            Expect(tools.Contains("update_plan") && !tools.Any(t => t is "bash" or "apply_patch" or "commit_patch" or "start_job"), "Planning exposed execution grants.");
+            return ToolStream("browser-plan-draft", "update_plan", PlanChecks.Draft);
+        }
         if (latestPrompt.Contains("organize-tool-quote", StringComparison.Ordinal))
         {
             var texts = input.EnumerateArray()

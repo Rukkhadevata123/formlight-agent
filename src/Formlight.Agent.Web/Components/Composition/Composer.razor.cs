@@ -31,7 +31,7 @@ public partial class Composer
     private bool CanAttach => Active is null && !Draft.Compact && !Draft.Aside;
 
     private string? Blocked => Archived && Active is null
-        ? "这段对话已归档，请先恢复后再发送。" : Active is not null && Reviewing && !Draft.Aside
+        ? "这段对话已归档，请先恢复后再发送。" : Active is not null && (Reviewing || Planning) && !Draft.Aside
         ? "此草稿用于审查，请等当前轮次结束后再发送。" : Attachments.IsEmpty ? null :
         !CanAttach ? "附件只能随普通消息发送。请等待本轮结束，或移除附件。" :
         Attachments.Quotes.Any(q => !Desk.CanQuote(q))

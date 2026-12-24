@@ -207,6 +207,23 @@ public partial class Home
         }
     }
 
+    private void ChangeGoal((Guid Version, PlanStatus Status) change)
+    {
+        if (_thread is null || _active is not null)
+            return;
+        try
+        {
+            Desk.ChangePlan(_thread.Id, _thread.LastTurn, change.Version, change.Status);
+            _error = null;
+            Refresh();
+        }
+        catch (InvalidDataException error) { _error = error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _error = "无法更新目标，请检查历史目录。";
+        }
+    }
+
     private void RestoreCurrent()
     {
         if (_thread is not { Archived: true } current)
@@ -354,7 +371,7 @@ public partial class Home
             _error = "已保留当前草稿。请先处理草稿，再选择继续。";
             return;
         }
-        Drafts[key] = ComposerDraft.ForTurn(new("继续", turn.TurnId), turn.Review?.Target, turn.Editing);
+        Drafts[key] = ComposerDraft.ForTurn(new("继续", turn.TurnId), turn.Review?.Target, turn.Editing, turn.Planning);
         _error = null;
     }
 
@@ -365,7 +382,7 @@ public partial class Home
         var key = (_project, ConversationId);
         var compact = ContextCheckpoint.Focus(item.Text) is not null;
         var review = compact ? null : item.Turn.Review?.Target;
-        if (Drafts[key].Restore(item.Text, review, !compact && item.Turn.Editing) is not { } restored)
+        if (Drafts[key].Restore(item.Text, review, !compact && item.Turn.Editing, !compact && item.Turn.Planning) is not { } restored)
         {
             _error = "无法合并到当前草稿。请先复制或发送草稿，再清空输入框恢复消息。";
             return;
@@ -416,7 +433,8 @@ public partial class Home
                 ?? throw new InvalidDataException("模型已失效，请重新选择。");
             var submitted = Drafts[key];
             var id = await Desk.StartAsync(new(message.Prompt, _project, choice, message.Editing,
-                ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record, message.Inputs));
+                ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record, message.Inputs,
+                message.Planning, message.PlanApproval));
             Drafts.Sent(key, submitted);
             if (!Current())
                 return;

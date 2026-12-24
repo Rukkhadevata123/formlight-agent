@@ -239,7 +239,45 @@ public sealed class ConversationTurn : IDisposable
             _finished = _sealed = true;
             _reading = default;
             if (result is not null)
-                Save(_record with { Result = result });
+            {
+                var plan = _record.Plan;
+                if (plan is not null && _record.PlanReservation > 0)
+                {
+                    var unused = Math.Max(0, _record.PlanReservation - result.RequestNumber);
+                    plan = plan with
+                    {
+                        Version = Guid.NewGuid(),
+                        Status = plan.Status == PlanStatus.Active ? PlanStatus.Paused : plan.Status,
+                        RemainingRequests = plan.RemainingRequests + unused,
+                        Stop = result.StopReason?.ToString() ?? result.Evidence?.AnswerOnly?.ToString() ?? result.Status.ToString()
+                    };
+                }
+                Save(_record with { Result = result, Plan = plan });
+            }
+        }
+    }
+
+    /// <summary>Publish a checklist through the exclusive turn writer.</summary>
+    public TaskPlan UpdatePlan(Guid expectedTurn, string goal, string acceptance, ImmutableArray<PlanStep> steps)
+    {
+        TaskPlan.Validate(goal, acceptance, steps);
+        lock (_gate)
+        {
+            if (!CanChange(expectedTurn) || (!_record.Planning && !(_record.Editing && _record.Plan is { Status: PlanStatus.Active })))
+                throw new InvalidDataException("The current turn cannot update a plan.");
+            var previous = _record.Plan;
+            if (_record.Editing && (previous is null || previous.Goal != goal || previous.Acceptance != acceptance ||
+                !previous.Steps.Select(s => (s.Id, s.Description)).SequenceEqual(steps.Select(s => (s.Id, s.Description)))))
+            {
+                throw new InvalidDataException("An approved plan may only update step status and notes. Return to planning to revise its scope.");
+            }
+            if (previous is not null && previous.Goal == goal && previous.Acceptance == acceptance && previous.Steps.SequenceEqual(steps))
+                return previous;
+            var next = new TaskPlan(Guid.NewGuid(), _record.Target, goal, acceptance, steps,
+                _record.Planning ? PlanStatus.Draft : PlanStatus.Active,
+                previous?.RemainingRequests ?? Math.Max(0, TaskPlan.DefaultBudget - _record.PlanReservation));
+            Save(_record with { Plan = next });
+            return next;
         }
     }
 

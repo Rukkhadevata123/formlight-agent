@@ -277,6 +277,8 @@ public sealed class AgentLoop
         return new ModelRequest(number, prompt, _definitions, history, remaining, continuation)
         {
             Reviewing = turn?.Snapshot.Review is not null,
+            Planning = turn?.Snapshot.Planning == true,
+            Plan = turn?.Snapshot is { Planning: true } or { Editing: true } ? turn.Snapshot.Plan : null,
             Aside = Aside,
             Context = turn?.Context ?? ConversationContext.Empty,
             Policy = turn?.Policy ?? HarnessPolicy.Default,

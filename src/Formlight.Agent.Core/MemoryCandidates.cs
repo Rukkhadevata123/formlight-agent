@@ -60,7 +60,7 @@ public static partial class MemoryCandidates
     /// <summary>Check whether candidate extraction was disabled for this turn by policy or mode.</summary>
     public static bool AllowedForTurn(TurnRecord turn, bool currentPolicyPropose = true)
     {
-        if (turn.Review is not null || turn.Answer is null || turn.NeedsReview ||
+        if (turn.Review is not null || turn.Planning || turn.Answer is null || turn.NeedsReview ||
             turn.Inherited is not null || ContextCheckpoint.Focus(turn.Prompt) is not null)
         {
             return false;

@@ -12,10 +12,12 @@ namespace Formlight.Agent.Cli;
 /// <summary>Run or inspect a model-driven repository turn. The host owns authentication and work sessions.</summary>
 public sealed class AskCommand(HttpClient modelHttp)
 {
-    internal const string Usage = "Usage: Formlight.Agent.Cli ask|edit [--root PATH] [options] QUESTION" +
+    internal const string Usage = "Usage: Formlight.Agent.Cli ask|edit|plan [--root PATH] [options] QUESTION" +
+        "\n       Formlight.Agent.Cli edit --resume ID --approve-plan VERSION [options] QUESTION" +
+        "\n       Formlight.Agent.Cli goal ID [pause|clear VERSION] [--settings PATH]" +
         "\n       Formlight.Agent.Cli review [--root PATH] [--commit HASH | --base BRANCH] [options] [QUESTION]" +
 #if INCLUDE_MINIMCP
-        "\n       Formlight.Agent.Cli ask|edit --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
+        "\n       Formlight.Agent.Cli ask|edit|plan --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
         "\n       Use --confirm-workspace when resuming a verified remote directory." +
 #endif
         "\n       Options: [--settings PATH] [--provider ID] [--model ID] [--preset NAME] [--effort LEVEL|omit] [--record] [--file PATH[:N-M]] [--image PNG] [--quote ID:TURN:answer|prompt[:FIRST-LAST] | ID:TURN:tool:CALL_ID[:FIRST-LAST]] [--resume ID [--reviewed TURN]]" +
@@ -37,7 +39,7 @@ public sealed class AskCommand(HttpClient modelHttp)
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        if (args is ["fork" or "remember" or "memories" or "memory" or "forget" or "rename" or "pin" or "unpin" or "archive" or "restore" or "search" or "export", ..])
+        if (args is ["goal" or "fork" or "remember" or "memories" or "memory" or "forget" or "rename" or "pin" or "unpin" or "archive" or "restore" or "search" or "export", ..])
             return ConversationCommands.Run(args, output, error);
         var providerId = args is ["models", var directoryId, ..] ? directoryId : null;
         var recording = args is ["recording", _, _, ..];
@@ -95,7 +97,7 @@ public sealed class AskCommand(HttpClient modelHttp)
                 ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
             if (SideQuestion.Parse(input.Question) is { } aside)
             {
-                if (input.Review is not null || input.Editing || input.Record || input.Files.Length + input.Images.Length + input.Quotes.Length != 0 ||
+                if (input.Review is not null || input.Editing || input.Planning || input.Record || input.Files.Length + input.Images.Length + input.Quotes.Length != 0 ||
                     input.Service is not null || input.Reviewed.HasValue || input.WebProvider is not null)
                 {
                     throw new InvalidDataException("请使用 ask 单独发送 /btw，不附带文件、引用、录制或执行选项。");
@@ -131,7 +133,9 @@ public sealed class AskCommand(HttpClient modelHttp)
             var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
                 previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record, Inputs: inputs)
             {
-                PreviousReview = previous?.Review?.Target
+                PreviousReview = previous?.Review?.Target,
+                Planning = input.Planning,
+                PlanApproval = input.PlanApproval
             };
             using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token, webHttp: modelHttp);
             if (input.WebProvider is { } web)

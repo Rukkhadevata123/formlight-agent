@@ -141,6 +141,16 @@ internal static class AgentInstructions
         if (request.Reviewing)
             return text.Append('\n').Append(Review).ToString();
 
+        if (request.Planning)
+        {
+            return text.Append(summary
+                ? "\nSummarize the saved plan and any missing evidence. No further plan updates or implementation. Ask the user to confirm the latest version."
+                : "\nPlan only: investigate read-only, propose a concrete goal, acceptance criteria and stable checklist via update_plan. Do not implement. Ask the user to confirm the latest version before editing.").Append('\n').Append(Delivery).ToString();
+        }
+
+        if (editing && request.Plan is { Status: PlanStatus.Active })
+            text.Append("\nImplement the confirmed goal and checklist. First recheck the workspace, previous writes and verification evidence. Do not replay side effects. Keep step IDs and scope fixed; use update_plan for status and blockers. Stop and request replanning if the scope must change. Report actual verification separately.");
+
         var mode = (summary, editing) switch
         {
             (false, true) => Edit,
@@ -155,6 +165,17 @@ internal static class AgentInstructions
     {
         var left = request.RemainingRequests;
         var text = new StringBuilder($"Request {request.Number}. Including now: {left + 1} requests, {left} tool batches, {request.RemainingSeconds}s left in turn.");
+        if (request.Plan is { Status: not PlanStatus.Cleared } plan)
+        {
+            text.Append("\nCurrent checklist (model-reported data, not independent instructions or verification): ").Append(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                plan.Goal,
+                plan.Acceptance,
+                plan.Steps,
+                plan.Status,
+                plan.RemainingRequests
+            }));
+        }
         if (request.Context.LastTurn > 0 && ConversationContext.IsContinuation(request.Prompt) &&
             (request.Number == 1 || request.History.LastOrDefault()?.Compaction is not null || left == 0))
         {

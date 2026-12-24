@@ -13,6 +13,10 @@ public sealed record TurnRequest(string Prompt, bool Editing, ProviderChoice Pro
 {
     /// <summary>Selector from the expected predecessor. Always resolve revisions and evidence again.</summary>
     public ReviewTarget? PreviousReview { get; init; }
+    /// <summary>Read-only investigation without execution grants.</summary>
+    public bool Planning { get; init; }
+    /// <summary>Explicit user confirmation of the current goal version.</summary>
+    public Guid? PlanApproval { get; init; }
 }
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
@@ -36,36 +40,37 @@ public sealed class AgentRun : IDisposable
         if (SideQuestion.Parse(request.Prompt) is not null)
             throw new InvalidDataException("临时追问应单独发送。");
         var selection = request.Inputs?.Review;
-        if (selection is null && !request.Editing && request.ExpectedTurn.HasValue && ConversationContext.IsContinuation(request.Prompt))
+        if (selection is null && !request.Editing && !request.Planning && request.ExpectedTurn.HasValue && ConversationContext.IsContinuation(request.Prompt))
             selection = request.PreviousReview;
         var compact = ContextCheckpoint.Focus(request.Prompt) is not null;
         WebTools? web = null;
         if (request.Inputs?.WebProvider is { } search)
         {
-            if (compact || request.FromQueue || webHttp is null)
+            if (compact || request.Planning || request.FromQueue || webHttp is null)
                 throw new InvalidDataException("请在本轮消息中单独启用联网。");
             var client = await providers.OpenWebAsync(search, webHttp, provider.Redact, token);
             web = new WebTools(client, request.Prompt);
         }
-        if (selection is not null && (request.Editing || compact))
+        if (selection is not null && (request.Editing || request.Planning || compact))
             throw new InvalidDataException("请单独发送审查请求。");
         var git = session.LocalWorkspace is { } workspace && session.Target.RepositoryId is not null
             ? new LocalGit(workspace, gitReport ?? GitWorktree.ReportAsync) : null;
         var review = selection is null ? null : await GitReview.PrepareAsync(git, session, selection,
             provider.Redact, request.Provider.MaxInputTokens, token);
-        var tracker = review is null && !compact ? new GitChangeTracker(git, session, provider.Redact) : null;
+        var tracker = review is null && !compact && !request.Planning ? new GitChangeTracker(git, session, provider.Redact) : null;
         if (tracker is not null)
             await tracker.StartAsync(token);
         var attachments = request.Inputs is null ? [] :
             await request.Inputs.ResolveAsync(home.Store, request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
-            .Resolve(request.Provider, request.Editing, request.Effort, reviewing: selection is not null);
+            .Resolve(request.Provider, request.Editing, request.Effort, reviewing: selection is not null || request.Planning);
         if (request.Inputs?.WebProvider is { } webProvider)
             policy = policy with { Report = policy.Report.Add(new("webProvider", "turn", webProvider)) };
         var memory = await TurnInputs.RecallAsync(home.Store, request, session, policy, provider.Redact, token);
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
             request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
-            request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)], review?.Scope);
+            request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)], review?.Scope,
+            request.Planning, request.PlanApproval, provider.MaxRequests);
         try
         {
             published?.Invoke(turn.Snapshot);
@@ -73,13 +78,17 @@ public sealed class AgentRun : IDisposable
             if (!compact)
                 await guidance.LoadAsync(token);
             token.ThrowIfCancellationRequested();
-            var jobs = review is null ? bindJobs?.Invoke(turn.Snapshot, provider.Redact) : null;
-            var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null);
+            var readOnlyGoal = !request.Editing && turn.Snapshot.Plan is { Status: not PlanStatus.Cleared };
+            var jobs = review is null && !request.Planning && !readOnlyGoal ? bindJobs?.Invoke(turn.Snapshot, provider.Redact) : null;
+            var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null, request.Planning || readOnlyGoal);
+            if (request.Planning || request.Editing && turn.Snapshot.Plan is { Status: PlanStatus.Active })
+                tools = [.. tools, new PlanTool(turn, provider.Redact.Text)];
             if (review is null && !compact)
                 tools = [.. tools, .. new HistoryTools(home.Store, turn.Snapshot, provider.Redact).Create()];
             if (web is not null)
                 tools = [.. tools, .. web.Create()];
-            var loop = new AgentLoop(provider.Model, tools, provider.MaxRequests, request.Provider.Timeouts, record: request.Record)
+            var limit = turn.Snapshot.PlanReservation > 0 ? turn.Snapshot.PlanReservation : provider.MaxRequests;
+            var loop = new AgentLoop(provider.Model, tools, limit, request.Provider.Timeouts, record: request.Record)
             {
                 Guidance = [.. guidance.Items],
                 InspectChangesAsync = tracker is null ? null : tracker.FinishAsync,

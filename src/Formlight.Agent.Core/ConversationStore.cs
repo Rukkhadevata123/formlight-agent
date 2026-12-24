@@ -34,6 +34,13 @@ public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, 
     /// <summary>Admission-time evidence for a read-only review, independent of uncertain-write confirmation.</summary>
     public ReviewScope? Review { get; init; }
 
+    /// <summary>Read-only planning, distinct from Git review.</summary>
+    public bool Planning { get; init; }
+    /// <summary>Latest durable goal.</summary>
+    public TaskPlan? Plan { get; init; }
+    /// <summary>Requests reserved from the goal budget for this turn.</summary>
+    public int PlanReservation { get; init; }
+
     /// <summary>Immutable text inherited from a fork. No live execution or diagnostics belong to it.</summary>
     public InheritedTurn? Inherited { get; init; }
 
@@ -145,6 +152,15 @@ public sealed partial class ConversationStore(string directory)
         {
             throw new InvalidDataException("找不到这轮对话，请重新选择。", error);
         }
+        if (entry.Plan is { } plan)
+        {
+            TaskPlan.Validate(plan.Goal, plan.Acceptance, plan.Steps);
+            if (plan.Scope != entry.Target || plan.Version == Guid.Empty || !Enum.IsDefined(plan.Status) ||
+                plan.RemainingRequests is < 0 or > TaskPlan.DefaultBudget)
+            {
+                throw new InvalidDataException("Invalid saved plan scope or budget.");
+            }
+        }
         return entry.ConversationId == id && entry.Sequence == sequence && entry.TurnId != Guid.Empty
             ? entry : throw new InvalidDataException("Invalid conversation history.");
     }
@@ -183,7 +199,8 @@ public sealed partial class ConversationStore(string directory)
     public ConversationTurn Begin(WorkspaceBinding target, string prompt, bool editing = false, Guid? resume = null,
         Guid? reviewedTurn = null, bool confirmWorkspace = false, string? model = null, Guid? expectedLastTurn = null,
         string? reasoningEffort = null, bool fromQueue = false, HarnessPolicy? policy = null,
-        ImmutableArray<string> attachmentLabels = default, ReviewScope? review = null)
+        ImmutableArray<string> attachmentLabels = default, ReviewScope? review = null,
+        bool planning = false, Guid? planApproval = null, int requestLimit = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (resume is null && ContextCheckpoint.Focus(prompt) is not null)
@@ -218,6 +235,46 @@ public sealed partial class ConversationStore(string directory)
             if (last?.NeedsReview != true && reviewedTurn.HasValue)
                 throw new InvalidDataException("Unexpected or stale reviewed turn ID.");
 
+            if (planning && (editing || review is not null || ContextCheckpoint.Focus(prompt) is not null))
+                throw new InvalidDataException("Planning must be a separate read-only turn.");
+            var plan = last?.Plan;
+            var reservation = 0;
+            if (editing && plan is { Status: not PlanStatus.Cleared })
+            {
+                if (planApproval != plan.Version || !plan.Matches(target))
+                    throw new InvalidDataException("Confirm the latest plan in the same workspace and Git state before editing.");
+                reservation = Math.Min(requestLimit, plan.RemainingRequests);
+                if (reservation < 2)
+                    throw new InvalidDataException("The goal request budget is exhausted. Clear the plan first.");
+                plan = plan with
+                {
+                    Version = Guid.NewGuid(),
+                    Status = PlanStatus.Active,
+                    RemainingRequests = plan.RemainingRequests - reservation
+                };
+            }
+            else if (planApproval.HasValue)
+            {
+                throw new InvalidDataException("Unexpected or stale plan confirmation.");
+            }
+            if (planning && plan is { Status: not PlanStatus.Cleared } && plan.Matches(target))
+            {
+                reservation = Math.Min(requestLimit, plan.RemainingRequests);
+                if (reservation < 2)
+                    throw new InvalidDataException("The goal request budget is exhausted. Clear the plan first.");
+                plan = plan with
+                {
+                    Version = Guid.NewGuid(),
+                    Status = PlanStatus.Draft,
+                    RemainingRequests = plan.RemainingRequests - reservation
+                };
+            }
+            else if (planning)
+            {
+                plan = null;
+                reservation = requestLimit;
+            }
+
             policy ??= HarnessPolicy.Default;
             var context = last is null ? ConversationContext.Empty : ConversationContext.Build(
                 recent, policy, ReadMetadata(id), number => At(id, number));
@@ -226,6 +283,9 @@ public sealed partial class ConversationStore(string directory)
                 model, reasoningEffort)
             {
                 Review = review,
+                Planning = planning,
+                Plan = plan,
+                PlanReservation = reservation,
                 FromQueue = fromQueue,
                 Settings = policy.Report,
                 AttachmentLabels = attachmentLabels.IsDefault ? [] : attachmentLabels,
@@ -240,6 +300,26 @@ public sealed partial class ConversationStore(string directory)
             lease.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Pause or clear the latest goal under the same exclusive lease as turn admission.</summary>
+    public TurnRecord ChangePlan(Guid id, Guid expectedTurn, Guid version, PlanStatus status)
+    {
+        if (status is not (PlanStatus.Paused or PlanStatus.Cleared))
+            throw new InvalidDataException("Only the user can pause or clear a goal.");
+        var path = PathFor(id);
+        RejectLink(_root);
+        RejectLink(path);
+        using var lease = Reserve(path);
+        var latest = Recent(id).First();
+        if (latest.TurnId != expectedTurn || latest.Plan is not { } plan ||
+            plan.Version != version || plan.Status == PlanStatus.Cleared)
+        {
+            throw new InvalidDataException("The plan has changed. Refresh before changing it.");
+        }
+        var next = latest with { Plan = plan with { Version = Guid.NewGuid(), Status = status, Stop = "User" } };
+        Save(FileFor(path, latest.Sequence), next, replace: true);
+        return next;
     }
 
     /// <summary>Discard only the optional recording, under the same exclusive lease as turn admission.</summary>

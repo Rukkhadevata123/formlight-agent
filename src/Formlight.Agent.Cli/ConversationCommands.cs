@@ -43,6 +43,29 @@ internal static class ConversationCommands
         throw new InvalidDataException("Expected --quote ID:TURN:answer|prompt[:FIRST-LAST] or ID:TURN:tool:CALL_ID[:FIRST-LAST].");
     }
 
+    private static void WriteGoal(TaskPlan? plan, TextWriter output)
+    {
+        if (plan is null)
+        {
+            output.WriteLine("null");
+            return;
+        }
+        output.WriteLine(JsonSerializer.Serialize(new
+        {
+            plan.Version,
+            plan.Status,
+            plan.Goal,
+            plan.Acceptance,
+            plan.Steps,
+            plan.RemainingRequests,
+            plan.Stop,
+            plan.Scope.ProjectId,
+            plan.Scope.WorkspaceId,
+            plan.Scope.Branch,
+            plan.Scope.Commit
+        }, OutputJson));
+    }
+
     internal static int Run(string[] args, TextWriter output, TextWriter error)
     {
         var path = ProviderCatalog.DefaultPath;
@@ -61,6 +84,15 @@ internal static class ConversationCommands
             {
                 switch (args)
                 {
+                    case ["goal", _]:
+                        WriteGoal(store.Recent(id).First().Plan, output);
+                        return 0;
+                    case ["goal", _, "pause" or "clear", var version] when Guid.TryParse(version, out var planVersion):
+                        var goalTurn = store.Recent(id).First();
+                        var changed = store.ChangePlan(id, goalTurn.TurnId, planVersion,
+                            args[2] == "pause" ? PlanStatus.Paused : PlanStatus.Cleared);
+                        WriteGoal(changed.Plan, output);
+                        return 0;
                     case ["fork", _, var number] when int.TryParse(number, out var sequence):
                         output.WriteLine(store.Fork(store.At(id, sequence).Location).ConversationId);
                         return 0;

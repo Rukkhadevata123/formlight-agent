@@ -41,6 +41,25 @@ else
     {
         <label class="warning"><input type="checkbox" @bind="Confirmed" />上次调用的结果未知。我已核实文件和操作记录，可以继续。</label>
     }
+    @if (Active is null && Previous?.Plan is { Status: not PlanStatus.Cleared } plan && !Draft.Aside)
+    {
+        <div class="goal-controls">
+            <small>目标 · @plan.Goal · @plan.RemainingRequests 次剩余请求</small>
+            @if (Editing)
+            {
+                <label class="warning"><input class="plan-approval" type="checkbox" @bind="PlanConfirmed" />确认当前计划版本，在 @plan.Scope.ProjectId / @(plan.Scope.Branch ?? plan.Scope.Commit ?? "无 Git") 中执行。</label>
+            }
+            else
+            {
+                <button class="resume-plan" type="button" disabled="@(plan.RemainingRequests < 2)" @onclick="ResumePlan">确认后实施 / 恢复</button>
+            }
+            @if (plan.Status != PlanStatus.Paused)
+            {
+                <button class="pause-plan" type="button" @onclick="() => ChangeGoal.InvokeAsync((plan.Version, PlanStatus.Paused))">暂停目标</button>
+            }
+            <button class="clear-plan" type="button" @onclick="() => ChangeGoal.InvokeAsync((plan.Version, PlanStatus.Cleared))">清除目标</button>
+        </div>
+    }
     @if (!Attachments.IsEmpty)
     {
         <div class="attachments" aria-label="本轮附件">
@@ -126,7 +145,7 @@ else
         else if (Choice is { } choice)
         {
             <small class="compact-hint continue-hint">
-                接续第 @Previous.Sequence 轮 · @(ImplicitReview?.Label ?? (Reviewing ? "只读审查" : Editing ? "编辑" : "问答"))
+                接续第 @Previous.Sequence 轮 · @(ImplicitReview?.Label ?? (Reviewing ? "只读审查" : Planning ? "计划" : Editing ? "编辑" : "问答"))
                 · 新一轮最多 @choice.RequestLimit(Editing) 次请求
             </small>
         }
@@ -167,7 +186,7 @@ else
                     <span><strong>添加图片</strong><small>@ImageCapability · 可粘贴或拖入</small></span><Icon Name="image"/>
                 </button>
                 <button class="web-options" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem"
-                        @onclick="() => _webOptions = true" disabled="@(!CanAttach)">
+                        @onclick="() => _webOptions = true" disabled="@(!CanAttach || Planning)">
                     <span><strong>联网查资料</strong><small>仅本轮 · 搜索与读取公开网页</small></span><Icon Name="globe"/>
                 </button>
                 <button class="start-aside" popovertarget="attach-menu" popovertargetaction="hide" role="menuitem"
@@ -176,7 +195,8 @@ else
                 </button>
             </div>
             <div class="modes">
-                <button disabled="@(Draft.Aside || ImplicitReview is not null)" aria-pressed="@(!Editing && !Reviewing ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Ask)"><Icon Name="chat" />问答</button>
+                <button disabled="@(Draft.Aside || ImplicitReview is not null)" aria-pressed="@(!Editing && !Reviewing && !Planning ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Ask)"><Icon Name="chat" />问答</button>
+                <button class="plan-mode" disabled="@(Draft.Aside || Draft.Compact)" aria-pressed="@(Planning ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Plan)"><Icon Name="search" />计划</button>
                 <button disabled="@(Draft.Aside || Draft.Compact)" class="review-mode" aria-pressed="@(Reviewing ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Review)"><Icon Name="search" />审查</button>
                 <button disabled="@(Draft.Aside)" aria-pressed="@(Editing ? "true" : "false")" @onclick="() => SelectMode(DraftMode.Edit)"><Icon Name="edit" />编辑</button>
             </div>
@@ -267,8 +287,10 @@ else
     [Parameter] public EventCallback<Guid> Finish { get; set; }
     [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
     [Parameter] public EventCallback<Message> Submitted { get; set; }
+    [Parameter] public EventCallback<(Guid Version, PlanStatus Status)> ChangeGoal { get; set; }
 
-    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue, bool Record, TurnInputs Inputs);
+    public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue, bool Record, TurnInputs Inputs,
+        bool Planning = false, Guid? PlanApproval = null);
     private static readonly ChoiceMenu.Choice[] Scopes =
     [
         new("working", "未提交改动", "暂存区、工作区和未跟踪文本"),
@@ -279,6 +301,21 @@ else
         ? Previous?.Review?.Target : null;
     private bool Reviewing => Current.Mode == DraftMode.Review || ImplicitReview is not null;
     private bool Editing => Current.Mode == DraftMode.Edit;
+    private bool Planning => Current.Mode == DraftMode.Plan;
+    private Guid? _confirmedPlan;
+    private Guid? PlanVersion => Previous?.Plan is { Status: not PlanStatus.Cleared } plan ? plan.Version : null;
+    private bool PlanConfirmed
+    {
+        get => PlanVersion.HasValue && _confirmedPlan == PlanVersion;
+        set => _confirmedPlan = value ? PlanVersion : null;
+    }
+
+    private void ResumePlan()
+    {
+        SelectMode(DraftMode.Edit);
+        if (Draft.Length == 0)
+            Prompt = "继续实施已确认的计划，先核对当前状态和验证证据。";
+    }
     private string Reference { get => Current.Reference; set => Current = Current with { Reference = value }; }
 
     private void ChangeScope(string value)
@@ -288,6 +325,9 @@ else
 
     private void SelectMode(DraftMode mode)
     {
+        _confirmedPlan = null;
+        if (mode == DraftMode.Plan)
+            _webProvider = null;
         Current = mode == DraftMode.Review && ImplicitReview is { } review
             ? ComposerDraft.ForTurn(Draft, review, false) with { Attachments = Attachments }
             : Current with { Mode = mode };
@@ -318,7 +358,7 @@ else
     private string Placeholder => Active?.Inspecting == true ? "正在核对 Git 变更，可先写下一个问题…" : Active is not null ?
         _queue ? "本轮完成后发送，沿用当前模式和模型…" :
         Active.CanSteer ? "补充指令，正在执行的工具会先完成…" : "本轮正在收尾，可选择「下一轮」…" :
-        Reviewing ? "希望重点核对哪些行为或风险…" : Editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";
+        Reviewing ? "希望重点核对哪些行为或风险…" : Planning ? "只读调查并拟定可验收的计划…" : Editing ? "描述要修改的内容和希望运行的测试…" : "询问代码、架构或测试，输入你的问题…";
 
     protected override async Task OnParametersSetAsync()
     {
@@ -326,7 +366,7 @@ else
             _queue = false;
         if (Active is not null || Selected != _previousLabel)
             _effort = "";
-        if (!CanAttach)
+        if (!CanAttach || Planning)
             _webProvider = null;
         _previousLabel = Selected;
         if (QuoteRequest is { } preset)
@@ -342,7 +382,9 @@ else
         if (active.ControlsClosed)
             return active.Inspecting ? "本轮已结束" : "正在停止…";
         if (_queue)
-            return $"本轮完成后合并发送 · {(active.Turn.Review is not null ? "审查" : active.Turn.Editing ? "编辑" : "问答")}";
+            return active.Turn.Editing && active.Turn.Plan is { Status: not PlanStatus.Cleared }
+                ? "计划实施需在下一轮重新确认，消息保留待发送"
+                : $"本轮完成后合并发送 · {(active.Turn.Review is not null ? "审查" : active.Turn.Planning ? "计划" : active.Turn.Editing ? "编辑" : "问答")}";
         if (!active.CanSteer)
             return "本轮正在收尾";
         return active.Activity?.Phase switch
@@ -375,11 +417,12 @@ else
     {
         var incomplete = Active is null && (StaleEffort || Choice?.Problem is not null || Choice is null && Providers.Count > 0) ||
             Draft.ContinueFrom is { } origin && Previous?.TurnId != origin ||
+            Planning && Draft.Compact ||
             Reviewing && !Draft.Aside && Active is null &&
             (Draft.Compact || Current.Scope != "working" && string.IsNullOrWhiteSpace(Reference));
         return DeliveryState.Evaluate(Draft, Active, queue, hasConversation: DraftKey.Conversation.HasValue,
             busy: Busy, attachmentBlocked: incomplete || _attachmentError is not null || Blocked is not null,
-            reviewRequired: NeedsConfirmation && !Confirmed);
+            reviewRequired: NeedsConfirmation && !Confirmed || Active is null && Editing && PlanVersion.HasValue && !PlanConfirmed);
     }
 
     private async Task Send(bool queue)
@@ -402,7 +445,9 @@ else
         {
             await Submitted.InvokeAsync(new Message(Prompt.Trim(), Editing, Confirmed, Active?.Turn.TurnId,
                 _effort.Length == 0 ? null : _effort, queue, _record && Active is null,
-                Attachments.Inputs with { Review = Current.Target, WebProvider = CanAttach ? _webProvider : null }));
+                Attachments.Inputs with { Review = Current.Target, WebProvider = CanAttach && !Planning ? _webProvider : null },
+                Planning && !Draft.Aside, Editing && PlanConfirmed ? _confirmedPlan : null));
+            _confirmedPlan = null;
             _record = false;
             _webProvider = null;
             if (Prompt.Length == 0)

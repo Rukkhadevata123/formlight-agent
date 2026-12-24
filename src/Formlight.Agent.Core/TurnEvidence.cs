@@ -20,6 +20,9 @@ public abstract record ToolObservation
     /// <summary>A foreground command. Only an explicitly marked check contributes to verification counts.</summary>
     public sealed record Command(string Text, string Directory, bool Verify, int? ExitCode, int ResultHash) : ToolObservation;
 
+    /// <summary>Durably published goal version, unchanged for identical updates.</summary>
+    public sealed record Plan(Guid Version) : ToolObservation;
+
     /// <summary>A successful preview or a confirmed patch write.</summary>
     public sealed record Patch(bool Preview) : ToolObservation
     {

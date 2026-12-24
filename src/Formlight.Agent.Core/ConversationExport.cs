@@ -137,7 +137,7 @@ public sealed partial class ConversationStore
         foreach (var turn in turns)
         {
             sb.Append("\n---\n\n");
-            var mode = turn.Review is not null ? "只读审查" : turn.Editing ? "编辑" : "问答";
+            var mode = turn.Review is not null ? "只读审查" : turn.Planning ? "计划" : turn.Editing ? "编辑" : "问答";
             sb.Append("## 第 ").Append(turn.Sequence).Append(" 轮 · ").Append(mode)
                 .Append(" · ").Append(turn.Result.Status).Append('\n');
             sb.Append('\n');
@@ -278,7 +278,7 @@ public sealed partial class ConversationStore
                 turnId = turn.TurnId,
                 sequence = turn.Sequence,
                 startedAt = turn.StartedAt,
-                mode = turn.Review is not null ? "review" : turn.Editing ? "edit" : "ask",
+                mode = turn.Review is not null ? "review" : turn.Planning ? "plan" : turn.Editing ? "edit" : "ask",
                 model = turn.Model,
                 reasoningEffort = turn.ReasoningEffort,
                 fromQueue = turn.FromQueue,

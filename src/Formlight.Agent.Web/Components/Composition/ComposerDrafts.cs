@@ -23,7 +23,7 @@ internal sealed record DraftText(string Text, Guid? ContinueFrom = null)
     internal bool Aside => QuestionLength.HasValue;
 }
 
-internal enum DraftMode { Ask, Edit, Review }
+internal enum DraftMode { Ask, Edit, Review, Plan }
 
 // A draft may outlive the composer component. Approval, recording and effort stay with the current turn.
 internal sealed record ComposerDraft(DraftText Message, DraftAttachments Attachments,
@@ -36,9 +36,9 @@ internal sealed record ComposerDraft(DraftText Message, DraftAttachments Attachm
         return this with { Message = new(Message.Length == 0 ? text : $"{Message.Text}\n\n{text}") };
     }
 
-    internal ComposerDraft? Restore(string text, ReviewTarget? review, bool editing = false)
+    internal ComposerDraft? Restore(string text, ReviewTarget? review, bool editing = false, bool planning = false)
     {
-        var restored = ForTurn(new(text), review, editing);
+        var restored = ForTurn(new(text), review, editing, planning);
         if (Message.Length == 0 && Attachments.IsEmpty)
             return restored;
         // Appending text would turn a standalone continuation into a new task and lose its inherited scope.
@@ -47,9 +47,9 @@ internal sealed record ComposerDraft(DraftText Message, DraftAttachments Attachm
         return compatible ? Append(text) : null;
     }
 
-    internal static ComposerDraft ForTurn(DraftText message, ReviewTarget? review, bool editing)
+    internal static ComposerDraft ForTurn(DraftText message, ReviewTarget? review, bool editing, bool planning = false)
     {
-        var mode = review is not null ? DraftMode.Review : editing ? DraftMode.Edit : DraftMode.Ask;
+        var mode = review is not null ? DraftMode.Review : planning ? DraftMode.Plan : editing ? DraftMode.Edit : DraftMode.Ask;
         var scope = review?.Commit is not null ? "commit" : review?.Branch is not null ? "base" : "working";
         return new(message, DraftAttachments.Empty, mode, scope, review?.Commit ?? review?.Branch ?? "");
     }

@@ -27,6 +27,7 @@
         }
         @if (Record.Editing) { <small>编辑</small> }
         @if (Record.Planning) { <small>只读计划</small> }
+        @if (Record.AutomaticJob.HasValue) { <small>后台完成 · 只读续接</small> }
         @if (Record.Review is not null) { <small>只读审查</small> }
         <time>@Record.StartedAt.ToLocalTime().ToString("HH:mm")</time>
     </div>
@@ -50,6 +51,16 @@
                 <small>本轮实际证据：@planEvidence.Commits 次补丁写入，@planEvidence.Passed 项验证通过，@planEvidence.Failed 项失败，@planEvidence.Pending 项待验证。</small>
             }
             else { <small>当前没有已确认的验证证据。</small> }
+        </details>
+    }
+    @if (!Record.Questions.IsEmpty && Active is null && !Latest)
+    {
+        <details class="question-history">
+            <summary>用户答复 · @Record.Questions.Length 项</summary>
+            @foreach (var question in Record.Questions)
+            {
+                <p>@question.Text — @(question.Pending ? "当时未答复" : question.Cancelled ? "已取消" : question.Answer)</p>
+            }
         </details>
     }
     @if (Record.Review is { } review)

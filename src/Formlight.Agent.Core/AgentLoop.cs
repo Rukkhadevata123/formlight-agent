@@ -240,8 +240,10 @@ public sealed class AgentLoop
                 return new(TurnStatus.Interrupted, number, history, $"Tool execution stopped ({stop}).");
             if (stop == ToolStatus.Cancelled || cancellationToken.IsCancellationRequested)
                 return new(TurnStatus.Cancelled, number, history);
+            if (turn?.HasBlockingQuestion == true)
+                return new(TurnStatus.WaitingForUser, number, history, "Waiting for a user answer.");
             if (step.Exchanges.IsEmpty && (turn is null || turn.TrySeal()))
-                return new(TurnStatus.Completed, number, history);
+                return new(turn?.HasPendingQuestions == true ? TurnStatus.WaitingForUser : TurnStatus.Completed, number, history);
         }
 
         return new(TurnStatus.RequestLimit, _maxRequests, history, "Model request limit reached.");
@@ -267,8 +269,8 @@ public sealed class AgentLoop
         bool manual)
     {
         // A correction that wins the seal gets a fresh chance to change strategy.
-        var (instructions, finish) = turn?.Request(number, history, manual || number == _maxRequests, progress.Stalled)
-            ?? (ImmutableArray<TurnInstruction>.Empty, false);
+        var (instructions, finish, questions, jobs) = turn?.Request(number, history, manual || number == _maxRequests, progress.Stalled)
+            ?? (ImmutableArray<TurnInstruction>.Empty, false, ImmutableArray<HumanQuestion>.Empty, ImmutableArray<BackgroundCompletion>.Empty);
         if (instructions.LastOrDefault()?.RequestNumber == number)
             progress.ResetRepetition();
         progress.AnswerOnly = finish ? AnswerReason.User : progress.Stalled ? AnswerReason.Repetition :
@@ -279,6 +281,8 @@ public sealed class AgentLoop
             Reviewing = turn?.Snapshot.Review is not null,
             Planning = turn?.Snapshot.Planning == true,
             Plan = turn?.Snapshot is { Planning: true } or { Editing: true } ? turn.Snapshot.Plan : null,
+            Questions = questions,
+            JobEvents = jobs,
             Aside = Aside,
             Context = turn?.Context ?? ConversationContext.Empty,
             Policy = turn?.Policy ?? HarnessPolicy.Default,

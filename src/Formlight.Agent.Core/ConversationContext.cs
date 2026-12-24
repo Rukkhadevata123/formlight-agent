@@ -164,6 +164,11 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
             details.Append(correction);
             correction = label + instruction.Text + "\n";
         }
+        foreach (var question in turn.Questions.Where(q => !q.Pending))
+        {
+            details.Append("User resolution ").Append(question.Id).Append(": ").Append(question.Text).Append(" -> ")
+                .AppendLine(question.Cancelled ? "Cancelled" : question.Answer);
+        }
         AppendReceipts(details, result.Steps.Skip(prior?.ThroughStep ?? 0));
         var outcome = new StringBuilder();
         if (result.StopReason is { } reason)

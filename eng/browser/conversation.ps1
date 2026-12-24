@@ -77,6 +77,16 @@ $null = Invoke-Page $a "document.querySelector('.queue').click()"
 Wait-PageState $a "document.querySelector('.queue').ariaPressed==='true'"
 Send-Prompt $a '最后写个总结'
 Wait-PageState $a "document.querySelectorAll('.follow-ups .withdraw').length===2"
+$null = Invoke-Page $b "Array.from(document.querySelectorAll('.follow-ups > div:first-child button')).find(b=>b.textContent==='编辑').click()"
+Wait-PageState $b "!!document.querySelector('.follow-ups input')"
+$null = Invoke-Page $b "var q=document.querySelector('.follow-ups input');q.value='stale edit';q.dispatchEvent(new Event('input',{bubbles:true}))"
+$null = Invoke-Page $a "document.querySelector('.follow-ups > div:last-child button[aria-label=上移]').click()"
+Wait-PageState $a "document.querySelector('.follow-ups > div:first-child span')?.textContent==='最后写个总结'"
+$null = Invoke-Page $b "Array.from(document.querySelectorAll('.follow-ups button')).find(b=>b.textContent==='保存').click()"
+Wait-PageState $b "document.querySelector('.compose-area > [role=alert]')?.innerText.includes('队列已变化')"
+$null = Invoke-Page $a "document.querySelector('.follow-ups > div:first-child button[aria-label=下移]').click()"
+Wait-PageState $a "document.querySelector('.follow-ups > div:first-child span')?.textContent==='再看离线测试'"
+'PASS queue reordering and stale edit conflict across two tabs'
 Save-View $a 'queue'
 $null = Invoke-BrowserCommand $b Page.reload
 Wait-PageState $b "document.querySelectorAll('.follow-ups .withdraw').length===2 && document.querySelector('.send').getBoundingClientRect().right<=innerWidth"

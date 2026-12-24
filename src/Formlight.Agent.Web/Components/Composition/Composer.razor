@@ -26,16 +26,18 @@ else
     }
     @if (Active is { } running && !running.Turn.FollowUps.IsEmpty)
     {
-        <div class="follow-ups" aria-label="下一轮消息" aria-live="polite">
-            @foreach (var item in running.Turn.FollowUps)
-            {
-                <div @key="item.Id">
-                    <small>下一轮</small><span title="@item.Text">@item.Text</span>
-                    <button disabled="@running.ControlsClosed" class="withdraw" title="撤回到输入框"
-                            @onclick="() => Withdraw.InvokeAsync((running.Turn.TurnId, item.Id))"><Icon Name="edit"/>撤回编辑</button>
-                </div>
-            }
-        </div>
+        <QueueEditor Record="running.Turn" Disabled="running.ControlsClosed" Withdraw="Withdraw" Changed="EditQueue" />
+    }
+    @if ((Active?.Turn ?? Previous) is { } questionTurn)
+    {
+        @foreach (var question in questionTurn.Questions)
+        {
+            <QuestionPanel @key="question.Id" Question="question" Turn="questionTurn.TurnId" Disabled="@(Active?.ControlsClosed == true)" Resolved="ResolveQuestion" />
+        }
+    }
+    @if (Active is null && Editing && !Draft.Aside && !Draft.Compact)
+    {
+        <label class="job-opt-in"><input type="checkbox" @bind="_autoJobContinue" />后台作业完成后自动续接（本轮；空闲时仅只读核对）</label>
     }
     @if (NeedsConfirmation && !Draft.Aside)
     {
@@ -286,11 +288,13 @@ else
     [Parameter] public EventCallback<Guid> Stop { get; set; }
     [Parameter] public EventCallback<Guid> Finish { get; set; }
     [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
+    [Parameter] public EventCallback<(Guid Turn, int Version, Guid Message, string Text, int Move)> EditQueue { get; set; }
+    [Parameter] public EventCallback<(Guid Turn, Guid Question, string? Answer)> ResolveQuestion { get; set; }
     [Parameter] public EventCallback<Message> Submitted { get; set; }
     [Parameter] public EventCallback<(Guid Version, PlanStatus Status)> ChangeGoal { get; set; }
 
     public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue, bool Record, TurnInputs Inputs,
-        bool Planning = false, Guid? PlanApproval = null);
+        bool Planning = false, Guid? PlanApproval = null, bool AutoJobContinue = false);
     private static readonly ChoiceMenu.Choice[] Scopes =
     [
         new("working", "未提交改动", "暂存区、工作区和未跟踪文本"),
@@ -326,6 +330,7 @@ else
     private void SelectMode(DraftMode mode)
     {
         _confirmedPlan = null;
+        _autoJobContinue = false;
         if (mode == DraftMode.Plan)
             _webProvider = null;
         Current = mode == DraftMode.Review && ImplicitReview is { } review
@@ -336,6 +341,7 @@ else
     }
 
     private bool _record;
+    private bool _autoJobContinue;
     private string? _webProvider;
     private bool _webOptions;
     private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
@@ -418,6 +424,7 @@ else
         var incomplete = Active is null && (StaleEffort || Choice?.Problem is not null || Choice is null && Providers.Count > 0) ||
             Draft.ContinueFrom is { } origin && Previous?.TurnId != origin ||
             Planning && Draft.Compact ||
+            Active is null && !Draft.Aside && Previous?.Questions.Any(q => q.Blocking && q.Pending) == true ||
             Reviewing && !Draft.Aside && Active is null &&
             (Draft.Compact || Current.Scope != "working" && string.IsNullOrWhiteSpace(Reference));
         return DeliveryState.Evaluate(Draft, Active, queue, hasConversation: DraftKey.Conversation.HasValue,
@@ -446,9 +453,10 @@ else
             await Submitted.InvokeAsync(new Message(Prompt.Trim(), Editing, Confirmed, Active?.Turn.TurnId,
                 _effort.Length == 0 ? null : _effort, queue, _record && Active is null,
                 Attachments.Inputs with { Review = Current.Target, WebProvider = CanAttach && !Planning ? _webProvider : null },
-                Planning && !Draft.Aside, Editing && PlanConfirmed ? _confirmedPlan : null));
+                Planning && !Draft.Aside, Editing && PlanConfirmed ? _confirmedPlan : null, Editing && Active is null && !Draft.Aside && _autoJobContinue));
             _confirmedPlan = null;
             _record = false;
+            _autoJobContinue = false;
             _webProvider = null;
             if (Prompt.Length == 0)
                 _queue = false;

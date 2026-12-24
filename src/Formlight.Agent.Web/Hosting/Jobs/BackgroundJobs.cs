@@ -15,6 +15,7 @@ internal sealed class BackgroundJobs(string conversations, DeskUpdates updates,
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, Running> _live = [];
     private readonly JobArchive _archive = new(conversations);
+    internal event Action<JobRecord>? Finished;
 
     internal JobTools Bind(TurnRecord turn, OutputRedactor filter, WorkspaceSlot.Lease lease)
     {
@@ -185,15 +186,18 @@ internal sealed class BackgroundJobs(string conversations, DeskUpdates updates,
                 Error = started ? "无法确认执行结果，请检查工作区。" : "后台任务未启动。"
             };
         }
+        var saved = false;
         try
         {
-            _archive.Save(record with
+            record = record with
             {
                 Finished = DateTimeOffset.UtcNow,
                 Phase = "Finished",
                 Stdout = run.Output?.Window() ?? LogWindow.Empty,
                 Stderr = run.Error?.Window() ?? LogWindow.Empty
-            });
+            };
+            _archive.Save(record);
+            saved = true;
         }
         catch (Exception error)
         {
@@ -207,6 +211,8 @@ internal sealed class BackgroundJobs(string conversations, DeskUpdates updates,
             run.Stop.Dispose();
             updates.Signal();
         }
+        if (saved)
+            Finished?.Invoke(record);
     }
 
     private async Task<JobRecord> ExecuteAsync(Running run, JobRequest request, OutputRedactor filter, WorkspaceSlot.Lease lease)

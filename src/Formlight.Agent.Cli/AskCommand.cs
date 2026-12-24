@@ -15,6 +15,7 @@ public sealed class AskCommand(HttpClient modelHttp)
     internal const string Usage = "Usage: Formlight.Agent.Cli ask|edit|plan [--root PATH] [options] QUESTION" +
         "\n       Formlight.Agent.Cli edit --resume ID --approve-plan VERSION [options] QUESTION" +
         "\n       Formlight.Agent.Cli goal ID [pause|clear VERSION] [--settings PATH]" +
+        "\n       Formlight.Agent.Cli question ID [TURN QUESTION_ID answer TEXT|TURN QUESTION_ID cancel] [--settings PATH]" +
         "\n       Formlight.Agent.Cli review [--root PATH] [--commit HASH | --base BRANCH] [options] [QUESTION]" +
 #if INCLUDE_MINIMCP
         "\n       Formlight.Agent.Cli ask|edit|plan --project ID --workspace ID --minimcp-config PATH [options] QUESTION" +
@@ -39,7 +40,7 @@ public sealed class AskCommand(HttpClient modelHttp)
     /// <summary>Write only the final answer to stdout. Diagnostics go to stderr.</summary>
     public async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        if (args is ["goal" or "fork" or "remember" or "memories" or "memory" or "forget" or "rename" or "pin" or "unpin" or "archive" or "restore" or "search" or "export", ..])
+        if (args is ["question" or "goal" or "fork" or "remember" or "memories" or "memory" or "forget" or "rename" or "pin" or "unpin" or "archive" or "restore" or "search" or "export", ..])
             return ConversationCommands.Run(args, output, error);
         var providerId = args is ["models", var directoryId, ..] ? directoryId : null;
         var recording = args is ["recording", _, _, ..];
@@ -185,6 +186,8 @@ public sealed class AskCommand(HttpClient modelHttp)
                     error.WriteLine($"  {(source.Read ? "Page" : "Summary")} {source.Url}");
             }
             ReportCosts(error, "Conversation", CostSummary.Include(turn, current.PriorCosts));
+            foreach (var question in run.Turn.Snapshot.Questions.Where(q => q.Pending))
+                error.WriteLine($"Waiting for user: {question.Id} | {question.Text} | options: {string.Join(" / ", question.Options)}");
             if (run.Turn.Snapshot.NeedsReview)
                 error.WriteLine("Unverified effects. Inspect history and files before resuming. Do not replay the command.");
             return WriteAnswer(turn, output);
@@ -226,6 +229,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         return turn.Status switch
         {
             TurnStatus.Completed => 0,
+            TurnStatus.WaitingForUser => 3,
             TurnStatus.Cancelled when turn.StopReason == StopReason.User => 130,
             _ => 1
         };

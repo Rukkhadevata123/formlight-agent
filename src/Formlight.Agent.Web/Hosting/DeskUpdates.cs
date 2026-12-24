@@ -3,12 +3,37 @@ using System.Threading.Channels;
 
 namespace Formlight.Agent.Web.Hosting;
 
+internal sealed record DeskNotice(long Sequence, Guid Id, string Text);
+
 // A notification only invalidates a view. The latest turn snapshot contains every accepted exchange.
 internal sealed class DeskUpdates
 {
     private readonly Lock _gate = new();
     private readonly HashSet<ChannelWriter<long>> _tabs = [];
     private long _version;
+    private long _noticeVersion;
+    private readonly Queue<DeskNotice> _notices = new();
+
+    internal long NoticeVersion { get { lock (_gate) return _noticeVersion; } }
+
+    internal DeskNotice[] NoticesAfter(long version)
+    {
+        lock (_gate)
+            return [.. _notices.Where(n => n.Sequence > version)];
+    }
+
+    internal void Notice(Guid id, string text)
+    {
+        lock (_gate)
+        {
+            if (_notices.Any(n => n.Id == id))
+                return;
+            if (_notices.Count >= 64)
+                _notices.Dequeue();
+            _notices.Enqueue(new(++_noticeVersion, id, text));
+        }
+        Signal();
+    }
 
     internal void Signal()
     {

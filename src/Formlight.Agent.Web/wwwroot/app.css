@@ -640,6 +640,15 @@ textarea:focus { outline: none; }
 .follow-ups > div, .correction small { display: flex; gap: .7rem; align-items: center; }
 .follow-ups span { flex: 1; font-size: 13px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .follow-ups small { color: var(--accent); }
+.follow-ups input { flex: 1; min-width: 0; }
+.human-question { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; overflow-wrap: anywhere; font-size: 13px; }
+.human-question p { margin: 5px 0; }
+.human-question small, .job-opt-in { color: var(--soft); font-size: 12px; }
+.question-answer { display: flex; flex-wrap: wrap; gap: 6px; }
+.question-answer input { min-width: 0; flex: 1; }
+.question-answer button, .human-question .cancel-question { border: 1px solid var(--line); padding: 4px 8px; margin: 2px 0; }
+.job-opt-in { display: flex; align-items: center; gap: 5px; padding: 4px 0; }
+.notice-toggle[aria-pressed=true] { color: var(--accent); }
 .correction small { justify-content: flex-end; white-space: normal; margin-top: 3px; }
 .withdraw, .restore { color: var(--soft); font-size: 12px; gap: 4px; padding: 4px 6px; }
 .withdraw .icon { width: 14px; }

@@ -61,6 +61,21 @@ public sealed record TurnRecord(Guid ConversationId, Guid TurnId, int Sequence, 
     /// <summary>Messages collected for a single subsequent prompt in acceptance order.</summary>
     public ImmutableArray<FollowUp> FollowUps { get; init; } = [];
 
+    /// <summary>Optimistic revision of unsent follow-up messages.</summary>
+    public int QueueVersion { get; init; }
+
+    /// <summary>Questions and user decisions retained across an idle wait.</summary>
+    public ImmutableArray<HumanQuestion> Questions { get; init; } = [];
+
+    /// <summary>Explicit opt-in for the originating turn's background jobs.</summary>
+    public bool AutoJobContinue { get; init; }
+    /// <summary>Effective request limit at admission.</summary>
+    public int RequestLimit { get; init; }
+    /// <summary>Job events accepted under the conversation writer.</summary>
+    public ImmutableArray<BackgroundCompletion> JobEvents { get; init; } = [];
+    /// <summary>Non-null for a bounded read-only automatic successor.</summary>
+    public Guid? AutomaticJob { get; init; }
+
     /// <summary>This prompt was started by the previous live turn's completion.</summary>
     public bool FromQueue { get; init; }
 
@@ -200,7 +215,7 @@ public sealed partial class ConversationStore(string directory)
         Guid? reviewedTurn = null, bool confirmWorkspace = false, string? model = null, Guid? expectedLastTurn = null,
         string? reasoningEffort = null, bool fromQueue = false, HarnessPolicy? policy = null,
         ImmutableArray<string> attachmentLabels = default, ReviewScope? review = null,
-        bool planning = false, Guid? planApproval = null, int requestLimit = 0)
+        bool planning = false, Guid? planApproval = null, int requestLimit = 0, bool autoJobContinue = false, Guid? automaticJob = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         if (resume is null && ContextCheckpoint.Focus(prompt) is not null)
@@ -234,6 +249,33 @@ public sealed partial class ConversationStore(string directory)
                 throw new InvalidDataException($"Unverified tool result. Check history and the workspace before using --reviewed {last.TurnId:N}.");
             if (last?.NeedsReview != true && reviewedTurn.HasValue)
                 throw new InvalidDataException("Unexpected or stale reviewed turn ID.");
+
+            ImmutableArray<HumanQuestion> questions = last is null ? [] : [.. last.Questions.Where(q => q.Pending ||
+                q.DeliveredRequest is null || last.Result.StepFor(q.DeliveredRequest.Value) is null).Select(q => q with { DeliveredRequest = null })];
+            ImmutableArray<BackgroundCompletion> jobEvents = last is null ? [] : [.. last.JobEvents.Where(e =>
+                e.DeliveredRequest is null || last.Result.StepFor(e.DeliveredRequest.Value) is null).Select(e => e with { DeliveredRequest = null })];
+            if (autoJobContinue && !editing)
+                throw new InvalidDataException("Automatic job continuation requires an editing turn.");
+            if (automaticJob is { } job)
+            {
+                if (last is null || expectedLastTurn != last.TurnId || !last.AutoJobContinue || last.Result.Status != TurnStatus.Completed ||
+                    last.NeedsReview || last.Result.Evidence?.AnswerOnly == AnswerReason.User ||
+                    last.Plan is { Status: not PlanStatus.Cleared } || !last.FollowUps.IsEmpty || !questions.IsEmpty ||
+                    target != last.Target || editing || planning || review is not null || autoJobContinue ||
+                    !jobEvents.Any(e => e.JobId == job && e.OriginTurn == last.TurnId && e.Outcome == "Completed" && e.Cleanup == "Complete"))
+                {
+                    throw new InvalidDataException("Automatic continuation no longer has a valid admission.");
+                }
+                requestLimit = Math.Min(requestLimit, last.RequestLimit - last.Result.RequestNumber);
+                if (requestLimit < 2)
+                    throw new InvalidDataException("No remaining request budget for automatic continuation.");
+            }
+            if (!jobEvents.IsEmpty && last!.Target != target)
+                jobEvents = [];
+            if (questions.Any(q => q.Blocking && q.Pending))
+                throw new InvalidDataException("Answer or cancel the blocking question before continuing.");
+            if (!questions.IsEmpty && last!.Target != target)
+                throw new InvalidDataException("Question continuation requires the original workspace binding.");
 
             if (planning && (editing || review is not null || ContextCheckpoint.Focus(prompt) is not null))
                 throw new InvalidDataException("Planning must be a separate read-only turn.");
@@ -286,6 +328,11 @@ public sealed partial class ConversationStore(string directory)
                 Planning = planning,
                 Plan = plan,
                 PlanReservation = reservation,
+                Questions = questions,
+                AutoJobContinue = autoJobContinue,
+                AutomaticJob = automaticJob,
+                RequestLimit = reservation > 0 ? reservation : requestLimit,
+                JobEvents = jobEvents,
                 FromQueue = fromQueue,
                 Settings = policy.Report,
                 AttachmentLabels = attachmentLabels.IsDefault ? [] : attachmentLabels,
@@ -300,6 +347,40 @@ public sealed partial class ConversationStore(string directory)
             lease.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Publish a known job completion to the latest originating idle turn exactly once.</summary>
+    public TurnRecord RecordJobCompletion(Guid id, Guid expectedTurn, BackgroundCompletion completion)
+    {
+        var path = PathFor(id);
+        RejectLink(_root);
+        RejectLink(path);
+        using var lease = Reserve(path);
+        var latest = Recent(id).First();
+        if (latest.TurnId != expectedTurn || completion.OriginTurn != expectedTurn || !latest.AutoJobContinue)
+            throw new InvalidDataException("Job continuation is no longer current or enabled.");
+        if (latest.JobEvents.Any(e => e.JobId == completion.JobId))
+            return latest;
+        if (latest.JobEvents.Length >= 16)
+            throw new InvalidDataException("Job event limit reached.");
+        var next = latest with { JobEvents = latest.JobEvents.Add(completion) };
+        Save(FileFor(path, latest.Sequence), next, replace: true);
+        return next;
+    }
+
+    /// <summary>Resolve a question on the latest idle turn without starting a model or granting writes.</summary>
+    public TurnRecord ResolveQuestion(Guid id, Guid expectedTurn, Guid question, string? answer)
+    {
+        var path = PathFor(id);
+        RejectLink(_root);
+        RejectLink(path);
+        using var lease = Reserve(path);
+        var latest = Recent(id).First();
+        if (latest.TurnId != expectedTurn || latest.Questions.FirstOrDefault(q => q.Id == question) is not { } item)
+            throw new InvalidDataException("Question or turn changed. Refresh before answering.");
+        var next = latest with { Questions = latest.Questions.Replace(item, item.Resolve(answer)) };
+        Save(FileFor(path, latest.Sequence), next, replace: true);
+        return next;
     }
 
     /// <summary>Pause or clear the latest goal under the same exclusive lease as turn admission.</summary>

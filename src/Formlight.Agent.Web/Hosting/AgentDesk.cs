@@ -11,7 +11,7 @@ namespace Formlight.Agent.Web.Hosting;
 
 internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
     Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false, TurnInputs? Inputs = null,
-    bool Planning = false, Guid? PlanApproval = null);
+    bool Planning = false, Guid? PlanApproval = null, bool AutoJobContinue = false, Guid? AutomaticJob = null);
 
 // One host owns the workspaces and running turns. Blazor circuits own only their subscriptions.
 internal sealed class AgentDesk : IAsyncDisposable
@@ -24,12 +24,15 @@ internal sealed class AgentDesk : IAsyncDisposable
     private readonly Lock _history = new();
     private readonly SemaphoreSlim _registry = new(1, 1);
     private readonly HashSet<Task> _preparing = [];
+    private readonly HashSet<Task> _jobFollowUps = [];
 
     // Publish the summary and its live owner together. A completed entry holds no execution state.
-    private sealed class Entry(ConversationSummary summary, ActiveTurn? owner = null)
+    private sealed class Entry(ConversationSummary summary, ActiveTurn? owner = null, ProviderChoice? autoProvider = null, Checkout? autoWorkspace = null)
     {
         internal ConversationSummary Summary { get; } = summary with { Active = owner is not null };
         internal ActiveTurn? Owner => owner;
+        internal ProviderChoice? AutoProvider => autoProvider;
+        internal Checkout? AutoWorkspace => autoWorkspace;
         internal bool Preparing { get; set; }
         internal bool Busy => Preparing || Owner is not null;
     }
@@ -89,6 +92,7 @@ internal sealed class AgentDesk : IAsyncDisposable
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromDays(1) };
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
         Jobs = new(options.Conversations, Updates, _shutdown.Token, _log);
+        Jobs.Finished += JobFinished;
         _bindJobs = bindJobs ?? Jobs.Bind;
     }
 
@@ -602,6 +606,44 @@ internal sealed class AgentDesk : IAsyncDisposable
         return true;
     }
 
+    internal bool ResolveQuestion(Guid conversation, Guid expected, Guid question, string? answer)
+    {
+        lock (_history)
+        {
+            lock (_gate)
+            {
+                if (!_threads.TryGetValue(conversation, out var entry) || entry.Preparing || entry.Summary.Archived || entry.Summary.LastTurn != expected)
+                    return false;
+                if (entry.Owner is { } run)
+                {
+                    if (!run.Turn.ResolveQuestion(expected, question, answer))
+                        return false;
+                }
+                else
+                {
+                    _store.ResolveQuestion(conversation, expected, question, answer);
+                    _threads[conversation] = new(entry.Summary with { Revision = entry.Summary.Revision + 1 });
+                }
+            }
+        }
+        Updates.Signal();
+        return true;
+    }
+
+    internal bool EditQueue(Guid conversation, Guid expected, int version, Guid message, string text, int move)
+    {
+        lock (_gate)
+        {
+            if (_threads.GetValueOrDefault(conversation)?.Owner is not { } run ||
+                !run.Turn.EditQueue(expected, version, message, text, move))
+            {
+                return false;
+            }
+        }
+        Updates.Signal();
+        return true;
+    }
+
     internal bool Queue(Guid conversation, Guid expected, string prompt)
     {
         lock (_gate)
@@ -683,7 +725,9 @@ internal sealed class AgentDesk : IAsyncDisposable
                 {
                     PreviousReview = previous?.Summary.Review,
                     Planning = input.Planning,
-                    PlanApproval = input.PlanApproval
+                    PlanApproval = input.PlanApproval,
+                    AutoJobContinue = input.AutoJobContinue,
+                    AutomaticJob = input.AutomaticJob
                 };
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
                     (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn, _gitReport, webHttp: _http);
@@ -805,7 +849,8 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             if (!_threads.TryGetValue(id, out var entry) || entry.Owner != run)
                 return;
-            _threads[id] = new(entry.Summary with { Error = failure });
+            _threads[id] = new(entry.Summary with { Error = failure }, autoProvider: saved.AutoJobContinue ? run.Provider : null,
+                autoWorkspace: saved.AutoJobContinue ? run.Workspace : null);
         }
         Updates.Signal();
 
@@ -813,7 +858,94 @@ internal sealed class AgentDesk : IAsyncDisposable
         {
             lock (_gate)
                 run.Progress(fragment);
+            if (fragment is null)
+            {
+                foreach (var question in run.Turn.Snapshot.Questions.Where(q => q.Pending))
+                    Updates.Notice(question.Id, "需要用户答复");
+            }
             Updates.Signal();
+        }
+    }
+
+    private void JobFinished(JobRecord job)
+    {
+        Updates.Notice(job.JobId, "后台任务已结束");
+        lock (_gate)
+        {
+            if (_shutdown.IsCancellationRequested)
+                return;
+            _jobFollowUps.RemoveWhere(t => t.IsCompleted);
+            _jobFollowUps.Add(ContinueJobAsync(job));
+        }
+    }
+
+    private async Task ContinueJobAsync(JobRecord job)
+    {
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        var completion = new BackgroundCompletion(job.JobId, job.OperationId, job.TurnId, job.Outcome!, job.Cleanup, job.ExitCode);
+        try
+        {
+            ActiveTurn? owner;
+            lock (_gate)
+            {
+                if (_shutdown.IsCancellationRequested || !_threads.TryGetValue(job.ConversationId, out var entry) ||
+                    entry.Summary.LastTurn != job.TurnId || entry.Summary.Archived)
+                {
+                    return;
+                }
+                owner = entry.Owner;
+                if (owner is not null)
+                {
+                    var live = owner.Turn.Snapshot;
+                    if (!live.AutoJobContinue || live.Target != job.Target)
+                        return;
+                    owner.Turn.RecordJobCompletion(job.TurnId, completion);
+                }
+            }
+            Updates.Signal();
+            if (owner is not null)
+                await owner.Completion;
+
+            ProviderChoice? provider;
+            Checkout? workspace;
+            TurnRecord latest;
+            lock (_history)
+            {
+                lock (_gate)
+                {
+                    if (_shutdown.IsCancellationRequested || !_threads.TryGetValue(job.ConversationId, out var entry) || entry.Busy ||
+                        entry.Summary.LastTurn != job.TurnId || entry.Summary.Archived)
+                    {
+                        return;
+                    }
+                    latest = _store.Recent(job.ConversationId).First();
+                    if (!latest.AutoJobContinue || latest.Target != job.Target || latest.TurnId != job.TurnId)
+                        return;
+                    latest = _store.RecordJobCompletion(job.ConversationId, job.TurnId, completion);
+                    provider = entry.AutoProvider;
+                    workspace = entry.AutoWorkspace;
+                    _threads[job.ConversationId] = new(entry.Summary with { Revision = entry.Summary.Revision + 1 },
+                        autoProvider: provider, autoWorkspace: workspace);
+                }
+            }
+            Updates.Signal();
+            if (provider is null || workspace is null || latest.Result.Status != TurnStatus.Completed || latest.NeedsReview ||
+                latest.Result.Evidence?.AnswerOnly == AnswerReason.User || latest.Plan is { Status: not PlanStatus.Cleared } ||
+                !latest.FollowUps.IsEmpty || latest.Questions.Any(q => q.Pending || q.DeliveredRequest is null) ||
+                latest.RequestLimit - latest.Result.RequestNumber < 2 || job.Outcome != "Completed" || job.Cleanup != "Complete" ||
+                !latest.JobEvents.Any(e => e.JobId == job.JobId && e.DeliveredRequest is null))
+            {
+                return;
+            }
+            var choice = Providers.ForFollowUp(provider);
+            await AdmitAsync(new($"后台作业 {job.JobId} 已结束。只读核对该作业的回执与验证结果，报告阻塞项；不要重新运行命令。",
+                job.Target.ProjectId, choice, false, job.ConversationId, job.TurnId, false, Selection: workspace,
+                AutomaticJob: job.JobId), null);
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or OperationCanceledException or
+            System.Text.Json.JsonException or WorkspaceException or System.Security.Cryptography.CryptographicException or InvalidOperationException)
+        {
+            _log.LogDebug("Automatic continuation for {Job} not admitted ({Error})", job.JobId, error.GetType().Name);
         }
     }
 
@@ -832,6 +964,11 @@ internal sealed class AgentDesk : IAsyncDisposable
             running = [.. _threads.Values.Select(entry => entry.Owner?.Completion).OfType<Task>()];
         await Task.WhenAll(running);
         await Jobs.DrainAsync();
+        Jobs.Finished -= JobFinished;
+        Task[] jobFollowUps;
+        lock (_gate)
+            jobFollowUps = [.. _jobFollowUps];
+        await Task.WhenAll(jobFollowUps);
         _http.Dispose();
         _registry.Dispose();
         _shutdown.Dispose();

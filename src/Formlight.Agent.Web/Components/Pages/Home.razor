@@ -32,6 +32,7 @@
                 <button class="icon-button export-thread" title="导出对话" aria-label="导出对话"
                         @onclick="() => OpenExport(activeThread.Id)"><Icon Name="download"/></button>
             }
+            <button class="icon-button notice-toggle" aria-pressed="@(_noticesEnabled ? "true" : "false")" title="浏览器通知（需授权）" aria-label="浏览器通知" @onclick="ToggleNotices"><Icon Name="bell"/></button>
             <button class="icon-button theme" title="切换明暗主题" aria-label="切换明暗主题"><Icon Name="moon"/><Icon Name="sun"/></button>
             @if (Latest is { Record.Inherited: null })
             {
@@ -94,7 +95,8 @@
                               QuoteRequest="_quoteRequest" QuoteRequestHandled="() => _quoteRequest = null"
                               Previous="@(_active is null ? Latest?.Record : null)"
                               Providers="_providers" Active="_active" Selected="@_selected" Select="v => _selected = v"
-                              Submitted="Submit" Stop="Stop" Finish="FinishEarly" Manage="Manage" Withdraw="Withdraw" ChangeGoal="ChangeGoal" />
+                              Submitted="Submit" Stop="Stop" Finish="FinishEarly" Manage="Manage" Withdraw="Withdraw" ChangeGoal="ChangeGoal"
+                              EditQueue="EditQueue" ResolveQuestion="ResolveQuestion" />
                 }
                 @if (Latest is { Record.Inherited: null } latest)
                 {

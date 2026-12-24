@@ -71,7 +71,7 @@ public sealed class ConversationTurn : IDisposable
                 return false;
             if (!pending.IsEmpty && (ContextCheckpoint.Focus(pending[0].Text) is not null || ContextCheckpoint.Focus(text) is not null))
                 throw new InvalidDataException("/compact 需要单独排队，请先撤回已排队的消息。");
-            Save(_record with { FollowUps = pending.Add(new(Guid.NewGuid(), text)) });
+            Save(_record with { FollowUps = pending.Add(new(Guid.NewGuid(), text)), QueueVersion = _record.QueueVersion + 1 });
             return true;
         }
     }
@@ -85,7 +85,7 @@ public sealed class ConversationTurn : IDisposable
                 return null;
             if (_record.FollowUps.FirstOrDefault(i => i.Id == message) is { } followUp)
             {
-                Save(_record with { FollowUps = _record.FollowUps.Remove(followUp) });
+                Save(_record with { FollowUps = _record.FollowUps.Remove(followUp), QueueVersion = _record.QueueVersion + 1 });
                 return followUp.Text;
             }
             if (_record.Instructions.FirstOrDefault(i => i.Id == message && i.RequestNumber > _record.Result.RequestNumber) is { } note)
@@ -96,6 +96,73 @@ public sealed class ConversationTurn : IDisposable
             return null;
         }
     }
+
+    /// <summary>Edit or move an unsent follow-up atomically using its displayed queue revision.</summary>
+    public bool EditQueue(Guid expectedTurn, int version, Guid message, string text, int move)
+    {
+        lock (_gate)
+        {
+            if (!CanChange(expectedTurn) || version != _record.QueueVersion || move is < -1 or > 1 ||
+                _record.FollowUps.FirstOrDefault(m => m.Id == message) is not { } item || string.IsNullOrWhiteSpace(text))
+            {
+                return false;
+            }
+            var queue = _record.FollowUps;
+            var index = queue.IndexOf(item);
+            var destination = index + move;
+            if (destination < 0 || destination >= queue.Length ||
+                queue.Sum(m => m.Text.Length + 2) - item.Text.Length + text.Length > 8192 ||
+                queue.Length > 1 && ContextCheckpoint.Focus(text) is not null)
+            {
+                return false;
+            }
+            queue = queue.RemoveAt(index).Insert(destination, item with { Text = text });
+            Save(_record with { FollowUps = queue, QueueVersion = version + 1 });
+            return true;
+        }
+    }
+
+    /// <summary>Publish a question before returning its registration receipt.</summary>
+    public HumanQuestion AskUser(Guid expectedTurn, string callId, string text, ImmutableArray<string> options, bool blocking)
+    {
+        HumanQuestion.Validate(text, options);
+        lock (_gate)
+        {
+            if (!CanChange(expectedTurn) || _record.Questions.Length >= 8)
+                throw new InvalidDataException("Question limit or inactive turn.");
+            var item = new HumanQuestion(Guid.NewGuid(), expectedTurn, callId, text, options, blocking);
+            Save(_record with { Questions = _record.Questions.Add(item) });
+            return item;
+        }
+    }
+
+    /// <summary>Accept one user answer or cancellation under the active writer.</summary>
+    public bool ResolveQuestion(Guid expectedTurn, Guid question, string? answer)
+    {
+        lock (_gate)
+        {
+            if (!CanChange(expectedTurn) || _record.Questions.FirstOrDefault(q => q.Id == question) is not { Pending: true } item)
+                return false;
+            Save(_record with { Questions = _record.Questions.Replace(item, item.Resolve(answer)) });
+            return true;
+        }
+    }
+
+    /// <summary>Accept a completed job event without introducing another writer.</summary>
+    public bool RecordJobCompletion(Guid expectedTurn, BackgroundCompletion completion)
+    {
+        lock (_gate)
+        {
+            if (!CanChange(expectedTurn) || !_record.AutoJobContinue || completion.OriginTurn != expectedTurn || _record.JobEvents.Length >= 16)
+                return false;
+            if (!_record.JobEvents.Any(e => e.JobId == completion.JobId))
+                Save(_record with { JobEvents = _record.JobEvents.Add(completion) });
+            return true;
+        }
+    }
+
+    internal bool HasPendingQuestions { get { lock (_gate) return _record.Questions.Any(q => q.Pending); } }
+    internal bool HasBlockingQuestion { get { lock (_gate) return _record.Questions.Any(q => q.Blocking && q.Pending); } }
 
     private bool CanChange(Guid expectedTurn)
     {
@@ -147,7 +214,8 @@ public sealed class ConversationTurn : IDisposable
         }
     }
 
-    internal (ImmutableArray<TurnInstruction> Instructions, bool Finish) Request(int number, ImmutableArray<AgentStep> history, bool last, bool stalled)
+    internal (ImmutableArray<TurnInstruction> Instructions, bool Finish, ImmutableArray<HumanQuestion> Questions,
+        ImmutableArray<BackgroundCompletion> Jobs) Request(int number, ImmutableArray<AgentStep> history, bool last, bool stalled)
     {
         lock (_gate)
         {
@@ -159,9 +227,15 @@ public sealed class ConversationTurn : IDisposable
             Save(_record with
             {
                 Instructions = instructions,
+                Questions = [.. _record.Questions.Select(q => !q.Pending && (q.DeliveredRequest is null ||
+                    _record.Result.Diagnostics?.Retry?.AfterRequest == number - 1 && q.DeliveredRequest == number - 1)
+                    ? q with { DeliveredRequest = number } : q)],
+                JobEvents = [.. _record.JobEvents.Select(e => e.DeliveredRequest is null ||
+                    _record.Result.Diagnostics?.Retry?.AfterRequest == number - 1 && e.DeliveredRequest == number - 1
+                    ? e with { DeliveredRequest = number } : e)],
                 Result = _record.Result with { RequestNumber = number, Steps = history }
             });
-            return (_record.Instructions, _finishRequested);
+            return (_record.Instructions, _finishRequested, _record.Questions, _record.JobEvents);
         }
     }
 
@@ -176,8 +250,11 @@ public sealed class ConversationTurn : IDisposable
     {
         lock (_gate)
         {
-            if (PendingInstruction)
+            if (PendingInstruction || !_sealed && (_record.Questions.Any(q => !q.Pending && q.DeliveredRequest is null) ||
+                _record.JobEvents.Any(e => e.DeliveredRequest is null)))
+            {
                 return false;
+            }
             _sealed = true;
             return true;
         }
@@ -191,8 +268,11 @@ public sealed class ConversationTurn : IDisposable
     {
         lock (_gate)
         {
-            if (_finishRequested || PendingInstruction || _stop.IsCancellationRequested)
+            if (_finishRequested || PendingInstruction || _stop.IsCancellationRequested ||
+                _record.Questions.Any(q => q.Blocking && q.DeliveredRequest is null))
+            {
                 return false;
+            }
             if (mayWrite)
                 Save(_record with { Result = _record.Result with { Steps = steps } });
             else

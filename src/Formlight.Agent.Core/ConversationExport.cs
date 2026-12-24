@@ -173,6 +173,18 @@ public sealed partial class ConversationStore
                     sb.Append("- 省略: ").Append(omitted).Append('\n');
             }
 
+            if (!turn.Questions.IsEmpty)
+            {
+                sb.Append("\n### 用户答复\n\n");
+                foreach (var q in turn.Questions)
+                    sb.Append("- ").Append(q.Id).Append(" · ").Append(q.Text).Append(" — ").Append(q.Pending ? "等待答复" : q.Cancelled ? "已取消" : q.Answer).Append('\n');
+            }
+            if (!turn.JobEvents.IsEmpty)
+            {
+                sb.Append("\n### 后台完成事件\n\n");
+                foreach (var job in turn.JobEvents)
+                    sb.Append("- ").Append(job.JobId).Append(" · ").Append(job.Outcome).Append(" / ").Append(job.Cleanup).Append(" · exit ").Append(job.ExitCode).Append('\n');
+            }
             if (!turn.Instructions.IsEmpty)
             {
                 sb.Append("\n### 补充指令\n\n");
@@ -282,6 +294,9 @@ public sealed partial class ConversationStore
                 model = turn.Model,
                 reasoningEffort = turn.ReasoningEffort,
                 fromQueue = turn.FromQueue,
+                questions = turn.Questions.IsEmpty ? null : turn.Questions.ToArray(),
+                jobEvents = turn.JobEvents.IsEmpty ? null : turn.JobEvents.ToArray(),
+                automaticJob = turn.AutomaticJob,
                 status = turn.Result.Status,
                 stopReason = turn.Result.StopReason,
                 needsReview = turn.NeedsReview,

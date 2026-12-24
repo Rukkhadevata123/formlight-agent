@@ -42,6 +42,12 @@ public sealed record ModelRequest(
     /// <summary>Current goal snapshot, separate from tool evidence.</summary>
     public TaskPlan? Plan { get; init; }
 
+    /// <summary>Structured human decisions for the current turn, including their delivery request.</summary>
+    public ImmutableArray<HumanQuestion> Questions { get; init; } = [];
+
+    /// <summary>Completed background operations available to the model as structured evidence.</summary>
+    public ImmutableArray<BackgroundCompletion> JobEvents { get; init; } = [];
+
     /// <summary>A non-persistent question with no execution tools or continuation.</summary>
     public bool Aside { get; init; }
 
@@ -137,7 +143,9 @@ public enum TurnStatus
     /// <summary>The caller cancelled the turn.</summary>
     Cancelled,
     /// <summary>The last permitted request produced more calls.</summary>
-    RequestLimit
+    RequestLimit,
+    /// <summary>Released the writer while waiting for a user decision.</summary>
+    WaitingForUser
 }
 
 /// <summary>Usage coverage, latest confirmed report and total when all requests reported.</summary>

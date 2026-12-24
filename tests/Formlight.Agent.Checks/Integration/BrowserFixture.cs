@@ -65,6 +65,13 @@ internal static class BrowserFixture
             .Where(part => part.TryGetProperty("text", out _))
             .Select(part => part.GetProperty("text").GetString() ?? "")
             .LastOrDefault() ?? "";
+        if (latestPrompt.Contains("question-browser-draft", StringComparison.Ordinal))
+            return ToolStream("browser-question", "ask_user", InteractionChecks.Blocking);
+        if (latestPrompt.Contains("question-browser-resume", StringComparison.Ordinal))
+        {
+            Expect(Guidance(body).Contains("beta", StringComparison.Ordinal), "User answer was not delivered.");
+            return Answer("答复已接收。");
+        }
         if (latestPrompt.Contains("plan-browser-edit", StringComparison.Ordinal))
         {
             var observed = input.EnumerateArray().Any(i => i.TryGetProperty("call_id", out var id) && id.ValueEquals("browser-plan-progress") && i.TryGetProperty("output", out _));

@@ -18,6 +18,8 @@ public partial class Home
     private readonly CancellationTokenSource _leaving = new();
     private Task? _watch;
     private long _version;
+    private long _noticeCursor;
+    private bool _noticesEnabled;
     private const int PageSize = 12;
     private int _count = PageSize;
     private ConversationSummary[] _threads = [];
@@ -44,6 +46,8 @@ public partial class Home
     /// <inheritdoc/>
     protected override void OnParametersSet()
     {
+        if (_watch is null)
+            _noticeCursor = Desk.Updates.NoticeVersion;
         Refresh(reset: true);
         CloseDrawer();
         _watch ??= ObserveAsync(_leaving.Token);
@@ -57,11 +61,23 @@ public partial class Home
             _fields = StatusLayout.Validate(fields);
             StateHasChanged();
         }
+        if (firstRender)
+        {
+            _noticesEnabled = await Browser.NoticesEnabledAsync();
+            StateHasChanged();
+        }
         if (_pendingReveal is { } reveal && _history.Any(t => t.Record.TurnId == reveal.TurnId))
         {
             _pendingReveal = null;
             await Browser.RevealTurnAsync(reveal.TurnId, reveal.CallId);
         }
+    }
+
+    private async Task ToggleNotices()
+    {
+        _noticesEnabled = await Browser.SetNoticesAsync(!_noticesEnabled);
+        if (!_noticesEnabled)
+            _noticeCursor = Desk.Updates.NoticeVersion;
     }
 
     private void InspectTurn(Guid id)
@@ -92,6 +108,12 @@ public partial class Home
                 _version = version;
                 Refresh();
                 StateHasChanged();
+                foreach (var notice in Desk.Updates.NoticesAfter(_noticeCursor))
+                {
+                    _noticeCursor = notice.Sequence;
+                    if (_noticesEnabled)
+                        await Browser.NotifyAsync(notice.Id, notice.Text);
+                }
                 await Task.Delay(50, token);
             }
         }
@@ -338,6 +360,34 @@ public partial class Home
             _error = "这一轮已结束，取消请求没有生效。";
     }
 
+    private void ResolveQuestion((Guid Turn, Guid Question, string? Answer) item)
+    {
+        try
+        {
+            _error = ConversationId is { } id && Desk.ResolveQuestion(id, item.Turn, item.Question, item.Answer)
+                ? null : "问题或轮次已更新，请核对最新状态。";
+            Refresh();
+        }
+        catch (InvalidDataException error) { _error = error.Message; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _error = "无法保存答复，请检查历史目录。";
+        }
+    }
+
+    private void EditQueue((Guid Turn, int Version, Guid Message, string Text, int Move) item)
+    {
+        try
+        {
+            _error = ConversationId is { } id && Desk.EditQueue(id, item.Turn, item.Version, item.Message, item.Text, item.Move)
+                ? null : "队列已变化、消息已发送或超过上限，请重新核对。";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _error = "无法更新队列，请检查历史目录。";
+        }
+    }
+
     private void Withdraw((Guid Turn, Guid Message) item)
     {
         if (ConversationId is not { } id)
@@ -434,7 +484,7 @@ public partial class Home
             var submitted = Drafts[key];
             var id = await Desk.StartAsync(new(message.Prompt, _project, choice, message.Editing,
                 ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record, message.Inputs,
-                message.Planning, message.PlanApproval));
+                message.Planning, message.PlanApproval, message.AutoJobContinue));
             Drafts.Sent(key, submitted);
             if (!Current())
                 return;

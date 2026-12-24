@@ -102,6 +102,7 @@ public sealed class TurnDetails
         Status = running ? "进行中" : record.NeedsReview ? "待核实" : record.Result.Status switch
         {
             TurnStatus.Completed => "已回复",
+            TurnStatus.WaitingForUser => "等待用户答复",
             _ when record.Result.StopReason == StopReason.RateLimited => "遇到限流",
             _ when record.Result.StopReason is StopReason.TurnTimeout or StopReason.RequestTimeout or
                 StopReason.StreamIdle or StopReason.TransportTimeout => "已超时",

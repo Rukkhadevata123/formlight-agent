@@ -45,6 +45,37 @@ export function writeFields(fields) {
     try { localStorage.setItem(key, JSON.stringify(fields)); } catch {}
 }
 
+const noticeKey = 'formlight.notifications';
+const seenKey = 'formlight.notifications.seen';
+
+export function noticesEnabled() {
+    try { return 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem(noticeKey) === 'yes'; }
+    catch { return false; }
+}
+
+export async function setNotices(enabled) {
+    try {
+        if (!enabled) { localStorage.removeItem(noticeKey); return false; }
+        if (!('Notification' in window) || await Notification.requestPermission() !== 'granted') return false;
+        localStorage.setItem(noticeKey, 'yes');
+        return true;
+    } catch { return false; }
+}
+
+export async function notify(id, text) {
+    const publish = () => {
+        if (!noticesEnabled()) return;
+        const seen = JSON.parse(localStorage.getItem(seenKey) || '[]');
+        if (seen.includes(id)) return;
+        localStorage.setItem(seenKey, JSON.stringify([...seen.slice(-63), id]));
+        new Notification('Formlight Agent', { body: text, tag: id });
+    };
+    try {
+        if (navigator.locks) await navigator.locks.request('formlight-notice', publish);
+        else publish();
+    } catch {}
+}
+
 let highlightTimer;
 export function revealTurn(turnId, callId) {
     const article = document.querySelector(`article[data-turn="${turnId}"]`);

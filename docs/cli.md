@@ -48,6 +48,18 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- goal CONVE
 
 `goal` 是本机离线命令，返回计划版本、任务步骤、剩余预算和工作区绑定。每次实施都需要传入当前版本；暂停、清除、模型更新和新的实施轮次会使旧版本失效。计划支持附件和历史检索，不提供 Bash、补丁、后台任务或联网。真实 `plan` 与 `edit` 仍消耗模型额度。缺少可验证目录身份时不授予计划编辑。参见[计划模式](usage.md#计划模式与跨轮目标)。
 
+## 主动提问
+
+`ask`、`plan` 和 `edit` 中遇到阻塞问题会结束本轮并报告等待状态（退出码 3），不会持续占用模型请求等待输入。标准错误给出对话、轮次、问题 ID 和选项。使用相同的设置目录查询问题并登记一次答复或取消：
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- question CONVERSATION_ID
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- question CONVERSATION_ID TURN_ID QUESTION_ID answer "OPTION_OR_TEXT"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- question CONVERSATION_ID TURN_ID QUESTION_ID cancel
+```
+
+然后用原有的 `--resume` 继续；已有目标的编辑仍需要当前计划版本。后台作业及其自动续接仅由 Web 宿主管理。
+
 ## 只读审查
 
 ```sh

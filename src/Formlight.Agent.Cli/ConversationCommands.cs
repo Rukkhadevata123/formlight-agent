@@ -84,6 +84,15 @@ internal static class ConversationCommands
             {
                 switch (args)
                 {
+                    case ["question", _]:
+                        output.WriteLine(JsonSerializer.Serialize(store.Recent(id).First().Questions, OutputJson));
+                        return 0;
+                    case ["question", _, var origin, var question, "answer", var answer] when Guid.TryParse(origin, out var turnId) && Guid.TryParse(question, out var questionId):
+                        output.WriteLine(JsonSerializer.Serialize(store.ResolveQuestion(id, turnId, questionId, answer).Questions, OutputJson));
+                        return 0;
+                    case ["question", _, var origin, var question, "cancel"] when Guid.TryParse(origin, out var turnId) && Guid.TryParse(question, out var questionId):
+                        output.WriteLine(JsonSerializer.Serialize(store.ResolveQuestion(id, turnId, questionId, null).Questions, OutputJson));
+                        return 0;
                     case ["goal", _]:
                         WriteGoal(store.Recent(id).First().Plan, output);
                         return 0;

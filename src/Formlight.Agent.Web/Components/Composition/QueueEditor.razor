@@ -1,0 +1,45 @@
+<div class="follow-ups" aria-label="下一轮消息" aria-live="polite">
+    @foreach (var item in Record.FollowUps)
+    {
+        <div @key="item.Id" data-message="@item.Id">
+            <small>下一轮</small>
+            @if (_editing == item.Id)
+            {
+                <input aria-label="编辑排队消息" @bind="_text" @bind:event="oninput"/>
+                <button disabled="@(Disabled || string.IsNullOrWhiteSpace(_text))" @onclick="() => Save(item, _text, 0, _revision)">保存</button>
+                <button @onclick="() => _editing = null">取消</button>
+            }
+            else
+            {
+                <span title="@item.Text">@item.Text</span>
+                <button disabled="@Disabled" @onclick="() => Edit(item)">编辑</button>
+                <button aria-label="上移" disabled="@(Disabled || Record.FollowUps[0].Id == item.Id)" @onclick="() => Save(item, item.Text, -1, Record.QueueVersion)">↑</button>
+                <button aria-label="下移" disabled="@(Disabled || Record.FollowUps[^1].Id == item.Id)" @onclick="() => Save(item, item.Text, 1, Record.QueueVersion)">↓</button>
+                <button disabled="@Disabled" class="withdraw" title="撤回到输入框" @onclick="() => Withdraw.InvokeAsync((Record.TurnId, item.Id))">撤回编辑</button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TurnRecord Record { get; set; } = default!;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<(Guid Turn, Guid Message)> Withdraw { get; set; }
+    [Parameter] public EventCallback<(Guid Turn, int Version, Guid Message, string Text, int Move)> Changed { get; set; }
+    private Guid? _editing;
+    private int _revision;
+    private string _text = "";
+
+    private void Edit(FollowUp item)
+    {
+        _revision = Record.QueueVersion;
+        _editing = item.Id;
+        _text = item.Text;
+    }
+
+    private async Task Save(FollowUp item, string text, int move, int version)
+    {
+        await Changed.InvokeAsync((Record.TurnId, version, item.Id, text, move));
+        _editing = null;
+    }
+}

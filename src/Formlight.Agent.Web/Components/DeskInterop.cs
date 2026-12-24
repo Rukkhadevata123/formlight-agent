@@ -26,6 +26,21 @@ internal sealed class DeskInterop(IJSRuntime js) : IAsyncDisposable
         return default;
     }
 
+    internal async Task<bool> NoticesEnabledAsync()
+    {
+        return await InvokeAsync<bool>("noticesEnabled");
+    }
+
+    internal async Task<bool> SetNoticesAsync(bool enabled)
+    {
+        return await InvokeAsync<bool>("setNotices", enabled);
+    }
+
+    internal Task NotifyAsync(Guid id, string text)
+    {
+        return InvokeAsync<object>("notify", id.ToString(), text);
+    }
+
     internal Task<int[]?> SelectionAsync(ElementReference text)
     {
         return InvokeAsync<int[]>("selection", text);

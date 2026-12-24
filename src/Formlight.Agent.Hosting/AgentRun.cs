@@ -17,6 +17,10 @@ public sealed record TurnRequest(string Prompt, bool Editing, ProviderChoice Pro
     public bool Planning { get; init; }
     /// <summary>Explicit user confirmation of the current goal version.</summary>
     public Guid? PlanApproval { get; init; }
+    /// <summary>User opt-in for background completion events in this editing turn.</summary>
+    public bool AutoJobContinue { get; init; }
+    /// <summary>Host-only bounded read-only successor for a verified job completion.</summary>
+    public Guid? AutomaticJob { get; init; }
 }
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
@@ -57,20 +61,20 @@ public sealed class AgentRun : IDisposable
             ? new LocalGit(workspace, gitReport ?? GitWorktree.ReportAsync) : null;
         var review = selection is null ? null : await GitReview.PrepareAsync(git, session, selection,
             provider.Redact, request.Provider.MaxInputTokens, token);
-        var tracker = review is null && !compact && !request.Planning ? new GitChangeTracker(git, session, provider.Redact) : null;
+        var tracker = review is null && !compact && !request.Planning && !request.AutomaticJob.HasValue ? new GitChangeTracker(git, session, provider.Redact) : null;
         if (tracker is not null)
             await tracker.StartAsync(token);
         var attachments = request.Inputs is null ? [] :
             await request.Inputs.ResolveAsync(home.Store, request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
-            .Resolve(request.Provider, request.Editing, request.Effort, reviewing: selection is not null || request.Planning);
+            .Resolve(request.Provider, request.Editing, request.Effort, reviewing: selection is not null || request.Planning || request.AutomaticJob.HasValue);
         if (request.Inputs?.WebProvider is { } webProvider)
             policy = policy with { Report = policy.Report.Add(new("webProvider", "turn", webProvider)) };
         var memory = await TurnInputs.RecallAsync(home.Store, request, session, policy, provider.Redact, token);
         var turn = home.Store.Begin(session.Target, request.Prompt, request.Editing, request.ConversationId, request.ReviewedTurn,
             request.ConfirmWorkspace, request.Provider.Label, request.ExpectedTurn,
             request.Provider.ResolveEffort(request.Effort), request.FromQueue, policy, [.. attachments.Select(a => a.Label)], review?.Scope,
-            request.Planning, request.PlanApproval, provider.MaxRequests);
+            request.Planning, request.PlanApproval, provider.MaxRequests, request.AutoJobContinue, request.AutomaticJob);
         try
         {
             published?.Invoke(turn.Snapshot);
@@ -79,15 +83,21 @@ public sealed class AgentRun : IDisposable
                 await guidance.LoadAsync(token);
             token.ThrowIfCancellationRequested();
             var readOnlyGoal = !request.Editing && turn.Snapshot.Plan is { Status: not PlanStatus.Cleared };
+            var automatic = request.AutomaticJob.HasValue;
             var jobs = review is null && !request.Planning && !readOnlyGoal ? bindJobs?.Invoke(turn.Snapshot, provider.Redact) : null;
-            var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null, request.Planning || readOnlyGoal);
+            var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null,
+                request.Planning || readOnlyGoal || automatic, jobStatusOnly: automatic);
             if (request.Planning || request.Editing && turn.Snapshot.Plan is { Status: PlanStatus.Active })
                 tools = [.. tools, new PlanTool(turn, provider.Redact.Text)];
             if (review is null && !compact)
+            {
                 tools = [.. tools, .. new HistoryTools(home.Store, turn.Snapshot, provider.Redact).Create()];
+                if (!automatic)
+                    tools = [.. tools, new AskUserTool(turn, provider.Redact.Text)];
+            }
             if (web is not null)
                 tools = [.. tools, .. web.Create()];
-            var limit = turn.Snapshot.PlanReservation > 0 ? turn.Snapshot.PlanReservation : provider.MaxRequests;
+            var limit = turn.Snapshot.RequestLimit > 0 ? turn.Snapshot.RequestLimit : provider.MaxRequests;
             var loop = new AgentLoop(provider.Model, tools, limit, request.Provider.Timeouts, record: request.Record)
             {
                 Guidance = [.. guidance.Items],

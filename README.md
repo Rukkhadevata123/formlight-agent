@@ -37,12 +37,13 @@ grep -F "  $file" SHA256SUMS | sha256sum -c - &&
 
 ## 从源码构建并离线试用
 
-准备 .NET 11 SDK 和 Git。在空的父目录检出两个同级仓库。Agent 直接引用 [Formlight Execution](https://github.com/Rukkhadevata123/formlight-execution)，无需启动 MiniMcp。已有检出时先核对 [CI 指定的提交](.github/workflows/ci.yml)，保留自己的工作区。
+准备 .NET 11 SDK 和 Git。在空的父目录检出两个同级仓库。Agent 直接引用 [Formlight Execution](https://github.com/Rukkhadevata123/formlight-execution)，无需启动 MiniMcp。已有检出时保留自己的工作区；`formlight-execution` 对应的固定提交以 [CI 工作流](.github/workflows/ci.yml) 中的 `ref` 为准。
 
 ```sh
 git clone https://github.com/Rukkhadevata123/formlight-agent.git
 git clone https://github.com/Rukkhadevata123/formlight-execution.git
-git -C formlight-execution checkout --detach c31c8587333b63b77571f3c3f0f6e7e53b05fefe
+# 按 .github/workflows/ci.yml 中固定的 formlight-execution 提交检出（或直接使用兼容的最新提交）
+git -C formlight-execution checkout --detach <CI 中的 formlight-execution 提交>
 cd formlight-agent
 dotnet build Formlight.Agent.slnx -c Release
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- --replay MixedBatch
@@ -71,7 +72,7 @@ dotnet run --project src/Formlight.Agent.Web -c Release --no-build
 - **分步实施**时，先用[计划模式](docs/usage.md#计划模式与跨轮目标)只读调查，确认计划后再切换到编辑。可为不同模式设置[模型角色](docs/configuration.md#模型角色)，在发送前核对本轮模型、[目录规则与技能](docs/usage.md#项目指令与技能)。
 - **审查代码**时，选「审查」，检查未提交改动、指定提交或相对分支的差异。模型只能读取证据。展开[审查范围](docs/usage.md#只读审查)核对基准和省略项，在[Git 变更](docs/usage.md#核对-git-变更)里区分原有改动、补丁和其他来源的差异。
 - **改代码**时，选「编辑」，写清目标和验证命令。Agent 先预演补丁，再按预演时的文件版本提交。操作中断后先核对写入结果，见[补丁与恢复](docs/architecture.md)。
-- **写脚本**时，用 CLI 每次推进一轮。目录已由 MiniMcp 占用时，可以通过 [CLI 的 Local 连接](docs/cli.md#已经在运行-minimcp)复用服务。请使用支持工作区搜索的 MiniMcp 2.4.0 或更新版本。Web 直接使用本机执行库。
+- **写脚本**时，用 CLI 每次推进一轮。目录已由 MiniMcp 占用时，可以通过 [CLI 的 Local 连接](docs/cli.md#已经在运行-minimcp)复用服务（所需 MiniMcp 版本见 [CI 工作流](.github/workflows/ci.yml)）。Web 直接使用本机执行库。
 
 Web 使用 Markdig 渲染回答，并从本地加载 [Highlight.js 11.11.1](src/Formlight.Agent.Web/wwwroot/vendor/highlight-LICENSE.txt)（BSD-3-Clause）。语法高亮脚本随源码提供。
 

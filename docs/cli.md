@@ -172,7 +172,7 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- recording 
 
 ## 已经在运行 MiniMcp
 
-默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 2.4.2](https://github.com/Rukkhadevata123/formlight-minimcp/releases/tag/v2.4.2) 的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
+默认 CLI 包含 [MiniMcp 适配器](../src/Formlight.Agent.MiniMcp/MiniMcpClient.cs)。先在 [MiniMcp 最新稳定版](https://github.com/Rukkhadevata123/formlight-minimcp/releases/latest)（精确匹配提交见 [CI 工作流](../.github/workflows/ci.yml)）的 `Local` 模式登记 `sample/main` 并启动服务。`--project`、`--workspace`、`--minimcp-config` 必须一起使用，不能再传 `--root`。
 
 ```sh
 dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --project sample --workspace main --minimcp-config /path/to/minimcp/settings.json "测试在哪里注册？"
@@ -185,11 +185,11 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- edit --pro
 
 全局指令和技能仍由 Agent 在本机加载。每轮开始时，CLI 通过当前工作会话的 `read_file` 尝试读取项目根的 `AGENTS.md`，文件缺失时可能在服务端留下失败记录。随后调用 `list_skills` 获取 `.agents/skills/` 的名称与说明。同名项目技能优先，模型可按需用 `read_skill` 读取正文，再读取同一技能的资料。目录发现不启动 Bash。具体限制见[指令与技能](configuration.md#全局规则与技能目录)。
 
-**从旧服务升级**　MiniMcp 2.2.0 及更早版本缺少技能目录接口。即使项目没有技能，普通问答和编辑也需要服务端确认目录为空。请停服后换用新版程序和原配置启动。Web 和传入 `--root` 的 CLI 都直接调用执行库，独立于 MiniMcp 版本。
+若旧版 MiniMcp 缺少技能目录、工作区搜索或补丁预演版本字段，请先停服升级到与当前 CI 匹配的版本再使用原配置启动。Web 和传入 `--root` 的 CLI 都直接调用执行库，独立于 MiniMcp 版本。
 
 ## 退出码与本机打包
 
-`ask`、`review` 和 `edit` 的标准输出只写成功轮次的最终回答，诊断、用量和 ID 写入标准错误。退出码 `0` 表示本轮完成，`1` 表示失败、中断或超时，`2` 表示用法错误，`130` 表示用户取消。自动化判断测试是否通过时，还要检查命令本身的退出码和实际产物。
+`ask`、`plan`、`review` 和 `edit` 的标准输出只写成功轮次的最终回答，诊断、用量和 ID 写入标准错误。退出码 `0` 表示本轮完成，`1` 表示失败、中断或超时，`2` 表示用法错误，`3` 表示本轮因阻塞主动提问进入等待，`130` 表示用户取消。自动化判断测试是否通过时，还要检查命令本身的退出码和实际产物。
 
 CLI 与 Web 共用[时间预算和重试设置](configuration.md#时间预算)。标准错误显示请求编号、上限、阶段和已知的停止原因。重试记录区分 `HTTP 429` 和 `before send`（确认尚未交给传输层），列出实际等待毫秒数和是否启动重试。录制回放按请求列出 `httpStatus`、`retry`、用量、传输和批次状态。已保存的未完成回答可用 `history` 查看，自动化脚本仍只在标准输出中收到完整回答。
 

@@ -16,10 +16,10 @@ CLI → AskCommand ────┘           └→ AgentLoop ⇄ ResponsesModel
 
 | 要查的问题 | 代码位置 |
 | --- | --- |
-| 一次请求如何结束、计量和分派 | [Core/Loop](../src/Formlight.Agent.Core/Loop) 保存单轮内部状态，公共请求、工具和历史记录类型留在 Core 根目录 |
-| 如何把模型协议映射成事件 | [Models/Responses](../src/Formlight.Agent.Models/Responses) 负责输入组装、预算、压缩和流解析，提供方配置与公开客户端留在 Models 根目录 |
+| 一次请求如何结束、计量和分派 | [Core/Loop](../src/Formlight.Agent.Core/Loop) 保存单轮内部状态，公共请求、工具、计划（`TaskPlan`）、提问（`HumanQuestion`）和历史记录类型留在 Core 根目录 |
+| 如何把模型协议映射成事件 | [Models/Responses](../src/Formlight.Agent.Models/Responses) 负责输入组装、预算、压缩和流解析，提供方配置、角色路由与公开客户端留在 Models 根目录 |
 | Git 差异从哪里来 | [Hosting/Git](../src/Formlight.Agent.Hosting/Git) 解析本机比较基准、准备只读证据、核对轮末变化 |
-| 输入框如何判断能否发送 | [Composition](../src/Formlight.Agent.Web/Components/Composition) 保存当前标签页的草稿，统一计算普通发送、追加、排队和临时追问的限制 |
+| 输入框与源码工作台如何协同 | [Composition](../src/Formlight.Agent.Web/Components/Composition) 保存标签页草稿、源码浏览竞态协调（`SourceBrowserState`），并统一计算发送、追加、排队和临时追问限制；恢复协调在 [WorkspaceRecovery](../src/Formlight.Agent.Web/Hosting/WorkspaceRecovery.cs) |
 | 历史和运行信息如何显示 | [Transcript](../src/Formlight.Agent.Web/Components/Transcript) 展示消息和工具回执，[Diagnostics](../src/Formlight.Agent.Web/Components/Diagnostics) 展示状态与用量，[Settings](../src/Formlight.Agent.Web/Components/Settings) 管理配置 |
 
 ## 1. 选定模型、目录和本轮的写入者
@@ -62,7 +62,7 @@ Web 的 [ComposerDrafts](../src/Formlight.Agent.Web/Components/Composition/Compo
 
 [会话引用与分叉](../src/Formlight.Agent.Core/ConversationStore.Transfers.cs)共用对话 ID、轮次 ID 和序号定位来源。引用在发送前重读选区并比较原文，仅本轮作为背景使用。分叉在原对话写锁内创建新目录，按顺序写入文字副本和新的 ID，再一次改名发布。继承记录没有工具调用、预演授权或计费请求。回答和问题中回显的已知补丁预演编号也会移除。
 
-[手动记忆](../src/Formlight.Agent.Core/ConversationStore.Memory.cs)保存在来源对话目录的 `manual-notes` 中，沿用对话写锁与原子替换。删除对话时随目录一同移除。[请求组装](../src/Formlight.Agent.Hosting/TurnInputs.cs)按范围取最新的完整条目，预算为 1,024 token 与模型输入上限八分之一的较小值。每轮最多 8 条。记忆和引用都按背景文本处理，不改变工具授权，压缩请求不带原文，诊断保留来源与计量。
+[项目记忆](../src/Formlight.Agent.Core/ConversationStore.Memory.cs)保存在来源对话目录的 `manual-notes` 中，沿用对话写锁与原子替换，删除对话时随目录一同移除。每条记忆区分 `Fact`（可关联最多 8 个路径、文件 SHA-256 及 Git 分支/提交）与 `Preference`（持久偏好），支持启用/停用和编辑。[MemoryCandidates](../src/Formlight.Agent.Core/MemoryCandidates.cs) 在本机无模型请求地提取候选条目，确认前不注入。[TurnInputs.RecallAsync](../src/Formlight.Agent.Hosting/TurnInputs.cs) 通过 [MemoryEvaluator](../src/Formlight.Agent.Hosting/MemoryEvaluator.cs) 与 [MemorySelection](../src/Formlight.Agent.Core/MemorySelection.cs) 依次核对 `useMemories` 开关、作用域、来源排除与失效状态，再按相关性选取预算内（`min(1024, input / 8)` token、最多 8 条）的完整条目。记忆和引用都按背景文本处理，不改变工具授权，压缩请求不带原文，诊断保留来源定位与计量。
 
 ### 指令如何进入本轮
 
@@ -183,8 +183,8 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 手动 `/compact` 和自动压缩共用 [CompactionPlan](../src/Formlight.Agent.Models/Responses/CompactionPlan.cs)。模型负责归纳目标、决策、理由、约束、未完成事项与下一步。程序另存用户更正、提交回执、标记为验证的命令与退出码、未确认的操作。单份写入记录最多取 3,072 个 UTF-16 单元，验证记录最多取 768 个。跨轮事实默认合计最多保留 6,144 个，超出时保留较新内容并标记省略。核对长路径、多文件修改时仍可展开原回执。
 
 1. [模型适配器](../src/Formlight.Agent.Models/ResponsesModelClient.cs) 估算即将发送的单次输入。达到自动压缩阈值（默认 80%）且有较早内容可压缩时，先从最早的文件读取、工作区搜索和成功的非验证命令中选取正文超过 512 token 的回执，逐项缩至 256 token 以内。保留原调用、状态和省略范围，跳过被已有复用记录引用的来源。缩短的输出退出复用索引，后续补读可以重新发送原文。重新计量后仍达阈值，才用当前请求名额生成摘要。最后一次答复保留给原任务，紧接压缩的下一次请求也不会再次自动压缩。
-2. 摘要请求复用当前模型，不提供工具。输入由已有摘要、选中的历史、较早的本轮步骤、用户更正和可选保留重点组成。模型私有续接项不进入摘要。摘要请求可以使用普通请求预留的工作空间。
-3. [AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 只接收正常结束、没有调用工具的非空文本。[ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在同一把锁下检查取消并保存摘要与范围。取消、断流或非法响应都不会发布未完成的摘要。已接受的更正随下一次正常请求发送。
+2. 摘要请求优先使用已配置的 `summary` 角色模型（按该模型输出上限与 `summaryTokens` 的较小值计算摘要额度），未配置时沿用当前模型；摘要请求不提供工具。输入由已有摘要、选中的历史、较早的本轮步骤、用户更正和可选保留重点组成，模型私有续接项与图片附件不进入摘要。摘要请求可以使用普通请求预留的工作空间。
+3. [AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 只接收正常结束、没有调用工具的非空文本。[ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在同一把锁下检查取消、保存摘要与范围，并将仅被本次摘要预标记的待送达后台事件与已解决问题恢复为待送达，留给下一次普通请求真正送达；跨轮继承同样识别摘要步骤，不重复投递已送达项。取消、断流或非法响应都不会发布未完成的摘要。已接受的更正随下一次正常请求发送。
 4. 续接时用摘要、执行事实、原始任务和更正重建输入。上一轮完整问答默认在 2,048 个 UTF-16 单元以内时随摘要保留。这个限制只用于随摘要保留的问答。本轮最近一批模型消息、私有续接项和工具回执一起留下，不能拆开。预演编号仅从当前轮次仍可用的工具记录中恢复，提交仍由原工具实例核对版本。对话原件和 `read_output` 的查询范围保持不变。
 
 [EvidenceWindow](../src/Formlight.Agent.Models/Responses/EvidenceWindow.cs) 按最近一次成功压缩的边界选取证据。普通续接补上最新批次，压缩只归纳边界之后、最新批次之前的步骤。末次无工具总结从本轮原始回执重建，可重新选取边界之前的文件、命令和补读内容，跳过边界之前的技能正文与补丁调用参数。独立总结的正文额度随批次数增长，详见[预算配置](configuration.md)。所有本机重建都在发送前重新计量。
@@ -201,7 +201,7 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 
 ### 诊断与录制
 
-模型 SDK 关闭自动重试。[AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 仅在用户启用且符合[限流恢复条件](configuration.md#时间预算)时等待一次。旧请求的计时器先释放，等待期间仍受整轮取消约束。下一次请求用原工具回执和续接状态重新组装，合并被拒请求中的更正与等待期间的追加消息。
+模型 SDK 关闭自动重试。[AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 仅在用户启用且符合[重试恢复条件](configuration.md#时间预算)（普通请求在生成前收到 HTTP 429，或确认尚未交给传输层的发送前失败）时等待并重试一次。旧请求的计时器先释放，等待期间仍受整轮取消约束。下一次请求用原工具回执和续接状态重新组装，合并被拒请求中的更正与等待期间的追加消息。
 
 诊断和录制按实际尝试编号，`Steps` 只包含已接受的步骤。例如第 2 次请求被限流，第 3 次请求成功，第二个步骤就对应请求 3。用 [TurnResult](../src/Formlight.Agent.Core/Model.cs) 的 `StepFor` 和 `RequestForStep` 核对两者。被拒请求不会生成空步骤，也不会贡献补丁已读范围。没有用量回报时保留缺报状态。
 
@@ -223,7 +223,7 @@ Web 使用与 [Folio](https://github.com/Rukkhadevata123/formlight-folio/tree/29
 
 [ConversationTurn](../src/Formlight.Agent.Core/ConversationTurn.cs) 在分派 Bash、补丁提交和后台任务前，先把意图和 `Uncertain` 刷入[对话快照](../src/Formlight.Agent.Core/ConversationStore.cs)。只读操作和补丁预演的执行中状态只在内存里展示。每项操作取得回执后都更新快照。写操作与回执落盘之间若进程退出，请先检查文件和恢复记录，再决定如何续接。
 
-初始快照发布后，即使加载规则或绑定工具失败，Web 也会根据已发布的轮次更新对话索引并通知所有标签页。发布文件或分叉失败时只清理本次创建的临时文件，保留原异常和已有记录。
+规则、手动技能加载与取消检查在 `ConversationStore.Begin` 之前完成，启动前被拒不会写入中断记录或扣除计划额度。若在 `Begin` 之后、循环尚未启动前因工具绑定、Web 再查 Git 或取消而失败，[AgentRun.AbortAdmission](../src/Formlight.Agent.Hosting/AgentRun.cs) 调用 `ConversationTurn.AbortBeforeStart` 一次性撤销本次计划预留并恢复先前状态，Web 从最终落盘快照同步所有标签页。正常执行中遇到进程异常退出时仍保守保留预留。发布文件或分叉失败时只清理本次创建的临时文件，保留原异常和已有记录。
 
 压缩时，[历史投影](../src/Formlight.Agent.Core/ConversationContext.cs)为未知副作用警告、最新用户更正及其送达状态、执行结论单独留出空间。较旧或较长的工具回执使用剩余预算。新的摘要记录分别保存这些字段，原始工具输出无法通过模仿标签修改它们。
 

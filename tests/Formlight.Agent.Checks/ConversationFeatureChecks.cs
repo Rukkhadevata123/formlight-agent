@@ -620,6 +620,10 @@ internal static class ConversationFeatureChecks
             "History retrieval must return a standard receipt without registering a pageable output.");
         Expect(ToolReceiptText.ExtractReceipt(receipts[1], 1).Text == evidence,
             "Saved history receipt did not expose its original text.");
+        Expect(receipts.All(r => r.Result.Content.Contains("历史证据", StringComparison.Ordinal)) &&
+            LastOutput(transport.Requests[2].GetProperty("input")).Contains("历史证据", StringComparison.Ordinal) &&
+            LastOutput(transport.Requests[3].GetProperty("input")).Contains("历史证据", StringComparison.Ordinal),
+            "History lookup receipts escaped ordinary Chinese text.");
     }
 
     internal static async Task ModelHistory(CancellationToken token)

@@ -35,6 +35,7 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
             return null;
 
         var pairs = 0;
+        var shortenedReceipts = 0;
         var total = context.Turns.Sum(t => t.Receipts.Length + t.Omitted);
         var shortened = new List<int>();
         var selected = new Stack<string>();
@@ -73,6 +74,8 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
                 remaining -= cost;
                 tools -= cost;
                 pairs++;
+                if (receipt.Shortened)
+                    shortenedReceipts++;
             }
             selected.Push(message + string.Concat(kept));
             if (clipped)
@@ -81,6 +84,8 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
         var first = context.LastTurn - selected.Count + 1;
         var range = first == context.LastTurn ? $"第 {first} 轮" : $"第 {first}–{context.LastTurn} 轮";
         var note = $"{range} · 工具回执 {pairs}/{total}";
+        if (shortenedReceipts > 0)
+            note += $" · {shortenedReceipts} 条回执已缩短";
         var excluded = context.Turns.Take(selected.Count).Where(t => t.Excluded).Select(t => t.Sequence).ToArray();
         if (excluded.Length > 0)
             note += $" · 已排除第 {string.Join("、", excluded)} 轮";
@@ -94,7 +99,7 @@ internal sealed record HistoryInput(string Text, string Note, int FirstTurn, boo
             note += " · 含更早轮次摘要";
         if (coveredFrom > 1)
             note += " · 更早历史已省略";
-        var partial = excluded.Length > 0 || shortenedFacts || shortened.Count > 0 || pairs < total;
+        var partial = excluded.Length > 0 || shortenedFacts || shortened.Count > 0 || pairs < total || shortenedReceipts > 0;
         return new(Header + (first > 1 || partial ? Omission : "") + string.Concat(selected) + facts, note, coveredFrom, partial);
 
         int Count(string text)

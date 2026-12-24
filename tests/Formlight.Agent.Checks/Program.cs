@@ -91,6 +91,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(ConversationFeatureChecks.ExplicitMemory),
         new(ConversationFeatureChecks.ProjectMemoryLifecycle),
         new(PlanChecks.PlanLifecycle),
+        new(PlanChecks.ChineseReceipts),
         new(PlanChecks.PlanRejectsWrites),
         new(PlanChecks.PlanRecovery),
         new(PlanChecks.PlanInterruptedAfterWrite),
@@ -182,6 +183,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(CompactionChecks.Manual),
         new(CompactionChecks.Automatic),
         new(CompactionChecks.RebuildEvidence),
+        new(CompactionChecks.HistoricalLogBudget),
         new(CompactionChecks.Interruptions),
         new(CompactionChecks.Overflow),
         new(CompactionChecks.RetainedBatch)

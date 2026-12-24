@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Formlight.Agent.Core;
@@ -8,6 +9,7 @@ namespace Formlight.Agent.Hosting;
 // One instance per admitted turn. Concurrent read-only lookups synchronize budget, deduplication and allowed links.
 internal sealed partial class WebTools(DeepSeekWebClient client, string prompt)
 {
+    private static readonly JsonSerializerOptions ReceiptJson = new(JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly Lock _gate = new();
     private int _sent;
     private readonly Dictionary<(bool Fetch, string Value), (Guid Id, WebReceipt Receipt, bool Truncated)> _saved = [];
@@ -183,7 +185,7 @@ internal sealed partial class WebTools(DeepSeekWebClient client, string prompt)
             cleanup = "NotStarted",
             data,
             reply.Error
-        }, JsonSerializerOptions.Web);
+        }, ReceiptJson);
         return new(status, body)
         {
             Web = reply.Receipt,

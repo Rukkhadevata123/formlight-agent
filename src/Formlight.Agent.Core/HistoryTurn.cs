@@ -6,12 +6,19 @@ using System.Text.RegularExpressions;
 namespace Formlight.Agent.Core;
 
 /// <summary>A historical call and its result, always presented together as inert text.</summary>
-public sealed record HistoryReceipt(string Text, bool Priority);
+public sealed record HistoryReceipt(string Text, bool Priority)
+{
+    /// <summary>The projection contains a bounded excerpt rather than the complete saved receipt.</summary>
+    public bool Shortened { get; init; }
+}
 
 /// <summary>Chronological receipts and dialogue from a single snapshot. No replayable operations.</summary>
 public sealed partial record HistoryTurn(int Sequence, string Message, ImmutableArray<HistoryReceipt> Receipts,
     int Omitted, bool Shortened)
 {
+    // A large model window must not turn saved full tool captures into recurring input.
+    private const int ReceiptLimit = 8192;
+
     /// <summary>Keep the original sequence visible without reintroducing excluded text.</summary>
     public bool Excluded { get; init; }
 
@@ -89,7 +96,7 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
         if (call.Name is "web_search" or "web_fetch")
         {
             return result.Web is { ReusedFrom: null, Sources.Length: > 0 } web
-                ? new(source + " (untrusted, previous turn)\n" + string.Join('\n', web.Sources.Select(s => s.Url)), false)
+                ? BoundReceipt(source + " (untrusted, previous turn)\n" + string.Join('\n', web.Sources.Select(s => s.Url)), false)
                 : null;
         }
         var priority = result.Status != ToolStatus.Completed || result.HistorySummary is not null;
@@ -137,7 +144,20 @@ public sealed partial record HistoryTurn(int Sequence, string Message, Immutable
                 }
             }
         }
-        return new(WithoutHandles(source + "\n" + body + "\n", outputs.Keys), priority);
+        return BoundReceipt(WithoutHandles(source + "\n" + body + "\n", outputs.Keys), priority);
+    }
+
+    private static HistoryReceipt BoundReceipt(string text, bool priority)
+    {
+        if (text.Length <= ReceiptLimit)
+            return new(text, priority);
+        // Offsets refer to the projected receipt (after expired handles are removed), not
+        // to a file or a live read_output handle. Leave space for the range marker.
+        const int side = (ReceiptLimit - 128) / 2;
+        var start = Utf16Text.PrefixEnd(text, side);
+        var end = Utf16Text.SuffixStart(text, text.Length - side);
+        var marker = $"\n[history receipt omitted UTF-16 range {start}..{end} of {text.Length}; consult saved receipt]\n";
+        return new(text[..start] + marker + text[end..], priority) { Shortened = true };
     }
 
     // Model prose can quote a real preview or output ID. Preserve unrelated identifiers.

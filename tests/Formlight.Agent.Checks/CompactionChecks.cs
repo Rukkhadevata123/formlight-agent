@@ -125,6 +125,61 @@ internal static class CompactionChecks
         }
     }
 
+    internal static async Task HistoricalLogBudget(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await using var host = await files.OpenHostAsync(token);
+        await using var session = await host.OpenAsync("alpha", "main", cancellationToken: token);
+        const string head = "LOG-HEAD-ERROR";
+        const string tail = "LOG-TAIL-RESULT";
+        const string middle = "LOG-MIDDLE-OMITTED";
+        var padding = new string('x', 32768);
+        var log = head + "\n" + padding + middle + padding + "\n" + tail;
+        File.WriteAllText(Path.Combine(files.First, "large.log"), log);
+        var store = new ConversationStore(files.History);
+        var transport = new ResponseFixture(
+            ToolStream("log", "bash", """{"command":"cat large.log","verify":true}"""),
+            Answer("Captured."),
+            Answer("Continued."),
+            Answer("Compacted."));
+        using var http = new HttpClient(transport);
+        var loop = new AgentLoop(Client(http, 272000), WorkspaceTools.Create(session), 4);
+        Guid id;
+        using (var seed = store.Begin(session.Target, "Read the build log."))
+        {
+            id = seed.Snapshot.ConversationId;
+            var result = await loop.RunAsync(seed, token);
+            var receipt = result.Steps[0].Exchanges.Single();
+            Expect(result.Status == TurnStatus.Completed && ToolReceiptText.ExtractReceipt(receipt, 0).Text.Contains(log, StringComparison.Ordinal),
+                "Fixture did not persist the complete build log.");
+        }
+        var path = Path.Combine(files.History, id.ToString("N"), "00000001.json");
+        var saved = File.ReadAllBytes(path);
+        foreach (var prompt in new[] { "Continue.", "/compact Keep the log evidence" })
+        {
+            using var next = store.Begin(session.Target, prompt, resume: id);
+            var result = await loop.RunAsync(next, token);
+            Expect(result.Status == TurnStatus.Completed, $"History projection failed: {result.Error}");
+            var input = transport.Requests[^1].GetProperty("input");
+            var wire = input.GetRawText();
+            Expect(wire.Contains(head, StringComparison.Ordinal) && wire.Contains(tail, StringComparison.Ordinal) &&
+                !wire.Contains(middle, StringComparison.Ordinal) && wire.Contains("history receipt omitted", StringComparison.Ordinal) &&
+                !wire.Contains(new string('x', 8192), StringComparison.Ordinal),
+                $"Cross-turn log was not bounded with head/tail evidence for {prompt}.");
+            var history = input.EnumerateArray().Where(item => item.TryGetProperty("content", out var content) &&
+                content.ValueKind == JsonValueKind.Array).SelectMany(item => item.GetProperty("content").EnumerateArray())
+                .Where(part => part.TryGetProperty("text", out _)).Select(part => part.GetProperty("text").GetString()!)
+                .Single(text => text.StartsWith("Historical records", StringComparison.Ordinal));
+            var from = history.LastIndexOf("bash Completed", history.IndexOf(head, StringComparison.Ordinal), StringComparison.Ordinal);
+            var to = history.IndexOf(tail, StringComparison.Ordinal) + tail.Length + 1;
+            Expect(from >= 0 && to - from <= 8192 && ToolReceiptText.IsWellFormedUtf16(history),
+                "The decoded projected receipt exceeded its UTF-16 budget or split a character.");
+            if (prompt.StartsWith("/compact", StringComparison.Ordinal))
+                Expect(result.Steps.Single().Compaction is { HistoryShortened: true }, "Compaction lost the shortened-history flag.");
+        }
+        Expect(saved.SequenceEqual(File.ReadAllBytes(path)), "History projection modified the original receipt.");
+    }
+
     internal static async Task RebuildEvidence(CancellationToken token)
     {
         using var files = new WorkspaceFixture();

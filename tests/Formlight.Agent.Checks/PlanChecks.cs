@@ -62,6 +62,38 @@ internal static class PlanChecks
         Expect(options.Home.Store.Recent(id).First().Plan?.Status == PlanStatus.Cleared, "Goal not cleared.");
     }
 
+    internal static async Task ChineseReceipts(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        var options = await ConfigureLocalAsync(files, token);
+        var choice = options.Providers.Choices().Single();
+        const string plan = """{"goal":"检查入口","acceptance":"验证结果","steps":[{"id":"read","description":"读取源码","status":"Pending"}]}""";
+        const string question = """{"question":"选择配置","options":["调试","发布"],"blocking":false}""";
+        File.WriteAllText(Path.Combine(files.First, "chinese.txt"), "中文源码");
+        var transport = new ResponseFixture(ToolStream("plan", "update_plan", plan), Answer("Plan ready."),
+            ToolStream("ask", "ask_user", question), ToolStream("read", "read_file", """{"path":"chinese.txt"}"""), Answer("Done."));
+        await using var desk = Open(options, transport, token);
+        var id = await desk.StartAsync(new("Make a plan", "local", choice, false, null, null, false, Planning: true));
+        await FinishedAsync(desk, id, token);
+        var other = await desk.StartAsync(new("Investigate", "local", choice, false, null, null, false));
+        await FinishedAsync(desk, other, token);
+        var planOutput = LastOutput(transport.Requests[1].GetProperty("input"));
+        var questionOutput = LastOutput(transport.Requests[3].GetProperty("input"));
+        var readOutput = LastOutput(transport.Requests[4].GetProperty("input"));
+        Expect(planOutput.Contains("检查入口", StringComparison.Ordinal) &&
+            Guidance(transport.Requests[1]).Contains("读取源码", StringComparison.Ordinal) &&
+            questionOutput.Contains("选择配置", StringComparison.Ordinal) &&
+            Guidance(transport.Requests[3]).Contains("发布", StringComparison.Ordinal) &&
+            readOutput.Contains("中文源码", StringComparison.Ordinal),
+            "Nested model JSON escaped ordinary Chinese text.");
+        var planReceipt = options.Home.Store.Recent(id).Single().Result.Steps[0].Exchanges.Single().Result.Content;
+        var receipts = options.Home.Store.Recent(other).Single().Result.Steps.SelectMany(s => s.Exchanges).ToArray();
+        Expect(planReceipt.Contains("验证结果", StringComparison.Ordinal) &&
+            receipts[0].Result.Content.Contains("调试", StringComparison.Ordinal) &&
+            receipts[1].Result.Content.Contains("中文源码", StringComparison.Ordinal),
+            "Tool receipt JSON escaped ordinary Chinese text.");
+    }
+
     internal static async Task PlanRejectsWrites(CancellationToken token)
     {
         using var files = new WorkspaceFixture();

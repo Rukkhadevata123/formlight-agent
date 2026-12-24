@@ -55,6 +55,9 @@ public sealed record RequestPrepared(int Instructions, int Tools, int ToolOutput
     /// <summary>Single request estimate, independent of previously billed tokens.</summary>
     public int EstimatedTokens => Instructions + Tools + ToolOutputs + Messages;
 
+    /// <summary>Actual deployment and model for the request, including independent summaries.</summary>
+    public string? ModelLabel { get; init; }
+
     /// <summary>In wire order. Older requests contain only the aggregate counts.</summary>
     public ImmutableArray<InputPart> Parts { get; init; } = [];
 
@@ -110,4 +113,8 @@ public sealed record TurnDiagnostics(int Limit, ImmutableArray<RequestDiagnostic
 }
 
 /// <summary>A wait between attempts, including time spent waiting before cancellation.</summary>
-public sealed record RateLimitWait(int AfterRequest, int DelaySeconds, long WaitedMs);
+public sealed record RateLimitWait(int AfterRequest, int DelaySeconds, long WaitedMs)
+{
+    /// <summary>Reason for the one bounded retry; old records represent HTTP 429.</summary>
+    public string Kind { get; init; } = "rate-limit";
+}

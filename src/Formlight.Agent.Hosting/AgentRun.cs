@@ -21,6 +21,12 @@ public sealed record TurnRequest(string Prompt, bool Editing, ProviderChoice Pro
     public bool AutoJobContinue { get; init; }
     /// <summary>Host-only bounded read-only successor for a verified job completion.</summary>
     public Guid? AutomaticJob { get; init; }
+    /// <summary>Origin of the admitted model selection.</summary>
+    public string ModelSource { get; init; } = "turn";
+    /// <summary>Frozen role-specific effort source, when selected.</summary>
+    public string? EffortSource { get; init; }
+    /// <summary>Configured independent summary route for diagnostics.</summary>
+    public RoleSelection? SummaryRole { get; init; }
 }
 
 /// <summary>Owns the conversation writer for one invocation. The host owns the workspace session and its lifetime.</summary>
@@ -68,6 +74,19 @@ public sealed class AgentRun : IDisposable
             await request.Inputs.ResolveAsync(home.Store, request, session, provider.Redact, token);
         var policy = providers.Harness(session.LocalWorkspace?.Root, session.Target.DirectoryId)
             .Resolve(request.Provider, request.Editing, request.Effort, reviewing: selection is not null || request.Planning || request.AutomaticJob.HasValue);
+        policy = policy with { Report = policy.Report.Add(new("model", request.ModelSource, request.Provider.Label)) };
+        if (request.EffortSource is { } effortSource)
+        {
+            policy = policy with { Report = [.. policy.Report.Select(item => item.Name == "reasoningEffort" ? item with { Source = effortSource } : item)] };
+        }
+        if (request.SummaryRole is { } summaryRole)
+        {
+            policy = policy with
+            {
+                Report = policy.Report.Add(new("summaryModel", summaryRole.Source, summaryRole.Choice.Label,
+                    $"input {summaryRole.Choice.MaxInputTokens}; output {summaryRole.Choice.MaxOutputTokens}; effort {summaryRole.Choice.ResolveEffort(summaryRole.Effort) ?? "omit"}"))
+            };
+        }
         if (request.Inputs?.WebProvider is { } webProvider)
             policy = policy with { Report = policy.Report.Add(new("webProvider", "turn", webProvider)) };
         var memory = await TurnInputs.RecallAsync(home.Store, request, session, policy, provider.Redact, token);
@@ -80,13 +99,18 @@ public sealed class AgentRun : IDisposable
             published?.Invoke(turn.Snapshot);
             var guidance = new TurnGuidance(providers, session, provider.Redact, policy);
             if (!compact)
-                await guidance.LoadAsync(token);
+            {
+                var paths = request.Inputs is { } inputs
+                    ? inputs.RulePaths.Concat(inputs.Files.Select(f => f.Preview.Location.Path)).Concat(inputs.References.Select(r => r.Path))
+                    : [];
+                await guidance.LoadAsync(token, paths.Concat(review?.Scope.Included ?? []), request.Inputs?.Skills);
+            }
             token.ThrowIfCancellationRequested();
             var readOnlyGoal = !request.Editing && turn.Snapshot.Plan is { Status: not PlanStatus.Cleared };
             var automatic = request.AutomaticJob.HasValue;
             var jobs = review is null && !request.Planning && !readOnlyGoal ? bindJobs?.Invoke(turn.Snapshot, provider.Redact) : null;
             var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null,
-                request.Planning || readOnlyGoal || automatic, jobStatusOnly: automatic);
+                request.Planning || readOnlyGoal || automatic, jobStatusOnly: automatic, openedSkills: guidance.OpenedSkills);
             if (request.Planning || request.Editing && turn.Snapshot.Plan is { Status: PlanStatus.Active })
                 tools = [.. tools, new PlanTool(turn, provider.Redact.Text)];
             if (review is null && !compact)

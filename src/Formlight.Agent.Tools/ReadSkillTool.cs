@@ -13,7 +13,7 @@ public static partial class WorkspaceTools
 {
     private sealed record SkillQuery(string Name, string File = "SKILL.md");
 
-    private sealed class ReadSkillTool(SkillReader read) : IAgentTool
+    private sealed class ReadSkillTool(SkillReader read, IReadOnlySet<string>? opened) : IAgentTool
     {
         public ToolDefinition Definition { get; } = new("read_skill",
             """
@@ -27,7 +27,7 @@ public static partial class WorkspaceTools
             var query = arguments.Deserialize<SkillQuery>(Arguments)!;
             return async (_, token) =>
             {
-                if (query.File != "SKILL.md" && !Opened(context, query.Name))
+                if (query.File != "SKILL.md" && opened?.Contains(query.Name) != true && !Opened(context, query.Name))
                     return new(ToolStatus.Failed, "Read the indexed SKILL.md first.");
                 var doc = await read(query.Name, query.File, token);
                 if (doc is null)

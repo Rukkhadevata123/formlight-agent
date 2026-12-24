@@ -43,7 +43,8 @@ public static partial class WorkspaceTools
 
     /// <summary>Patch dispatch is opt-in. Output lookups use only the current turn.</summary>
     public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false, Func<string, string>? redact = null,
-        JobTools? jobs = null, SkillReader? skills = null, bool reviewing = false, bool planning = false, bool jobStatusOnly = false)
+        JobTools? jobs = null, SkillReader? skills = null, bool reviewing = false, bool planning = false, bool jobStatusOnly = false,
+        IReadOnlySet<string>? openedSkills = null)
     {
         IAgentTool[] tools =
         [
@@ -71,7 +72,7 @@ public static partial class WorkspaceTools
             tools = [.. tools, new JobStatusTool(jobs)];
         }
         if (skills is not null)
-            tools = [.. tools, new ReadSkillTool(skills)];
+            tools = [.. tools, new ReadSkillTool(skills, openedSkills)];
         return redact is null ? tools : [.. tools.Select(tool => new FilteredTool(tool, redact))];
     }
 

@@ -15,6 +15,43 @@
 else
 {
 <div class="composer">
+    @if (Active is null && !Draft.Aside)
+    {
+        <details class="personalization">
+            <summary>角色模型、规则与技能</summary>
+            <label><input type="checkbox" @bind="_useRole" />采用模式角色（取消则采用模型选择器）</label>
+            <label>规则目标路径（分号分隔）<input class="rule-paths" @bind="_rulePaths" placeholder="src/file.cs;tests/test.cs" /></label>
+            <label>手动 Skill（分号分隔）<input class="manual-skills" @bind="_manualSkills" /></label>
+            @if (RolePreview is { } role)
+            {
+                <small>本轮模型：@role.Choice.Label · @role.Source</small>
+            }
+            @if (SummaryPreview is { } summary)
+            {
+                <small>摘要模型：@summary.Choice.Label · 仅文本历史和证据</small>
+            }
+        </details>
+        @if (TransferNeeded)
+        {
+            <label class="warning"><input class="history-transfer" type="checkbox" @bind="TransferConfirmed" />确认向 @RolePreview?.Choice.Label / @SummaryPreview?.Choice.Label 发送历史文本、摘要和工具证据。</label>
+        }
+        @if (Prompt.TrimStart().StartsWith('/') && !Draft.Compact)
+        {
+            <button class="preview-command" disabled="@Busy" @onclick="PreviewCommand">预览自定义命令</button>
+        }
+        @if (_commandPreview is { } preview)
+        {
+            <div class="command-preview"><small>@preview.Source · 只预览</small><pre>@preview.Text</pre>
+                <button class="use-command" @onclick="UseCommand">使用展开文本</button>
+                <button @onclick="() => _commandPreview = null">取消</button>
+            </div>
+        }
+        @if (_commandError is not null) { <p role="alert">@_commandError</p> }
+    }
+    @if (Active is null && Draft.Aside && TransferNeeded)
+    {
+        <label class="warning"><input class="history-transfer" type="checkbox" @bind="TransferConfirmed" />确认向 @RolePreview?.Choice.Label 发送追问所需的历史文本。</label>
+    }
     @if (_webProvider is { } web && CanAttach)
     {
         <div class="web-grant">
@@ -211,7 +248,7 @@ else
                 <ChoiceMenu Css="model-picker" IconName="model" Label="模型提供方" Hint="@Selected" Selected="@Selected"
                             Caption="@(Choice is { } selected ? $"{selected.DisplayName} · {selected.Id}" : "选择模型")"
                             Items="@Providers.Select(p => new ChoiceMenu.Choice(p.Label, p.DisplayName, p.Problem ?? $"{p.Id} · {ModelEndpoint.FormatAuthority(p.Address)}")).ToArray()"
-                            Changed="v => Select.InvokeAsync(v)" />
+                            Changed="ChooseModel" />
                 @if (Choice is { } model && model.Efforts.Length > 0)
                 {
                     var compact = _effort switch { "" => model.ReasoningEffort ?? "默认", "omit" => "省略", _ => _effort };
@@ -294,7 +331,8 @@ else
     [Parameter] public EventCallback<(Guid Version, PlanStatus Status)> ChangeGoal { get; set; }
 
     public sealed record Message(string Prompt, bool Editing, bool Reviewed, Guid? RunningTurn, string? Effort, bool Queue, bool Record, TurnInputs Inputs,
-        bool Planning = false, Guid? PlanApproval = null, bool AutoJobContinue = false);
+        bool Planning = false, Guid? PlanApproval = null, bool AutoJobContinue = false, bool UseRole = false, bool AllowHistoryTransfer = false,
+        RoleRoutes? ExpectedRoutes = null);
     private static readonly ChoiceMenu.Choice[] Scopes =
     [
         new("working", "未提交改动", "暂存区、工作区和未跟踪文本"),
@@ -330,6 +368,8 @@ else
     private void SelectMode(DraftMode mode)
     {
         _confirmedPlan = null;
+        _effort = "";
+        _transfer = null;
         _autoJobContinue = false;
         if (mode == DraftMode.Plan)
             _webProvider = null;
@@ -340,11 +380,94 @@ else
             Prompt = "请审查所选差异，优先核对引入的回归。";
     }
 
+    private bool _useRole = true;
+    private string _rulePaths = "", _manualSkills = "";
+    private string? _transfer;
+    private CommandPreview? _commandPreview;
+    private string? _commandInvocation;
+    private (string Project, Guid? Conversation) _personalizationKey;
+    private string? _commandError;
+    private string RoleName => Reviewing ? "review" : Planning ? "plan" : "ordinary";
+    private RoleSelection? RolePreview => Routes?.Primary;
+    private RoleSelection? SummaryPreview => Routes?.Summary;
+    private RoleRoutes? Routes
+    {
+        get
+        {
+            try
+            {
+                return BaseChoice is { } fallback
+                    ? Draft.Aside
+                        ? new RoleRoutes(Desk.Providers.ResolveRole(RoleName, fallback, _effort.Length == 0 ? null : _effort, true), null)
+                        : Desk.Providers.ResolveRoutes(RoleName, fallback, _effort.Length == 0 ? null : _effort, !_useRole)
+                    : null;
+            }
+            catch (InvalidDataException) { return null; }
+        }
+    }
+    private bool TransferNeeded
+    {
+        get
+        {
+            if (RolePreview is not { } model) return false;
+            try
+            {
+                Desk.Providers.VerifyHistoryTransfer(Previous?.Model, model.Choice, false);
+                if (SummaryPreview is { } summary)
+                    Desk.Providers.VerifyHistoryTransfer(model.Choice.Label, summary.Choice, false);
+                return false;
+            }
+            catch (InvalidDataException) { return true; }
+        }
+    }
+    private string TransferKey => $"{DraftKey}:{Previous?.TurnId}:{RolePreview?.Choice.Label}:{SummaryPreview?.Choice.Label}";
+    private bool TransferConfirmed { get => _transfer == TransferKey; set => _transfer = value ? TransferKey : null; }
+
+    private Task ChooseModel(string? label)
+    {
+        _useRole = false;
+        _transfer = null;
+        return Select.InvokeAsync(label);
+    }
+
+    private async Task PreviewCommand()
+    {
+        _commandError = null;
+        _commandPreview = null;
+        var key = DraftKey;
+        var invocation = Prompt;
+        try
+        {
+            var checkout = Desk.Options.Workspaces.Find(DraftKey.Project) ?? throw new InvalidDataException("工作区不可用。");
+            var preview = await WorkspaceFiles.CommandAsync(checkout, Desk.Providers, invocation, CancellationToken.None);
+            if (DraftKey == key && Prompt == invocation)
+            {
+                _commandPreview = preview;
+                _commandInvocation = invocation;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or Formlight.Execution.WorkspaceException)
+        {
+            _commandError = e.Message;
+        }
+    }
+    private void UseCommand()
+    {
+        if (_commandPreview is { } preview && Prompt == _commandInvocation)
+            Prompt = preview.Text;
+        _commandPreview = null;
+    }
+    private static System.Collections.Immutable.ImmutableArray<string> Lines(string value)
+    {
+        return [.. value.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)];
+    }
+
     private bool _record;
     private bool _autoJobContinue;
     private string? _webProvider;
     private bool _webOptions;
-    private ProviderChoice? Choice => Providers.SingleOrDefault(p => p.Label == Selected);
+    private ProviderChoice? BaseChoice => Providers.SingleOrDefault(p => p.Label == Selected);
+    private ProviderChoice? Choice => RolePreview?.Choice ?? BaseChoice;
     private string? _previousLabel;
     private string _effort = "";
     private bool StaleEffort => _effort is not ("" or "omit") && Choice is { } model && !model.SupportsEffort(_effort);
@@ -368,6 +491,14 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
+        if (_personalizationKey != DraftKey)
+        {
+            _personalizationKey = DraftKey;
+            _rulePaths = _manualSkills = "";
+            _transfer = null;
+            _commandPreview = null;
+            _commandError = null;
+        }
         if (Active is null)
             _queue = false;
         if (Active is not null || Selected != _previousLabel)
@@ -421,7 +552,8 @@ else
 
     private DeliveryState Delivery(bool queue)
     {
-        var incomplete = Active is null && (StaleEffort || Choice?.Problem is not null || Choice is null && Providers.Count > 0) ||
+        var incomplete = Active is null && (StaleEffort || Choice?.Problem is not null || Choice is null && Providers.Count > 0 ||
+            TransferNeeded && !TransferConfirmed || Choice is not null && RolePreview is null) ||
             Draft.ContinueFrom is { } origin && Previous?.TurnId != origin ||
             Planning && Draft.Compact ||
             Active is null && !Draft.Aside && Previous?.Questions.Any(q => q.Blocking && q.Pending) == true ||
@@ -452,8 +584,14 @@ else
         {
             await Submitted.InvokeAsync(new Message(Prompt.Trim(), Editing, Confirmed, Active?.Turn.TurnId,
                 _effort.Length == 0 ? null : _effort, queue, _record && Active is null,
-                Attachments.Inputs with { Review = Current.Target, WebProvider = CanAttach && !Planning ? _webProvider : null },
-                Planning && !Draft.Aside, Editing && PlanConfirmed ? _confirmedPlan : null, Editing && Active is null && !Draft.Aside && _autoJobContinue));
+                Attachments.Inputs with { Review = Current.Target, WebProvider = CanAttach && !Planning ? _webProvider : null,
+                    RulePaths = Lines(_rulePaths), Skills = Lines(_manualSkills) },
+                Planning && !Draft.Aside, Editing && PlanConfirmed ? _confirmedPlan : null, Editing && Active is null && !Draft.Aside && _autoJobContinue,
+                _useRole && !Draft.Aside, TransferConfirmed, Routes));
+            _transfer = null;
+            _rulePaths = _manualSkills = "";
+            _commandPreview = null;
+            _useRole = true;
             _confirmedPlan = null;
             _record = false;
             _autoJobContinue = false;

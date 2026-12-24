@@ -486,6 +486,7 @@ public partial class Home
                 var selected = message.RunningTurn is null ? _selected : _active?.Turn.Model;
                 var model = _providers.SingleOrDefault(p => p.Label == selected)
                     ?? throw new InvalidDataException("模型已失效，请重新选择。");
+                Desk.Providers.VerifyHistoryTransfer(_active?.Turn.Model ?? _thread?.Model, model, message.AllowHistoryTransfer);
                 _aside.Start(ConversationId, message.RunningTurn ?? _thread?.LastTurn, model, aside, message.Effort);
                 Drafts[key] = Drafts[key] with { Message = DraftText.Empty };
                 return;
@@ -512,7 +513,8 @@ public partial class Home
             var submitted = Drafts[key];
             var id = await Desk.StartAsync(new(message.Prompt, _project, choice, message.Editing,
                 ConversationId, _thread?.LastTurn, message.Reviewed, message.Effort, _selection, message.Record, message.Inputs,
-                message.Planning, message.PlanApproval, message.AutoJobContinue));
+                message.Planning, message.PlanApproval, message.AutoJobContinue, UseRole: message.UseRole, AllowHistoryTransfer: message.AllowHistoryTransfer,
+                ExpectedRoutes: message.ExpectedRoutes));
             Drafts.Sent(key, submitted);
             if (!Current())
                 return;

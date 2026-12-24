@@ -15,6 +15,10 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
     internal string[] Files { get; init; } = [];
     internal string[] Quotes { get; init; } = [];
     internal string[] Images { get; init; } = [];
+    internal string[] RulePaths { get; init; } = [];
+    internal string[] Skills { get; init; } = [];
+    internal bool AllowHistoryTransfer { get; init; }
+    internal bool PreviewCommand { get; init; }
 
     internal static AskOptions? Parse(string[] args)
     {
@@ -24,25 +28,37 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
         var review = args[0] == "review";
         var history = args[0] == "history";
         Dictionary<string, string> options = [];
-        List<string> files = [], images = [], quotes = [];
+        List<string> files = [], images = [], quotes = [], paths = [], skills = [];
         var i = 1;
         var confirm = false;
         var record = false;
+        var transfer = false;
+        var preview = false;
         while (i < args.Length && args[i].StartsWith("--", StringComparison.Ordinal))
         {
             var name = args[i++];
-            if (!history && name is "--file" or "--image" or "--quote")
+            if (!history && name is "--file" or "--image" or "--quote" or "--rule-path" or "--skill")
             {
                 if (i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
                     return null;
-                (name switch { "--file" => files, "--image" => images, _ => quotes }).Add(args[i++]);
-                if (files.Count > TurnInputs.FileLimit || images.Count > TurnInputs.ImageLimit || quotes.Count > 3)
+                (name switch { "--file" => files, "--image" => images, "--rule-path" => paths, "--skill" => skills, _ => quotes }).Add(args[i++]);
+                if (files.Count > TurnInputs.FileLimit || images.Count > TurnInputs.ImageLimit || quotes.Count > 3 || paths.Count > 32 || skills.Count > 4)
                     return null;
                 continue;
             }
             if (name == "--record" && !record && !history)
             {
                 record = true;
+                continue;
+            }
+            if (name == "--allow-history-transfer" && !transfer && !history)
+            {
+                transfer = true;
+                continue;
+            }
+            if (name == "--preview-command" && !preview && !history)
+            {
+                preview = true;
                 continue;
             }
             if (name == "--confirm-workspace" && !confirm && !history)
@@ -122,6 +138,10 @@ internal sealed record AskOptions(string Project, string Workspace, string? Root
             options.GetValueOrDefault("--model"), options.GetValueOrDefault("--effort"), options.GetValueOrDefault("--preset"), record)
         {
             Planning = args[0] == "plan",
+            RulePaths = [.. paths],
+            Skills = [.. skills],
+            AllowHistoryTransfer = transfer,
+            PreviewCommand = preview,
             PlanApproval = approval,
             Files = [.. files],
             WebProvider = options.GetValueOrDefault("--web"),

@@ -92,7 +92,16 @@ dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --prov
 
 将 `sample` 换成实际提供方 ID。第一条命令请求服务端目录，第二条只读本地缓存，没有记录时返回 `null`。自定义配置时在末尾加 `--settings PATH`。刷新会更新配置文件，已运行的 Web 请从页面内刷新，避免两个进程同时修改配置。
 
-`providers` 列出已配置的模型和预设。通过 `--model ID --preset NAME` 选择附加模型的预设，省略模型时选用当前模型。未指定新选择时，续接保留原预设。显式 `--effort` 仅覆盖当轮。标准错误分开列出本轮与整段对话中已知的估算、回报金额和未知次数。费用规则见[配置说明](configuration.md#费用)。
+`providers` 列出已配置的模型和预设。通过 `--model ID --preset NAME` 选择附加模型的预设，省略模型时选用当前模型。未指定新选择时，优先使用对应角色，未配置角色则续接原模型及预设。显式 `--effort` 仅覆盖当轮。跨提供方发送历史需 `--allow-history-transfer`，包括独立摘要模型。标准错误分开列出本轮与整段对话中已知的估算、回报金额和未知次数。费用规则见[配置说明](configuration.md#费用)。
+
+## 个性化规则、技能与命令
+
+```sh
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --rule-path src/module.cs --skill check-build "核对模块构建。"
+dotnet run --project src/Formlight.Agent.Cli -c Release --no-build -- ask --root /path/to/project --preview-command '/explain "src/my file.cs"'
+```
+
+规则目标路径与技能选项可以重复传入，最多分别 32 项和 4 项。命令预览仅读取本机模板并输出展开文本，不需要模型调用，也不自动执行展开后的任务。
 
 ## 检查历史并继续
 

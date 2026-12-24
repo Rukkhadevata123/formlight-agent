@@ -51,6 +51,12 @@ public sealed record TurnInputs
     /// <summary>Explicit one-turn authorization for public lookup using this DeepSeek profile.</summary>
     public string? WebProvider { get; init; }
 
+    /// <summary>Explicit target paths for directory-scoped instructions.</summary>
+    public ImmutableArray<string> RulePaths { get; init; } = [];
+
+    /// <summary>Manually requested skill names, resolved against the turn index.</summary>
+    public ImmutableArray<string> Skills { get; init; } = [];
+
     /// <summary>Explicit local Git comparison, scoped to this submission.</summary>
     public ReviewTarget? Review { get; init; }
 

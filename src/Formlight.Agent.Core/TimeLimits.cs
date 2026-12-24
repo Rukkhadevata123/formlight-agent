@@ -5,7 +5,7 @@ namespace Formlight.Agent.Core;
 /// <summary>Absolute turn and request budgets, and maximum silence during a model request.</summary>
 public sealed record TimeLimits(int TurnSeconds = 1800, int RequestSeconds = 600, int IdleSeconds = 180)
 {
-    /// <summary>Zero disables retries. At most one pre-stream 429 can be retried per turn.</summary>
+    /// <summary>Zero disables retries. At most one known pre-send failure or pre-stream 429 is retried per turn.</summary>
     public int MaxRateLimitWaitSeconds { get; init; }
 
     /// <summary>All three timers are finite and independent. The earliest limit wins.</summary>

@@ -65,6 +65,14 @@ internal static class BrowserFixture
             .Where(part => part.TryGetProperty("text", out _))
             .Select(part => part.GetProperty("text").GetString() ?? "")
             .LastOrDefault() ?? "";
+        if (latestPrompt.Contains("personalization-browser", StringComparison.Ordinal))
+        {
+            var sent = input.GetRawText();
+            Expect(latestPrompt == "personalization-browser Explain personalization-src/my file.cs" &&
+                sent.Contains("BROWSER-SCOPED-RULE", StringComparison.Ordinal) &&
+                sent.Contains("BROWSER-MANUAL-SKILL", StringComparison.Ordinal), "Expanded command or scoped guidance was missing.");
+            return Answer("已核对个性化规则");
+        }
         if (latestPrompt.Contains("workbench-browser", StringComparison.Ordinal))
         {
             var calls = input.EnumerateArray().Count(i => i.TryGetProperty("type", out var kind) && kind.ValueEquals("function_call_output"));

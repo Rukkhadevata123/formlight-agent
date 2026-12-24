@@ -148,6 +148,7 @@ public sealed class AgentLoop
             var response = new ModelResponse();
             ToolBatch? batch = null;
             var retrySeconds = 0;
+            var retryKind = "rate-limit";
             var deadline = new ModelDeadline(_limits, _clock, cancellationToken);
             try
             {
@@ -197,6 +198,13 @@ public sealed class AgentLoop
                     measurements.RejectHttp(http.Status);
                     retrySeconds = RetryDelay(http, request, measurements, turnStarted);
                 }
+                else if (error is IOException or TimeoutException && request.RemainingRequests >= 2 &&
+                    !manual && measurements.CanRetryBeforeSend && _limits.MaxRateLimitWaitSeconds >= 1 &&
+                    _limits.TurnSeconds - _clock.GetElapsedTime(turnStarted).TotalSeconds > 1)
+                {
+                    retrySeconds = 1;
+                    retryKind = "before-send";
+                }
                 var reason = error switch
                 {
                     OperationCanceledException => StopReason.UnknownCancellation,
@@ -226,7 +234,7 @@ public sealed class AgentLoop
             if (batch is null)
             {
                 // The previous request deadline has ended. Only the turn deadline governs the wait.
-                if (!await measurements.WaitForRetryAsync(retrySeconds, cancellationToken))
+                if (!await measurements.WaitForRetryAsync(retrySeconds, cancellationToken, retryKind))
                     return new(TurnStatus.Cancelled, number, history);
                 continue;
             }

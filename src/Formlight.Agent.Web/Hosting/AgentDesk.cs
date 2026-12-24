@@ -11,7 +11,8 @@ namespace Formlight.Agent.Web.Hosting;
 
 internal sealed record Submission(string Prompt, string Project, ProviderChoice Provider, bool Editing, Guid? ConversationId,
     Guid? ExpectedTurn, bool Reviewed, string? Effort = null, Checkout? Selection = null, bool Record = false, TurnInputs? Inputs = null,
-    bool Planning = false, Guid? PlanApproval = null, bool AutoJobContinue = false, Guid? AutomaticJob = null);
+    bool Planning = false, Guid? PlanApproval = null, bool AutoJobContinue = false, Guid? AutomaticJob = null,
+    bool UseRole = false, bool AllowHistoryTransfer = false, RoleRoutes? ExpectedRoutes = null);
 
 // One host owns the workspaces and running turns. Blazor circuits own only their subscriptions.
 internal sealed class AgentDesk : IAsyncDisposable
@@ -760,7 +761,16 @@ internal sealed class AgentDesk : IAsyncDisposable
             {
                 throw new InvalidDataException("工作区已移除、失效或分支已改变，请重新选择。");
             }
-            var provider = await Providers.ConnectAsync(input.Provider, _http, input.Editing, token, input.Effort);
+            var role = input.Inputs?.Review is not null || !input.Editing && !input.Planning &&
+                previous?.Summary.Review is not null && ConversationContext.IsContinuation(input.Prompt)
+                ? "review" : input.Planning ? "plan" : "ordinary";
+            var routes = Providers.ResolveRoutes(role, input.Provider, input.Effort, !input.UseRole || predecessor is not null || input.AutomaticJob.HasValue);
+            if (input.ExpectedRoutes is { } expectedRoutes && routes != expectedRoutes)
+                throw new InvalidDataException("角色模型已变化，请重新核对本轮和摘要的目标提供方。");
+            var resolved = routes.Primary;
+            Providers.VerifyHistoryTransfer(previous?.Summary.Model, resolved.Choice, input.AllowHistoryTransfer);
+            var provider = await Providers.ConnectRoleAsync(routes, _http, input.Editing, input.AllowHistoryTransfer, token);
+            input = input with { Provider = resolved.Choice, Effort = resolved.Effort };
             var lease = await workspace.Slot.AcquireAsync(token);
             IWorkspaceSession? session = null;
             AgentRun? agent = null;
@@ -779,7 +789,10 @@ internal sealed class AgentDesk : IAsyncDisposable
                     Planning = input.Planning,
                     PlanApproval = input.PlanApproval,
                     AutoJobContinue = input.AutoJobContinue,
-                    AutomaticJob = input.AutomaticJob
+                    AutomaticJob = input.AutomaticJob,
+                    ModelSource = resolved.Source,
+                    EffortSource = resolved.EffortSource,
+                    SummaryRole = routes.Summary
                 };
                 agent = await AgentRun.CreateAsync(Options.Home, Providers, session, request, provider, token,
                     (turn, filter) => _bindJobs(turn, filter, lease), turn => published = turn, _gitReport, webHttp: _http);

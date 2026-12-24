@@ -21,6 +21,13 @@ public sealed class ResponsesModelClient : IModelClient
     private readonly int _maxOutputTokens;
     private readonly string _apiKey;
     private readonly TokenRates? _rates;
+    private ResponsesModelClient? _summary;
+    internal string? ModelLabel { get; set; }
+
+    internal void UseSummary(ResponsesModelClient client)
+    {
+        _summary = client;
+    }
 
     /// <summary>Configured effort for this turn. A null value omits the request parameter.</summary>
     public string? ReasoningEffort { get; }
@@ -98,10 +105,10 @@ public sealed class ResponsesModelClient : IModelClient
     }
 
     // Probe and rebuild locally. Only the final measured request can reach the transport.
-    private ResponsesInput PrepareInput(ModelRequest request, CancellationToken token)
+    private ResponsesInput PrepareInput(ModelRequest request, CancellationToken token, out CompactionPlan? plan)
     {
         var input = Fit(request);
-        var plan = CompactionPlan.Select(request, input.Measurement, _maxInputTokens);
+        plan = CompactionPlan.Select(request, input.Measurement, _maxInputTokens);
         if (plan is { Focus: null } &&
             ResponsesInput.TrimOlderReads(request, _maxInputTokens, input.Measurement?.EstimatedTokens, token) is { } trimmed)
         {
@@ -129,8 +136,28 @@ public sealed class ResponsesModelClient : IModelClient
         [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var input = PrepareInput(request, token);
-        yield return input.Measurement ?? throw new InvalidDataException(
+        var input = PrepareInput(request, token, out var plan);
+        var client = this;
+        if (plan is not null && _summary is { } alternate)
+        {
+            client = alternate;
+            var text = request with { Continuation = null, Attachments = [] };
+            input = new ResponsesInput(alternate, text, alternate._model, alternate._maxInputTokens,
+                alternate._maxOutputTokens, alternate._apiKey, token, plan: plan);
+            if (input.Measurement is null)
+            {
+                input = new ResponsesInput(alternate, text, alternate._model, alternate._maxInputTokens,
+                    alternate._maxOutputTokens, alternate._apiKey, token, reduced: true, plan: plan);
+            }
+        }
+        await foreach (var item in client.StreamPreparedAsync(request, input, token))
+            yield return item;
+    }
+
+    private async IAsyncEnumerable<ModelEvent> StreamPreparedAsync(ModelRequest request, ResponsesInput input,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        yield return input.Measurement is { } measurement ? measurement with { ModelLabel = ModelLabel ?? _model } : throw new InvalidDataException(
             request.Context.Pins.IsEmpty
                 ? $"Estimated input exceeds {_maxInputTokens} tokens. Cannot fit required context and receipts. Shorten the request or tool output."
                 : $"固定消息与必要上下文超出 {_maxInputTokens} token 输入预算，请取消部分固定或缩短问题。");

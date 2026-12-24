@@ -7,6 +7,11 @@ namespace Formlight.Agent.Web.Hosting;
 
 internal static class WorkspaceFiles
 {
+    internal static Task<CommandPreview> CommandAsync(Checkout checkout, Formlight.Agent.Models.ProviderCatalog providers, string invocation, CancellationToken token)
+    {
+        return InSessionAsync(checkout, session => CommandTemplates.PreviewAsync(providers, session, invocation, token), token);
+    }
+
     internal static Task<FileMatches> DiscoverAsync(Checkout checkout, string name, CancellationToken token)
     {
         return InSessionAsync(checkout, async session =>

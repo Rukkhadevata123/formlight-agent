@@ -94,6 +94,15 @@ public sealed class AskCommand(HttpClient modelHttp)
             var previous = input.Conversation is { } id ? home.Store.Recent(id).FirstOrDefault() : null;
             if (input.Service is null && previous?.Target.DirectoryId is not null)
                 input = input with { Project = previous.Target.ProjectId };
+            if (input.PreviewCommand)
+            {
+                await using var previewHost = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
+                await using var previewSession = await previewHost.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
+                var preview = await CommandTemplates.PreviewAsync(providers, previewSession, input.Question, token);
+                error.WriteLine($"Command source: {preview.Source} (preview only)");
+                output.WriteLine(preview.Text);
+                return 0;
+            }
             var settings = providers.SelectProvider(input.Provider, previous?.Model, input.Model, input.Preset)
                 ?? throw new InvalidDataException("Unknown provider. Configure one in the Web app or select a valid --provider ID.");
             if (SideQuestion.Parse(input.Question) is { } aside)
@@ -103,6 +112,7 @@ public sealed class AskCommand(HttpClient modelHttp)
                 {
                     throw new InvalidDataException("请使用 ask 单独发送 /btw，不附带文件、引用、录制或执行选项。");
                 }
+                providers.VerifyHistoryTransfer(previous?.Model, settings, input.AllowHistoryTransfer);
                 var watch = Stopwatch.GetTimestamp();
                 var result = await SideQuestion.AskAsync(providers, modelHttp, settings, aside,
                     previous is null ? [] : home.Store.AsideHistory(previous.ConversationId, home.Store.Recent(previous.ConversationId)), input.Effort, token);
@@ -112,7 +122,13 @@ public sealed class AskCommand(HttpClient modelHttp)
             }
             await using var host = await OpenHostAsync(input, home, providers.ProtectedPaths(), token);
             await using var session = await host.OpenAsync(input.Project, input.Workspace, cancellationToken: token);
-            var provider = await providers.ConnectAsync(settings, modelHttp, input.Editing, token, input.Effort);
+            var role = input.Review is not null || !input.Editing && !input.Planning && previous?.Review is not null &&
+                ConversationContext.IsContinuation(input.Question) ? "review" : input.Planning ? "plan" : "ordinary";
+            var routes = providers.ResolveRoutes(role, settings, input.Effort, input.Provider is not null || input.Model is not null || input.Preset is not null);
+            var resolved = routes.Primary;
+            providers.VerifyHistoryTransfer(previous?.Model, resolved.Choice, input.AllowHistoryTransfer);
+            settings = resolved.Choice;
+            var provider = await providers.ConnectRoleAsync(routes, modelHttp, input.Editing, input.AllowHistoryTransfer, token);
             var images = new List<PngInput>();
             foreach (var path in input.Images)
             {
@@ -128,15 +144,20 @@ public sealed class AskCommand(HttpClient modelHttp)
                 WebProvider = input.WebProvider,
                 Review = input.Review,
                 References = [.. input.Files.Select(SourceReference.Parse)],
+                RulePaths = [.. input.RulePaths],
+                Skills = [.. input.Skills],
                 Quotes = [.. input.Quotes.Select(q => ConversationCommands.Quote(home.Store, q))],
                 Images = [.. images]
             };
             var request = new TurnRequest(input.Question, input.Editing, settings, input.Conversation,
-                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, input.Effort, Record: input.Record, Inputs: inputs)
+                previous?.TurnId, input.Reviewed, input.ConfirmWorkspace, resolved.Effort, Record: input.Record, Inputs: inputs)
             {
                 PreviousReview = previous?.Review?.Target,
                 Planning = input.Planning,
-                PlanApproval = input.PlanApproval
+                PlanApproval = input.PlanApproval,
+                ModelSource = resolved.Source,
+                EffortSource = resolved.EffortSource,
+                SummaryRole = routes.Summary
             };
             using var run = await AgentRun.CreateAsync(home, providers, session, request, provider, token, webHttp: modelHttp);
             if (input.WebProvider is { } web)
@@ -347,7 +368,7 @@ public sealed class AskCommand(HttpClient modelHttp)
         foreach (var (index, request) in (turn.Diagnostics?.Requests ?? []).Index())
         {
             if (turn.Diagnostics?.Retry is { } wait && wait.AfterRequest == index + 1)
-                error.WriteLine($"  Request {index + 1}: HTTP 429, waited {wait.WaitedMs} ms. Retry started: {turn.RequestNumber > wait.AfterRequest}.");
+                error.WriteLine($"  Request {index + 1}: {(wait.Kind == "before-send" ? "before send" : "HTTP 429")}, waited {wait.WaitedMs} ms. Retry started: {turn.RequestNumber > wait.AfterRequest}.");
             if (request.Interrupted is { } interrupted)
                 error.WriteLine($"  Request {index + 1} stopped in {interrupted.Phase} after {interrupted.ElapsedMs} ms.");
             if (request.Input is not { } input)

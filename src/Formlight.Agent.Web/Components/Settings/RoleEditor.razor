@@ -1,0 +1,59 @@
+@inject AgentDesk Desk
+
+<section class="role-settings">
+    <h3>模型角色</h3>
+    <p>角色可选择提供方、模型、预设和思考档位。摘要仅发送文本历史及证据，跨提供方需本轮确认。</p>
+    @foreach (var role in ProviderCatalog.RoleNames)
+    {
+        var saved = Desk.Providers.Role(role);
+        var selected = Choices.SingleOrDefault(p => saved is not null && p.Id == saved.Provider && p.Model == saved.Model && p.Preset == saved.Preset);
+        <div @key="role" class="role-row">
+            <label>@role
+                <select value="@(selected?.Label ?? "")" @onchange="e => Change(role, saved, e.Value?.ToString())">
+                    <option value="">继承当前模型</option>
+                    @foreach (var choice in Choices)
+                    {
+                        <option value="@choice.Label">@choice.DisplayName · @choice.Id</option>
+                    }
+                </select>
+            </label>
+            @if (selected is { } model)
+            {
+                <label>思考等级
+                    <select value="@(saved?.Effort ?? "")" @onchange="e => Effort(role, saved!, e.Value?.ToString())">
+                        <option value="">继承预设</option>
+                        <option value="omit">省略</option>
+                        @foreach (var level in model.Efforts.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            <option value="@level">@level</option>
+                        }
+                    </select>
+                </label>
+            }
+            else if (saved is not null) { <small>配置失效，请重新选择。</small> }
+        </div>
+    }
+    @if (_error is not null) { <p role="alert">@_error</p> }
+</section>
+
+@code {
+    private string? _error;
+    private ProviderChoice[] Choices => Desk.Providers.Choices().Where(c => c.Problem is null).ToArray();
+
+    private void Change(string role, RoleModel? expected, string? label)
+    {
+        var choice = Choices.SingleOrDefault(c => c.Label == label);
+        Save(role, expected, choice is null ? null : new(choice.Id, choice.Model, choice.Preset));
+    }
+
+    private void Effort(string role, RoleModel expected, string? effort)
+    {
+        Save(role, expected, expected with { Effort = string.IsNullOrEmpty(effort) ? null : effort });
+    }
+
+    private void Save(string role, RoleModel? expected, RoleModel? value)
+    {
+        try { Desk.Providers.SetRole(role, expected, value); _error = null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { _error = e.Message; }
+    }
+}

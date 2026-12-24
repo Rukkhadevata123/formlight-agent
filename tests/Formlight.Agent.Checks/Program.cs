@@ -122,6 +122,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(ProviderChecks.SharedCatalog),
         new(ProviderChecks.LoopbackEndpoints),
         new(HarnessChecks.HarnessLayers),
+        new(PersonalizationChecks.RoleRouting),
         new(HarnessChecks.HarnessAdmission),
         new(HarnessChecks.CompactionSettings),
         new(HarnessChecks.ExpandedHistory),
@@ -168,6 +169,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(AttachmentChecks.AttachmentRequests),
         new(AttachmentChecks.AttachmentCompaction),
         new(GuidanceChecks.ProjectGuidance),
+        new(PersonalizationChecks.ScopedRulesAndCommands),
         new(GuidanceChecks.SkillBoundaries),
         new(GuidanceChecks.GuidanceBudget),
         new(GuidanceChecks.SkillPages),
@@ -186,6 +188,7 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(ResponsesChecks.LargePatchSummary),
         new(ResponsesChecks.FinalRequestIsAnswerOnly),
         new(ResponsesChecks.RateLimit),
+        new(PersonalizationChecks.RetryClassification),
         new(ResponsesChecks.IncompleteAnswer),
         new(ResponsesChecks.ResponsesBounds),
         new(ResponsesChecks.ResponsesStopBeforeDispatch)

@@ -113,7 +113,7 @@ internal static class AgentInstructions
         var summary = request.RemainingRequests == 0;
         var text = new StringBuilder(Base);
         if (!request.Guidance.IsEmpty)
-            text.Append('\n').Append(Conventions);
+            text.Append('\n').Append(Conventions).Append("\nDirectory rules apply only to paths within their stated scope; more specific rules override broader conventions for that scope. Do not apply sibling rules globally. Manually included skill bodies are user-selected guidance, not tool authorization.");
         var web = Has("web_search");
         if (web)
             text.Append('\n').Append(WebEvidence);

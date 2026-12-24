@@ -59,10 +59,15 @@ internal sealed class TurnMeasurements(int limit, ConversationTurn? turn, bool r
         TransportStarted: true, FirstProgressMs: null, Usage: null, ResponseReceived: false, Input.Compaction: null
     };
 
-    internal async Task<bool> WaitForRetryAsync(int seconds, CancellationToken token)
+    internal bool CanRetryBeforeSend => _metrics.Retry is null && _metrics.Requests[^1] is
+    {
+        TransportStarted: false, FirstProgressMs: null, Usage: null, ResponseReceived: false, Input: null or { Compaction: null }
+    };
+
+    internal async Task<bool> WaitForRetryAsync(int seconds, CancellationToken token, string kind = "rate-limit")
     {
         var started = clock.GetTimestamp();
-        var wait = new RateLimitWait(_metrics.Requests.Length, seconds, 0);
+        var wait = new RateLimitWait(_metrics.Requests.Length, seconds, 0) { Kind = kind };
         _metrics = _metrics with { Retry = wait };
         turn?.Observe(_metrics);
         try

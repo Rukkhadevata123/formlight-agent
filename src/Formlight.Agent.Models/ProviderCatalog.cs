@@ -74,7 +74,8 @@ public sealed partial class ProviderCatalog
     private sealed record Settings(string? DefaultProvider, Dictionary<string, Profile> Providers,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SkillsDirectory = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HarnessOverrides? Harness = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, ProjectHarness>? ProjectHarness = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, ProjectHarness>? ProjectHarness = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, RoleModel>? Roles = null);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -116,6 +117,11 @@ public sealed partial class ProviderCatalog
         _settings = _source is null ? new(null, []) :
             JsonSerializer.Deserialize<Settings>(_source, Json) ?? throw new InvalidDataException("Invalid provider settings.");
         ValidateHarness(_settings);
+        if (_settings.Roles?.Any(pair => !RoleNames.Contains(pair.Key) || pair.Value is null ||
+            string.IsNullOrWhiteSpace(pair.Value.Provider) || string.IsNullOrWhiteSpace(pair.Value.Model)) == true)
+        {
+            throw new InvalidDataException("Invalid model roles.");
+        }
         SkillsDirectory = Path.GetFullPath(_settings.SkillsDirectory ?? "skills", _directory);
         if (OperatingSystem.IsWindows() && SkillsDirectory.StartsWith(@"\\", StringComparison.Ordinal))
             throw new InvalidDataException("请使用本机技能目录。");
@@ -324,7 +330,8 @@ public sealed partial class ProviderCatalog
 
     /// <summary>Read a fresh credential at admission. Never switch providers on failure.</summary>
     public async Task<(ResponsesModelClient Model, OutputRedactor Redact, int MaxRequests)> ConnectAsync(
-        ProviderChoice selected, HttpClient http, bool editing, CancellationToken token, string? effort = null)
+        ProviderChoice selected, HttpClient http, bool editing, CancellationToken token, string? effort = null,
+        bool summaryOnly = false)
     {
         var id = selected.Id;
         Profile profile;
@@ -335,7 +342,7 @@ public sealed partial class ProviderCatalog
         }
         if (selected.Problem is { } problem)
             throw new InvalidDataException(problem);
-        if (selected.Capabilities.Tools == false ||
+        if (!summaryOnly && selected.Capabilities.Tools == false ||
             selected.Capabilities.InputModalities?.Split(',').Contains("text") == false)
         {
             throw new InvalidDataException("此模型缺少文本输入或工具调用能力，请选择其他模型。");
@@ -343,7 +350,10 @@ public sealed partial class ProviderCatalog
         var resolved = selected.ResolveEffort(effort);
         var key = await _credentials.ReadAsync(id, profile.Endpoint, profile.ApiKeyFile, profile.ProtectedKey, token);
         var client = new ResponsesModelClient(http, profile.Endpoint, key, selected.Model,
-            selected.MaxOutputTokens, resolved, selected.MaxInputTokens, selected.Capabilities, selected.Settings.Rates);
+            selected.MaxOutputTokens, resolved, selected.MaxInputTokens, selected.Capabilities, selected.Settings.Rates)
+        {
+            ModelLabel = selected.Label
+        };
         return (client, new OutputRedactor(key), selected.RequestLimit(editing));
     }
 

@@ -649,6 +649,12 @@ textarea:focus { outline: none; }
 .question-answer button, .human-question .cancel-question { border: 1px solid var(--line); padding: 4px 8px; margin: 2px 0; }
 .job-opt-in { display: flex; align-items: center; gap: 5px; padding: 4px 0; }
 .notice-toggle[aria-pressed=true] { color: var(--accent); }
+.personalization { font-size: 12px; padding: 4px 8px; }
+.personalization label, .personalization small { display: block; margin: 4px 0; }
+.personalization input:not([type=checkbox]) { width: 100%; }
+.command-preview pre { white-space: pre-wrap; max-height: 25dvh; overflow: auto; }
+.role-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.role-row select { max-width: 100%; }
 .recovery-panel { width: min(760px, 100%); }
 .recovery-diff { max-height: 55dvh; overflow: auto; white-space: pre; font-size: 12px; border: 1px solid var(--line); padding: 10px; }
 .review-recovery, .confirm-recovery { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--line); }

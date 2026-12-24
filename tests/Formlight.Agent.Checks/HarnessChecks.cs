@@ -150,7 +150,9 @@ internal static class HarnessChecks
             TextWriter.Null, trace, token);
         var cliTurn = options.Home.Store.Latest().Single(t => t.ConversationId != id);
         Expect(code == 0 && trace.ToString().Contains("repeatLimit=4 (project)", StringComparison.Ordinal) &&
-            cliTurn.Settings.SequenceEqual(second.Settings), "CLI and Web disagreed about the same directory.");
+            cliTurn.Settings.Where(s => s.Name != "model").SequenceEqual(second.Settings.Where(s => s.Name != "model")) &&
+            cliTurn.Settings.Single(s => s.Name == "model").Source == "default" &&
+            second.Settings.Single(s => s.Name == "model").Source == "turn", "CLI and Web disagreed about the same directory.");
     }
 
     internal static async Task CompactionSettings()

@@ -70,21 +70,77 @@ public static class ModelConnectivityProbe
         var (directory, stopError) = await CheckDirectoryAsync(http, endpoint, key, selected.Model, deadline.Token);
         if (stopError is not null)
         {
-            return new(
-                selected.Id,
-                endpoint.AbsoluteUri,
-                selected.Model,
-                0,
-                MaxModelRequests,
-                directory,
+            return CreateReport(selected, endpoint, 0, directory,
                 new("首个有效事件", ProbeCheckState.Unconfirmed, "未确认（目录请求已被拒绝或重定向，已停止继续探测）"),
                 new("函数调用", ProbeCheckState.Unconfirmed, "未确认"),
                 new("续接成功", ProbeCheckState.Unconfirmed, "未确认"),
-                null,
-                stopError,
-                stopError);
+                null, stopError, stopError);
         }
 
+        var client = CreateClient(http, endpoint, key);
+        var maxOutput = Math.Min(selected.MaxOutputTokens, 256);
+        var firstOptions = CreateFirstRequest(selected.Model, maxOutput, effort);
+        var first = await StreamOnceAsync(client, firstOptions, selected.Settings.Rates, token, deadline.Token);
+        if (first.Error is not null)
+        {
+            var firstStage = first.SawEvent
+                ? new ProbeStage("首个有效事件", ProbeCheckState.Confirmed, "已收到首个事件，但响应未完整结束")
+                : new ProbeStage("首个有效事件", ProbeCheckState.Failed, first.Error);
+            return CreateReport(selected, endpoint, 1, directory, firstStage,
+                new("函数调用", ProbeCheckState.Unconfirmed, "未确认（首次请求未完成）"),
+                new("续接成功", ProbeCheckState.Unconfirmed, "未确认"),
+                first.Usage, first.Error, first.Error);
+        }
+
+        var firstConfirmed = new ProbeStage("首个有效事件", ProbeCheckState.Confirmed, "已确认（收到完整流式响应）");
+        var calls = first.Completed!.OutputItems.OfType<FunctionCallResponseItem>().ToArray();
+        if (calls.Length == 0)
+        {
+            return CreateReport(selected, endpoint, 1, directory, firstConfirmed,
+                new("函数调用", ProbeCheckState.Unconfirmed, "未确认（模型直接返回文本，未触发模拟函数调用）"),
+                new("续接成功", ProbeCheckState.Unconfirmed, "未确认（未触发函数调用，未执行结果回传）"),
+                first.Usage, "已确认流式响应可用；函数调用与结果续接未确认。");
+        }
+
+        var validation = ValidateFunctionCalls(calls, redactor);
+        if (validation.Error is not null)
+        {
+            return CreateReport(selected, endpoint, 1, directory, firstConfirmed,
+                new("函数调用", ProbeCheckState.Failed, validation.Error),
+                new("续接成功", ProbeCheckState.Unconfirmed, validation.ContinuationDetail!),
+                first.Usage, validation.Error, validation.Error);
+        }
+
+        var callConfirmed = new ProbeStage("函数调用", ProbeCheckState.Confirmed,
+            $"已确认（收到 {ProbeToolName} 调用，call_id={redactor.Text(calls[0].CallId)}）");
+        var secondOptions = CreateContinuation(selected.Model, maxOutput, effort, first.Completed, validation.Outputs!);
+        var second = await StreamOnceAsync(client, secondOptions, selected.Settings.Rates, token, deadline.Token);
+        var totalUsage = CombineUsage(first.Usage, second.Usage, selected.Settings.Rates);
+        var continuationError = second.Error ??
+            (second.Completed!.OutputItems.OfType<FunctionCallResponseItem>().Any()
+                ? "续接请求禁用工具后，模型仍返回了函数调用。"
+                : null);
+        if (continuationError is not null)
+        {
+            return CreateReport(selected, endpoint, 2, directory, firstConfirmed, callConfirmed,
+                new("续接成功", ProbeCheckState.Failed, continuationError),
+                totalUsage, continuationError, continuationError);
+        }
+
+        var continuationConfirmed = new ProbeStage("续接成功", ProbeCheckState.Confirmed,
+            "已确认（已回传调用 ID 与模拟结果并收到续接回复）");
+        var summary = directory.State == ProbeCheckState.Confirmed
+            ? "连通性测试通过：目录、流式事件、函数调用与结果续接均已确认。"
+            : "连通性测试通过：流式事件、函数调用与结果续接均已确认（目录未确认）。";
+        return CreateReport(selected, endpoint, 2, directory, firstConfirmed, callConfirmed,
+            continuationConfirmed, totalUsage, summary);
+    }
+
+    private sealed record CallValidation(
+        List<(string CallId, string Output)>? Outputs, string? Error, string? ContinuationDetail);
+
+    private static ResponsesClient CreateClient(HttpClient http, Uri endpoint, string key)
+    {
         var clientOptions = new ResponsesClientOptions
         {
             Endpoint = endpoint,
@@ -93,174 +149,54 @@ public static class ModelConnectivityProbe
             RetryPolicy = new ClientRetryPolicy(0)
         };
         clientOptions.AddPolicy(ModelEndpoint.RejectRedirects, PipelinePosition.PerCall);
-        var client = new ResponsesClient(new ApiKeyCredential(key), clientOptions);
-        var maxOutput = Math.Min(selected.MaxOutputTokens, 256);
-        var firstOptions = CreateOptions(selected.Model, maxOutput, effort, includeTool: true);
-        firstOptions.InputItems.Add(ResponseItem.CreateUserMessageItem(ProbePrompt));
+        return new(new ApiKeyCredential(key), clientOptions);
+    }
 
-        var first = await StreamOnceAsync(client, firstOptions, selected.Settings.Rates, token, deadline.Token);
-        if (first.Error is not null)
-        {
-            var firstStage = first.SawEvent
-                ? new ProbeStage("首个有效事件", ProbeCheckState.Confirmed, "已收到首个事件，但响应未完整结束")
-                : new ProbeStage("首个有效事件", ProbeCheckState.Failed, first.Error);
-            return new(
-                selected.Id,
-                endpoint.AbsoluteUri,
-                selected.Model,
-                1,
-                MaxModelRequests,
-                directory,
-                firstStage,
-                new("函数调用", ProbeCheckState.Unconfirmed, "未确认（首次请求未完成）"),
-                new("续接成功", ProbeCheckState.Unconfirmed, "未确认"),
-                first.Usage,
-                first.Error,
-                first.Error);
-        }
+    private static CreateResponseOptions CreateFirstRequest(string model, int maxOutput, string? effort)
+    {
+        var options = CreateOptions(model, maxOutput, effort, includeTool: true);
+        options.InputItems.Add(ResponseItem.CreateUserMessageItem(ProbePrompt));
+        return options;
+    }
 
-        var firstConfirmed = new ProbeStage("首个有效事件", ProbeCheckState.Confirmed, "已确认（收到完整流式响应）");
-        var calls = first.Completed!.OutputItems.OfType<FunctionCallResponseItem>().ToArray();
-        if (calls.Length == 0)
-        {
-            return new(
-                selected.Id,
-                endpoint.AbsoluteUri,
-                selected.Model,
-                1,
-                MaxModelRequests,
-                directory,
-                firstConfirmed,
-                new("函数调用", ProbeCheckState.Unconfirmed, "未确认（模型直接返回文本，未触发模拟函数调用）"),
-                new("续接成功", ProbeCheckState.Unconfirmed, "未确认（未触发函数调用，未执行结果回传）"),
-                first.Usage,
-                "已确认流式响应可用；函数调用与结果续接未确认。");
-        }
+    private static CreateResponseOptions CreateContinuation(string model, int maxOutput, string? effort,
+        ResponseResult completed, List<(string CallId, string Output)> outputs)
+    {
+        var options = CreateOptions(model, maxOutput, effort, includeTool: false);
+        options.InputItems.Add(ResponseItem.CreateUserMessageItem(ProbePrompt));
+        foreach (var item in completed.OutputItems)
+            options.InputItems.Add(item);
+        foreach (var (callId, output) in outputs)
+            options.InputItems.Add(ResponseItem.CreateFunctionCallOutputItem(callId, output));
+        return options;
+    }
 
+    private static CallValidation ValidateFunctionCalls(FunctionCallResponseItem[] calls, OutputRedactor redactor)
+    {
         var outputs = new List<(string CallId, string Output)>(calls.Length);
         foreach (var call in calls)
         {
             if (string.IsNullOrWhiteSpace(call.CallId))
-            {
-                const string message = "模型返回的函数调用缺少 call_id。";
-                return new(
-                    selected.Id,
-                    endpoint.AbsoluteUri,
-                    selected.Model,
-                    1,
-                    MaxModelRequests,
-                    directory,
-                    firstConfirmed,
-                    new("函数调用", ProbeCheckState.Failed, message),
-                    new("续接成功", ProbeCheckState.Unconfirmed, "未确认（调用标识无效，未发送续接请求）"),
-                    first.Usage,
-                    message,
-                    message);
-            }
+                return new(null, "模型返回的函数调用缺少 call_id。", "未确认（调用标识无效，未发送续接请求）");
             if (call.FunctionName != ProbeToolName)
             {
                 var safeName = redactor.Text(call.FunctionName);
-                var message = $"模型调用了非探测函数：{safeName}。";
-                return new(
-                    selected.Id,
-                    endpoint.AbsoluteUri,
-                    selected.Model,
-                    1,
-                    MaxModelRequests,
-                    directory,
-                    firstConfirmed,
-                    new("函数调用", ProbeCheckState.Failed, message),
-                    new("续接成功", ProbeCheckState.Unconfirmed, "未确认（未执行未声明函数）"),
-                    first.Usage,
-                    message,
-                    message);
+                return new(null, $"模型调用了非探测函数：{safeName}。", "未确认（未执行未声明函数）");
             }
             if (!TryEchoArguments(call.FunctionArguments?.ToString(), out var echoToken))
-            {
-                const string message = "模拟函数参数不是有效的 JSON 对象。";
-                return new(
-                    selected.Id,
-                    endpoint.AbsoluteUri,
-                    selected.Model,
-                    1,
-                    MaxModelRequests,
-                    directory,
-                    firstConfirmed,
-                    new("函数调用", ProbeCheckState.Failed, message),
-                    new("续接成功", ProbeCheckState.Unconfirmed, "未确认（参数无效，未发送续接请求）"),
-                    first.Usage,
-                    message,
-                    message);
-            }
-            var payload = JsonSerializer.Serialize(new { ok = true, echo = echoToken });
-            outputs.Add((call.CallId, payload));
+                return new(null, "模拟函数参数不是有效的 JSON 对象。", "未确认（参数无效，未发送续接请求）");
+            outputs.Add((call.CallId, JsonSerializer.Serialize(new { ok = true, echo = echoToken })));
         }
+        return new(outputs, null, null);
+    }
 
-        var safeCallId = redactor.Text(calls[0].CallId);
-        var callConfirmed = new ProbeStage("函数调用", ProbeCheckState.Confirmed,
-            $"已确认（收到 {ProbeToolName} 调用，call_id={safeCallId}）");
-
-        var secondOptions = CreateOptions(selected.Model, maxOutput, effort, includeTool: false);
-        secondOptions.InputItems.Add(ResponseItem.CreateUserMessageItem(ProbePrompt));
-        foreach (var item in first.Completed.OutputItems)
-            secondOptions.InputItems.Add(item);
-        foreach (var (callId, output) in outputs)
-            secondOptions.InputItems.Add(ResponseItem.CreateFunctionCallOutputItem(callId, output));
-
-        var second = await StreamOnceAsync(client, secondOptions, selected.Settings.Rates, token, deadline.Token);
-        var totalUsage = CombineUsage(first.Usage, second.Usage, selected.Settings.Rates);
-        if (second.Error is not null)
-        {
-            return new(
-                selected.Id,
-                endpoint.AbsoluteUri,
-                selected.Model,
-                2,
-                MaxModelRequests,
-                directory,
-                firstConfirmed,
-                callConfirmed,
-                new("续接成功", ProbeCheckState.Failed, second.Error),
-                totalUsage,
-                second.Error,
-                second.Error);
-        }
-
-        if (second.Completed!.OutputItems.OfType<FunctionCallResponseItem>().Any())
-        {
-            const string message = "续接请求禁用工具后，模型仍返回了函数调用。";
-            return new(
-                selected.Id,
-                endpoint.AbsoluteUri,
-                selected.Model,
-                2,
-                MaxModelRequests,
-                directory,
-                firstConfirmed,
-                callConfirmed,
-                new("续接成功", ProbeCheckState.Failed, message),
-                totalUsage,
-                message,
-                message);
-        }
-
-        var continuationConfirmed = new ProbeStage("续接成功", ProbeCheckState.Confirmed,
-            "已确认（已回传调用 ID 与模拟结果并收到续接回复）");
-        var summary = directory.State == ProbeCheckState.Confirmed
-            ? "连通性测试通过：目录、流式事件、函数调用与结果续接均已确认。"
-            : "连通性测试通过：流式事件、函数调用与结果续接均已确认（目录未确认）。";
-        return new(
-            selected.Id,
-            endpoint.AbsoluteUri,
-            selected.Model,
-            2,
-            MaxModelRequests,
-            directory,
-            firstConfirmed,
-            callConfirmed,
-            continuationConfirmed,
-            totalUsage,
-            summary);
+    private static ConnectivityReport CreateReport(
+        ProviderChoice selected, Uri endpoint, int modelRequests, ProbeStage directory,
+        ProbeStage firstEvent, ProbeStage functionCall, ProbeStage continuation,
+        TokenUsage? usage, string summary, string? error = null)
+    {
+        return new(selected.Id, endpoint.AbsoluteUri, selected.Model, modelRequests, MaxModelRequests,
+            directory, firstEvent, functionCall, continuation, usage, summary, error);
     }
 
     private static CreateResponseOptions CreateOptions(string model, int maxOutput, string? effort, bool includeTool)

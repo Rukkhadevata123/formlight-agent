@@ -30,7 +30,7 @@
                     }
                     @if (group.DurationMs is { } ms)
                     {
-                        <small class="tool-time">@TurnDetails.Time(ms)</small>
+                        <small class="tool-time" title="@group.DurationTooltip">@TurnDetails.Time(ms)</small>
                     }
                     <Icon Name="down" />
                 </summary>

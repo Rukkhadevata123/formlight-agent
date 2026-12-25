@@ -1,11 +1,13 @@
-﻿# Exercise source browsing, real tool receipts, full per-turn diff and two-tab recovery.
+# Exercise source browsing, real tool receipts, full per-turn diff and two-tab recovery.
 $null = Invoke-BrowserCommand $a Page.bringToFront
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
 $null = Invoke-BrowserCommand $b Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
 $folder = [IO.Directory]::CreateDirectory((Join-Path $root 'workbench'))
 $target = Join-Path $folder.FullName 'target.txt'
+$linesFile = Join-Path $folder.FullName 'lines.txt'
 $longName = 'very-long-component-filename-for-ellipsis-truncation-check-example.cs'
 [IO.File]::WriteAllText($target,"before`n")
+[IO.File]::WriteAllText($linesFile, ((1..20 | ForEach-Object { "line-$_" }) -join "`r`n") + "`r`n")
 [IO.File]::WriteAllText((Join-Path $folder.FullName $longName), "public class LongFileNameSample {}`n")
 $null = Invoke-Page $a "document.querySelector('.new').click()"
 Wait-PageState $a "!!document.querySelector('.welcome textarea')"
@@ -38,12 +40,22 @@ Wait-PageState $a "!document.querySelector('.source-lines') && !!document.queryS
 $null = Invoke-Page $a "document.querySelector('.source-parent').click()"
 Wait-PageState $a "!!document.querySelector('.source-folder[data-path=workbench]')"
 $null = Invoke-BrowserCommand $a Emulation.setDeviceMetricsOverride @{width=1440;height=960;deviceScaleFactor=1;mobile=$false}
+# Line-range attach from context-padded docked preview must cite exact lines and survive send-time verification.
+$null = Invoke-Page $a @'
+const sq = document.querySelector('.source-path');
+sq.value = 'workbench/lines.txt:10-11';
+sq.dispatchEvent(new Event('input', {bubbles: true}));
+'@
+$null = Invoke-Page $a "document.querySelector('.preview-path').click()"
+Wait-PageState $a "document.querySelectorAll('.source-lines .cited').length===2 && document.querySelector('.source-lines .cited').dataset.line==='10' && document.querySelectorAll('.source-lines > span').length===10"
+$null = Invoke-Page $a "document.querySelector('.source-attach').click()"
+Wait-PageState $a "document.querySelector('.attachments')?.textContent.includes('workbench/lines.txt:10-11') && !document.querySelector('.attachments')?.textContent.includes('6-15')"
 $null = Invoke-Page $a "document.querySelector('.source-panel header button').click()"
 Wait-PageState $a "!document.querySelector('.source-panel')"
 $null = Invoke-Page $a "document.querySelector('.modes button:last-child').click()"
 Wait-PageState $a "document.querySelector('.modes button:last-child').ariaPressed==='true'"
 Send-Prompt $a 'workbench-browser'
-Wait-PageState $a "!!document.querySelector('.facts') && !!document.querySelector('[data-call=diagnostic] .locate-diagnostics') && !!document.querySelector('.review-recovery')"
+Wait-PageState $a "!!document.querySelector('.facts') && document.querySelector('.sent-attachments')?.textContent.includes('workbench/lines.txt:10-11') && !!document.querySelector('[data-call=diagnostic] .locate-diagnostics') && !!document.querySelector('.review-recovery')"
 $null = Invoke-Page $a "document.querySelector('[data-call=diagnostic]').open=true;document.querySelector('.locate-diagnostics').click()"
 Wait-PageState $a "document.querySelector('.diagnostic-source')?.innerText.includes('workbench/target.txt:1:2')"
 $null = Invoke-Page $a "document.querySelector('.diagnostic-source').click()"

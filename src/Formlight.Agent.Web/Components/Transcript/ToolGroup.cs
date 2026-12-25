@@ -3,24 +3,49 @@ namespace Formlight.Agent.Web.Components.Transcript;
 // A group is a view over adjacent receipts. Never fold a failure or an in-flight call.
 internal readonly record struct ToolGroup(ArraySegment<ToolDisplay> Items)
 {
+    private const int MaxParallelReads = 4;
+
     internal ToolDisplay First => Items[0];
     internal bool PartialSearch => Items.Any(item => item.PartialSearch);
     internal bool ParallelReadWave => Items.Count > 1 && Items.All(IsParallelRead);
+
+    internal string DurationTooltip => ParallelReadWave
+        ? Items.Count <= MaxParallelReads ? "并行波次最长单项耗时" : $"按每波最多 {MaxParallelReads} 项并行估算的分波耗时"
+        : "组内各次调用累计耗时";
 
     internal long? DurationMs
     {
         get
         {
-            long? best = null;
-            long sum = 0;
-            foreach (var item in Items)
+            var any = false;
+            long total = 0;
+            if (!ParallelReadWave)
             {
-                if (item.Exchange.DurationMs is not { } ms)
-                    continue;
-                sum += ms;
-                best = best is { } current ? Math.Max(current, ms) : ms;
+                foreach (var item in Items)
+                {
+                    if (item.Exchange.DurationMs is not { } ms)
+                        continue;
+                    any = true;
+                    total += ms;
+                }
+                return any ? total : null;
             }
-            return best is null ? null : ParallelReadWave ? best : sum;
+            for (var start = 0; start < Items.Count; start += MaxParallelReads)
+            {
+                var end = Math.Min(Items.Count, start + MaxParallelReads);
+                long? waveMax = null;
+                for (var i = start; i < end; i++)
+                {
+                    if (Items[i].Exchange.DurationMs is { } ms)
+                        waveMax = waveMax is { } current ? Math.Max(current, ms) : ms;
+                }
+                if (waveMax is { } duration)
+                {
+                    any = true;
+                    total += duration;
+                }
+            }
+            return any ? total : null;
         }
     }
 

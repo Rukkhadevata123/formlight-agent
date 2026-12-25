@@ -70,6 +70,8 @@ public sealed record SourcePreview(WorkspaceBinding Target, SourceReference Loca
     /// <summary>Optional half-open character interval within the preview.</summary>
     public SourceSelection Select(int start = 0, int? end = null)
     {
+        if (start == 0 && end is null && HasContextPadding)
+            return NarrowToLocation().Select();
         var stop = end ?? Text.Length;
         if (File.Truncated && end is null)
             throw new InvalidDataException("预览未显示全文，请缩小行范围或选择一段文字。");
@@ -83,6 +85,37 @@ public sealed record SourcePreview(WorkspaceBinding Target, SourceReference Loca
         var range = first == last ? $"{first}" : $"{first}-{last}";
         var part = start != 0 || stop != Text.Length || File.Truncated ? $" · 片段 {stop - start} 字符" : "";
         return new(this, start, stop, $"{File.Path}:{range}{part}");
+    }
+
+    private bool HasContextPadding =>
+        Location.End is { } targetEnd && (File.StartLine < Location.Start || File.EndLine > targetEnd);
+
+    private SourcePreview NarrowToLocation()
+    {
+        if (Location.End is not { } targetEnd || !HasContextPadding)
+            return this;
+        var raw = File.Content;
+        var line = File.StartLine;
+        var sliceStart = -1;
+        var sliceEnd = raw.Length;
+        for (var offset = 0; offset < raw.Length;)
+        {
+            var newline = raw.IndexOf('\n', offset);
+            var next = newline < 0 ? raw.Length : newline + 1;
+            if (line == Location.Start)
+                sliceStart = offset;
+            if (line == targetEnd)
+            {
+                sliceEnd = next;
+                break;
+            }
+            line++;
+            offset = next;
+        }
+        if (sliceStart < 0)
+            throw new InvalidDataException("行号范围无效。");
+        var exact = File with { StartLine = Location.Start, EndLine = targetEnd, Content = raw[sliceStart..sliceEnd] };
+        return new(Target, Location, exact, LastWrite);
     }
 }
 

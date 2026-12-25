@@ -49,6 +49,34 @@ internal static class AttachmentChecks
         File.WriteAllText(Path.Combine(files.First, FileName), "alpha\r\n替换🌲\r\nomega\n");
         await RejectAsync(() => desk.StartAsync(submit));
         Expect(service.Requests.Count == 0 && desk.Threads().Length == 0, "A stale selection started a request.");
+
+        // Context-padded previews (docked source workbench) must attach only the requested lines and pass send-time verification.
+        var multiPath = Path.Combine(files.First, "lines.txt");
+        File.WriteAllText(multiPath, string.Join("\r\n", Enumerable.Range(1, 20).Select(n => $"line-{n:D2}")) + "\r\n");
+        var contextPreview = await WorkspaceFiles.ReadAsync(checkout, SourceReference.Parse("lines.txt:10-11"), token, showContext: true);
+        Expect(contextPreview.File.StartLine == 6 && contextPreview.File.EndLine == 15,
+            $"Expected ±4 context preview 6-15, got {contextPreview.File.StartLine}-{contextPreview.File.EndLine}.");
+        var rangeSelection = contextPreview.Select();
+        Expect(rangeSelection.Label == "lines.txt:10-11" &&
+            rangeSelection.Preview.Text[rangeSelection.Start..rangeSelection.End] == "line-10\nline-11\n",
+            $"Context-padded attach leaked context lines: {rangeSelection.Label}");
+        var rangeService = new ResponseFixture(Answer("Checked lines 10-11."));
+        await using var rangeDesk = Open(options, rangeService, token);
+        var rangeId = await rangeDesk.StartAsync(new("check range", "local", choice, false, null, null, false,
+            Inputs: new() { Files = [rangeSelection] }));
+        await FinishedAsync(rangeDesk, rangeId, token);
+        var sentText = rangeService.Requests.Single().GetProperty("input").EnumerateArray()
+            .Where(i => i.TryGetProperty("role", out var r) && r.ValueEquals("user"))
+            .SelectMany(i => i.GetProperty("content").EnumerateArray())
+            .Single(i => i.TryGetProperty("text", out var t) && t.GetString()!.Contains("lines.txt:10-11", StringComparison.Ordinal))
+            .GetProperty("text").GetString()!;
+        Expect(sentText.Contains("line-10\nline-11", StringComparison.Ordinal) &&
+            !sentText.Contains("line-09", StringComparison.Ordinal) &&
+            !sentText.Contains("line-12", StringComparison.Ordinal),
+            $"Sent attachment did not match exact requested lines: {sentText}");
+        File.WriteAllText(multiPath, string.Join("\r\n", Enumerable.Range(1, 20).Select(n => n == 10 ? "changed-10" : $"line-{n:D2}")) + "\r\n");
+        await RejectAsync(() => rangeDesk.StartAsync(new("stale range", "local", choice, false, null, null, false,
+            Inputs: new() { Files = [rangeSelection] })));
     }
 
     internal static async Task AttachmentAdmission(CancellationToken token)

@@ -198,7 +198,9 @@ else
                 <small>第 @preview.Location.Start–@(preview.Location.End ?? file.EndLine) 行 · 共 @file.TotalLines 行</small>
                 @if (!Picking && Attach.HasDelegate && !file.Truncated)
                 {
-                    <button type="button" class="source-attach" @onclick="AttachCurrentAsync">+ 引用到输入框</button>
+                    <button type="button" class="source-attach"
+                            title="@(preview.Location.End is { } end ? $"引用第 {preview.Location.Start}–{end} 行到输入框" : "引用当前文件到输入框")"
+                            @onclick="AttachCurrentAsync">+ 引用到输入框</button>
                 }
             </div>
             @if (Picking)

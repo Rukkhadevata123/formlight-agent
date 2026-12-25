@@ -119,7 +119,7 @@ pwsh -NoProfile -File ./eng/check-browser.ps1
 
 在 Windows x64 或 Linux x64 上使用 PowerShell 7.3+ 从仓库根目录运行 `pwsh -NoProfile -File eng/package.ps1`（再次打包用 `-OutputDirectory` 指定新目录；用 `-CheckDirectory` 仅验收已解压目录）。[打包脚本](../eng/package.ps1)核对 Web 与 CLI 同名文件、合并运行时并解压验证版本、离线回放、空配置登录和静态资源。
 
-发布时先确认该提交在两个平台 CI 均通过，再推送匹配 `Directory.Build.props` 版本号的标签（例如 `v0.2.0`），标签工作流会重新验证并发布两份自包含包与 `SHA256SUMS`。
+发布时先确认该提交在两个平台 [CI](../.github/workflows/ci.yml) 均通过，再推送匹配 `Directory.Build.props` 版本号的标签（例如 `v0.2.3`）；[发布工作流](../.github/workflows/release.yml)会核对版本号并直接复用该提交已通过 CI 产出的两份自包含包与 `SHA256SUMS` 发布，无需重复跑构建和测试。
 
 ## 何时需要真实模型
 

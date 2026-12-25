@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -89,27 +90,3 @@ jobs:
           archive: false
           overwrite: true
           if-no-files-found: error
-
-  release:
-    needs: check
-    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !github.event.deleted
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: formlight-agent-*
-          path: dist
-          merge-multiple: true
-          skip-decompress: true
-      - name: Publish verified archives
-        working-directory: dist
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          assets=(formlight-agent-win-x64-self-contained.zip formlight-agent-linux-x64-self-contained.tar.gz)
-          sha256sum "${assets[@]}" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Formlight Agent $GITHUB_REF_NAME" --generate-notes "${assets[@]}" SHA256SUMS

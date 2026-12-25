@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    name: Publish GitHub Release
+    if: '!github.event.deleted'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: Directory.Build.props
+          persist-credentials: false
+      - name: Verify version and locate verified CI run
+        id: ci
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's:.*<VersionPrefix>\([^<]*\)</VersionPrefix>.*:\1:p' Directory.Build.props | tr -d '\r')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match VersionPrefix $version in Directory.Build.props."
+            exit 1
+          fi
+          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=success&per_page=10" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" and (.event == "push" or .event == "workflow_dispatch"))][0].id // empty')
+          if [ -z "$run_id" ]; then
+            echo "::error::No successful ci.yml run found for commit ${GITHUB_SHA}. Wait for CI on main to pass before pushing tag ${GITHUB_REF_NAME}."
+            exit 1
+          fi
+          echo "Reusing verified artifacts from CI run ${run_id} for commit ${GITHUB_SHA}."
+          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: ${{ steps.ci.outputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: formlight-agent-*
+          path: dist
+          merge-multiple: true
+          skip-decompress: true
+      - name: Publish verified archives
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets=(formlight-agent-win-x64-self-contained.zip formlight-agent-linux-x64-self-contained.tar.gz)
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Formlight Agent $GITHUB_REF_NAME" --generate-notes "${assets[@]}" SHA256SUMS

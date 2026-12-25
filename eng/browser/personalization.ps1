@@ -13,9 +13,11 @@ Wait-PageState $a "!!document.querySelector('.welcome textarea')"
 Select-Workspace $a $root -Recent
 $null = Invoke-Page $a "document.querySelector('.manage').click()"
 Wait-PageState $a "document.querySelectorAll('.role-row').length===4"
-$null = Invoke-Page $a "const s=document.querySelector('.role-row[data-role=ordinary] select');s.selectedIndex=1;s.dispatchEvent(new Event('change',{bubbles:true}))"
+$null = Invoke-Page $a "document.querySelector('.role-row[data-role=ordinary] button.role-model').click()"
+Wait-PageState $a "!!document.querySelector('.role-row[data-role=ordinary] .choice-menu.role-model:popover-open')"
+$null = Invoke-Page $a "document.querySelector('.role-row[data-role=ordinary] .choice-menu.role-model:popover-open button:nth-of-type(2)').click()"
 # The effort selector only appears after the application reads back the saved role.
-Wait-PageState $a "document.querySelectorAll('.role-row[data-role=ordinary] select').length===2 && !document.querySelector('.role-settings [role=alert]')"
+Wait-PageState $a "!!document.querySelector('.role-row[data-role=ordinary] button.role-effort') && !document.querySelector('.role-settings [role=alert]')"
 Save-View $a 'role-settings'
 $null = Invoke-Page $a "document.querySelector('.shade').click()"
 Wait-PageState $a "!document.querySelector('.panel')"

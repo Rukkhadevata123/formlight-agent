@@ -41,6 +41,9 @@ Wait-PageState $b "location.href==='$mainUrl' && document.querySelectorAll('.tur
 foreach ($choice in 'PinAnswer','Exclude','Auto') {
     $null = Invoke-Page $a "document.querySelector('article:last-child button.history-choice').click()"
     Wait-PageState $a "!!document.querySelector('.history-choice:popover-open')"
+    if ($choice -eq 'PinAnswer') {
+        Wait-PageState $a "(() => { const items = Array.from(document.querySelectorAll('.history-choice:popover-open button')); return items.length === 5 && items.every((b, i) => { const r = b.getBoundingClientRect(); const c = b.querySelector('span')?.getBoundingClientRect(); return c && r.height >= c.height && c.top >= r.top - 1 && c.bottom <= r.bottom + 1 && (i === 0 || r.top >= items[i - 1].getBoundingClientRect().bottom - 1); }); })()"
+    }
     $null = Invoke-Page $a "document.querySelector('.history-choice:popover-open [data-value=$choice]').click()"
     foreach ($tab in $a,$b) {
         Wait-PageState $tab "document.querySelector('article:last-child button.history-choice')?.dataset.choice==='$choice'"

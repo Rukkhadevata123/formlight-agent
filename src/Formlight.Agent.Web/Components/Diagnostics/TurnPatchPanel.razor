@@ -11,7 +11,7 @@
                 <summary @onclick="() => Toggle(receipt.ChangeId)">@receipt.State · @patch.Changes.Length 个路径 · @receipt.ChangeId.ToString("N")[..8]</summary>
                 @if (_expanded.Contains(receipt.ChangeId))
                 {
-                    <PatchView Patch="patch" ShowDiff="true" />
+                    <PatchView Patch="patch" Turn="Details.Record.TurnId" ShowDiff="true" />
                 }
             </details>
         }

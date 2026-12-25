@@ -89,7 +89,7 @@ document.addEventListener('click', event => {
 function placeMenu(menu) {
     const anchor = menu.previousElementSibling.getBoundingClientRect();
     const isOptions = menu.classList.contains('options-popover');
-    const width = Math.min(innerWidth - 24, isOptions ? 344 : menu.classList.contains('model-picker') ? 314 : 246);
+    const width = Math.min(innerWidth - 24, isOptions ? 344 : menu.classList.contains('model-picker') || menu.classList.contains('role-model') ? 314 : 246);
     const above = anchor.top > innerHeight - anchor.bottom;
     const rawLeft = isOptions ? anchor.right - width : anchor.left;
     menu.style.width = width + 'px';

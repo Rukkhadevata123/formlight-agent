@@ -102,6 +102,7 @@ public partial class Home
             _browseSource = false;
             _citation = path;
             _inspect = false;
+            _inspected = null;
         }
         catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
         {

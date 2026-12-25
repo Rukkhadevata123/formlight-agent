@@ -10,27 +10,24 @@
         var saved = Desk.Providers.Role(role);
         var selected = choices.SingleOrDefault(p => saved is not null && p.Id == saved.Provider && p.Model == saved.Model && p.Preset == saved.Preset);
         <div @key="role" class="role-row" data-role="@role">
-            <label>@RoleLabel(role) · @role
-                <select value="@(selected?.Label ?? "")" @onchange="e => Change(role, saved, e.Value?.ToString())">
-                    <option value="">继承当前模型</option>
-                    @foreach (var choice in choices)
-                    {
-                        <option value="@choice.Label">@choice.DisplayName · @choice.Id</option>
-                    }
-                </select>
-            </label>
+            <div class="default-level">
+                <span>@RoleLabel(role) · @role</span>
+                <ChoiceMenu Css="role-model" Label="@($"{RoleLabel(role)}模型")"
+                            Selected="@(selected?.Label ?? "")"
+                            Caption="@(selected is { } current ? $"{current.DisplayName} · {current.Id}" : "继承当前模型")"
+                            Items="ModelOptions(choices)"
+                            Changed="value => Change(role, saved, value)" />
+            </div>
             @if (selected is { } model)
             {
-                <label>思考等级
-                    <select value="@(saved?.Effort ?? "")" @onchange="e => Effort(role, saved!, e.Value?.ToString())">
-                        <option value="">继承预设</option>
-                        <option value="omit">省略</option>
-                        @foreach (var level in model.Efforts.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                        {
-                            <option value="@level">@level</option>
-                        }
-                    </select>
-                </label>
+                <div class="default-level">
+                    <span>思考等级</span>
+                    <ChoiceMenu Css="role-effort" Label="@($"{RoleLabel(role)}思考等级")"
+                                Selected="@(saved?.Effort ?? "")"
+                                Caption="@EffortCaption(saved?.Effort)"
+                                Items="EffortOptions(model)"
+                                Changed="value => Effort(role, saved!, value)" />
+                </div>
             }
             else if (saved is not null) { <small>配置失效，请重新选择。</small> }
         </div>
@@ -42,6 +39,27 @@
 @code {
     private string? _error;
     private ProviderChoice[] Choices => Desk.Providers.Choices().Where(c => c.Problem is null).ToArray();
+
+    private static ChoiceMenu.Choice[] ModelOptions(ProviderChoice[] choices)
+    {
+        return [new("", "继承当前模型"), .. choices.Select(c => new ChoiceMenu.Choice(c.Label, c.DisplayName, c.Id))];
+    }
+
+    private static ChoiceMenu.Choice[] EffortOptions(ProviderChoice model)
+    {
+        return [new("", "继承预设"), new("omit", "省略"),
+            .. model.Efforts.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(level => new ChoiceMenu.Choice(level, level))];
+    }
+
+    private static string EffortCaption(string? effort)
+    {
+        return effort switch
+        {
+            null or "" => "继承预设",
+            "omit" => "省略",
+            _ => effort
+        };
+    }
 
     private static string RoleLabel(string role)
     {

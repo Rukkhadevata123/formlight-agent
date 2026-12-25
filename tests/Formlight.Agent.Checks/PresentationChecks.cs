@@ -161,6 +161,80 @@ internal static class PresentationChecks
             "Deleted thread admitted a stale page or cross-page read.");
     }
 
+    internal static Task ToolGroupTiming()
+    {
+        static ToolDisplay MakeCall(string id, string name, string args, long ms)
+        {
+            return new(new(new(id, name, args), new(ToolStatus.Completed, "ok")) { DurationMs = ms }, id, false, 0);
+        }
+
+        // Uniform 8x100ms verifies two 4-way waves instead of a single max.
+        var eightReads = Enumerable.Range(0, 8).Select(i => MakeCall($"r{i}", "read_file", """{"path":"a.cs"}""", 100)).ToArray();
+        var uniformWave = ToolGroup.Collect(eightReads).Single();
+        Expect(uniformWave.ParallelReadWave && uniformWave.DurationMs == 200,
+            $"Expected 2 waves of 4x100ms = 200ms, got {uniformWave.DurationMs}.");
+
+        // Non-uniform durations distinguish wave width 4 (100 + 90 = 190ms) from width 5 (100 + 20 = 120ms).
+        long[] uneven = [10, 20, 30, 100, 90, 20, 10, 10];
+        var unevenReads = uneven.Select((ms, i) => MakeCall($"u{i}", "read_file", """{"path":"a.cs"}""", ms)).ToArray();
+        var unevenWave = ToolGroup.Collect(unevenReads).Single();
+        Expect(unevenWave.ParallelReadWave && unevenWave.DurationMs == 190,
+            $"Expected 4-wide wave sum 100+90=190ms, got {unevenWave.DurationMs}.");
+
+        // Single parallel wave reports its max; sequential bash group sums durations.
+        var threeReads = new[]
+        {
+            MakeCall("a", "read_file", """{"path":"a.cs"}""", 40),
+            MakeCall("b", "read_file", """{"path":"b.cs"}""", 120),
+            MakeCall("c", "read_file", """{"path":"c.cs"}""", 80)
+        };
+        Expect(ToolGroup.Collect(threeReads).Single().DurationMs == 120,
+            "Single parallel wave should report max duration.");
+
+        var threeBash = new[]
+        {
+            MakeCall("b1", "bash", """{"command":"echo 1"}""", 40),
+            MakeCall("b2", "bash", """{"command":"echo 2"}""", 120),
+            MakeCall("b3", "bash", """{"command":"echo 3"}""", 80)
+        };
+        var bashGroup = ToolGroup.Collect(threeBash).Single();
+        Expect(!bashGroup.ParallelReadWave && bashGroup.DurationMs == 240,
+            $"Sequential bash group should sum durations (240ms), got {bashGroup.DurationMs}.");
+        return Task.CompletedTask;
+    }
+
+    internal static Task DiffLineNumbers()
+    {
+        const string cppAndMarkdownDiff = """
+            --- a/counter.cpp
+            +++ b/counter.cpp
+            @@ -1,2 +1,3 @@
+             int counter = 0;
+            ----
+            +++counter;
+            +return counter;
+            --- a/next.md
+            +++ b/next.md
+            @@ -1 +1 @@
+            -old
+            +new
+            """;
+        var parsed = DiffText.Parse(cppAndMarkdownDiff);
+        Expect(parsed[0] is { Kind: "meta", Gutter: "" } && parsed[1] is { Kind: "meta", Gutter: "" },
+            "File headers before hunk should be meta.");
+        Expect(parsed[4] is { Kind: "removed", Gutter: "  2    ", Text: "----" },
+            $"Deleted Markdown rule inside hunk misparsed: {parsed[4]}");
+        Expect(parsed[5] is { Kind: "added", Gutter: "      2", Text: "+++counter;" },
+            $"Added ++counter inside hunk misparsed: {parsed[5]}");
+        Expect(parsed[6] is { Kind: "added", Gutter: "      3", Text: "+return counter;" },
+            $"Line number after +++counter broke: {parsed[6]}");
+        Expect(parsed[7] is { Kind: "meta", Gutter: "" } && parsed[8] is { Kind: "meta", Gutter: "" },
+            $"Second file headers after hunk finished were not meta: {parsed[7]}, {parsed[8]}");
+        Expect(parsed[10] is { Kind: "removed", Gutter: "  1    " } && parsed[11] is { Kind: "added", Gutter: "      1" },
+            $"Omitted hunk count (@@ -1 +1 @@) misparsed: {parsed[10]}, {parsed[11]}");
+        return Task.CompletedTask;
+    }
+
     private static TurnRecord Record(TurnResult result)
     {
         return new(Guid.NewGuid(), Guid.NewGuid(), 1, DateTimeOffset.UnixEpoch,

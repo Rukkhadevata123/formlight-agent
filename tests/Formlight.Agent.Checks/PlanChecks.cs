@@ -287,11 +287,4 @@ internal static class PlanChecks
             transport.Requests.Count == 5,
             $"Recovery edit deducted wrong budget: remaining={final.Plan?.RemainingRequests}");
     }
-
-    private static async Task RejectAsync(Func<Task> action)
-    {
-        try { await action(); }
-        catch (InvalidDataException) { return; }
-        throw new InvalidOperationException("Accepted an invalid plan grant.");
-    }
 }

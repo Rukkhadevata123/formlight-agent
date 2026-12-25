@@ -158,6 +158,28 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
         });
     }
 
+    internal static object AssistantMessage(string text, string id = "message")
+    {
+        return new
+        {
+            type = "message",
+            id,
+            role = "assistant",
+            content = new[] { new { type = "output_text", text, annotations = Array.Empty<object>() } }
+        };
+    }
+
+    internal static object ReasoningItem(string id, string encryptedContent, string summary)
+    {
+        return new
+        {
+            type = "reasoning",
+            id,
+            encrypted_content = encryptedContent,
+            summary = new[] { new { type = "summary_text", text = summary } }
+        };
+    }
+
     internal static string Answer(string text)
     {
         return UsageAnswer(new { input_tokens = 23, output_tokens = 7, total_tokens = 30 }, text);
@@ -165,13 +187,7 @@ internal sealed class ResponseFixture(params string[] streams) : HttpMessageHand
 
     internal static string UsageAnswer(object usage, string text = "OK")
     {
-        var message = new
-        {
-            type = "message",
-            id = "message",
-            role = "assistant",
-            content = new[] { new { type = "output_text", text, annotations = Array.Empty<object>() } }
-        };
+        var message = AssistantMessage(text);
         return Event(new { type = "response.output_text.delta", delta = text }) + Event(new
         {
             type = "response.completed",

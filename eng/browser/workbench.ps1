@@ -46,6 +46,7 @@ const sq = document.querySelector('.source-path');
 sq.value = 'workbench/lines.txt:10-11';
 sq.dispatchEvent(new Event('input', {bubbles: true}));
 '@
+Wait-PageState $a "!!document.querySelector('.preview-path:enabled')"
 $null = Invoke-Page $a "document.querySelector('.preview-path').click()"
 Wait-PageState $a "document.querySelectorAll('.source-lines .cited').length===2 && document.querySelector('.source-lines .cited').dataset.line==='10' && document.querySelectorAll('.source-lines > span').length===10"
 $null = Invoke-Page $a "document.querySelector('.source-attach').click()"

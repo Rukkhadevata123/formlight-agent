@@ -49,10 +49,19 @@ internal static class AttachmentChecks
         File.WriteAllText(Path.Combine(files.First, FileName), "alpha\r\n替换🌲\r\nomega\n");
         await RejectAsync(() => desk.StartAsync(submit));
         Expect(service.Requests.Count == 0 && desk.Threads().Length == 0, "A stale selection started a request.");
+    }
 
-        // Context-padded previews (docked source workbench) must attach only the requested lines and pass send-time verification.
+    internal static async Task ContextRangeAttachment(CancellationToken token)
+    {
+        using var files = new WorkspaceFixture();
+        await files.PrepareAsync(token);
         var multiPath = Path.Combine(files.First, "lines.txt");
         File.WriteAllText(multiPath, string.Join("\r\n", Enumerable.Range(1, 20).Select(n => $"line-{n:D2}")) + "\r\n");
+        var options = await ConfigureAsync(files.Settings, token, "--root", files.First);
+        var checkout = options.Workspaces.Find("local")!;
+        var choice = options.Providers.Choices().Single();
+
+        // Context-padded previews (docked source workbench) must attach only the requested lines and pass send-time verification.
         var contextPreview = await WorkspaceFiles.ReadAsync(checkout, SourceReference.Parse("lines.txt:10-11"), token, showContext: true);
         Expect(contextPreview.File.StartLine == 6 && contextPreview.File.EndLine == 15,
             $"Expected ±4 context preview 6-15, got {contextPreview.File.StartLine}-{contextPreview.File.EndLine}.");
@@ -199,11 +208,5 @@ internal static class AttachmentChecks
         Expect(!checkpoint.Contains("CURRENT-SOURCE", StringComparison.Ordinal) && !checkpoint.Contains(Png, StringComparison.Ordinal) &&
             resumed.Split("CURRENT-SOURCE").Length == 2 && resumed.Split(Png).Length == 2,
             "Compaction consumed, duplicated or lost this turn's selections.");
-    }
-    private static async Task RejectAsync(Func<Task> action)
-    {
-        try { await action(); }
-        catch (InvalidDataException) { return; }
-        throw new InvalidOperationException("Accepted an invalid reference.");
     }
 }

@@ -16,4 +16,11 @@ internal static class CheckAssert
         catch (InvalidDataException) { return; }
         throw new InvalidOperationException($"{check}:{line} accepted invalid or stale input.");
     }
+
+    internal static async Task RejectAsync(Func<Task> action, [CallerMemberName] string check = "", [CallerLineNumber] int line = 0)
+    {
+        try { await action(); }
+        catch (InvalidDataException) { return; }
+        throw new InvalidOperationException($"{check}:{line} accepted invalid or stale input.");
+    }
 }

@@ -313,20 +313,8 @@ internal static class BrowserFixture
 
     private static string DiagnosticAnswer(string text, string effort)
     {
-        var message = new
-        {
-            type = "message",
-            id = "diagnostic",
-            role = "assistant",
-            content = new[] { new { type = "output_text", text, annotations = Array.Empty<object>() } }
-        };
-        var summary = new
-        {
-            type = "reasoning",
-            id = "public-summary",
-            encrypted_content = "not-for-display",
-            summary = new[] { new { type = "summary_text", text = "已核对入口文件与请求参数。" } }
-        };
+        var message = AssistantMessage(text, "diagnostic");
+        var summary = ReasoningItem("public-summary", "not-for-display", "已核对入口文件与请求参数。");
         return Event(new { type = "response.output_text.delta", delta = text }) + Event(new
         {
             type = "response.completed",

@@ -1,8 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using Formlight.Agent.Core;
 using Formlight.Agent.Hosting;
-using Formlight.Agent.Web.Components.Transcript;
 using Formlight.Agent.Web.Hosting;
 using Formlight.Execution;
 using Formlight.Execution.Patching;
@@ -250,54 +248,5 @@ internal static class WorkbenchChecks
         await real.SearchAsync("Entry.cs", 0);
         Expect(real.Matches().Contains("src/module/Entry.cs", StringComparer.Ordinal),
             "Named search failed to find Entry.cs.");
-
-        // 3. ToolGroup wave timing accounts for MaxParallelReads=4 waves instead of collapsing 8 calls to max(100ms).
-        static ToolDisplay MakeRead(string id, long ms)
-        {
-            return new(new(new(id, "read_file", """{"path":"a.cs"}"""), new(ToolStatus.Completed, "ok")) { DurationMs = ms }, id, false, 0);
-        }
-        var eightReads = Enumerable.Range(0, 8).Select(i => MakeRead($"r{i}", 100)).ToArray();
-        var waveGroup = ToolGroup.Collect(eightReads).Single();
-        Expect(waveGroup.ParallelReadWave && waveGroup.DurationMs == 200,
-            $"Expected 2 waves of 4x100ms = 200ms, got {waveGroup.DurationMs}.");
-        var threeReads = new[] { MakeRead("a", 40), MakeRead("b", 120), MakeRead("c", 80) };
-        Expect(ToolGroup.Collect(threeReads).Single().DurationMs == 120, "Single parallel wave should report max duration.");
-
-        // 4. DiffText.Parse keeps +++ / --- lines inside hunks as added/removed with continuous line numbers,
-        //    while classifying file headers outside hunks as meta.
-        const string cppAndMarkdownDiff = """
-            --- a/counter.cpp
-            +++ b/counter.cpp
-            @@ -1,2 +1,3 @@
-             int counter = 0;
-            ----
-            +++counter;
-            +return counter;
-            --- a/next.md
-            +++ b/next.md
-            @@ -1 +1 @@
-            -old
-            +new
-            """;
-        var parsed = DiffText.Parse(cppAndMarkdownDiff);
-        Expect(parsed[0] is { Kind: "meta", Gutter: "" } && parsed[1] is { Kind: "meta", Gutter: "" },
-            "File headers before hunk should be meta.");
-        Expect(parsed[4] is { Kind: "removed", Gutter: "  2    ", Text: "----" },
-            $"Deleted Markdown rule inside hunk misparsed: {parsed[4]}");
-        Expect(parsed[5] is { Kind: "added", Gutter: "      2", Text: "+++counter;" },
-            $"Added ++counter inside hunk misparsed: {parsed[5]}");
-        Expect(parsed[6] is { Kind: "added", Gutter: "      3", Text: "+return counter;" },
-            $"Line number after +++counter broke: {parsed[6]}");
-        Expect(parsed[7] is { Kind: "meta", Gutter: "" } && parsed[8] is { Kind: "meta", Gutter: "" },
-            $"Second file headers after hunk finished were not meta: {parsed[7]}, {parsed[8]}");
-        Expect(parsed[10] is { Kind: "removed", Gutter: "  1    " } && parsed[11] is { Kind: "added", Gutter: "      1" },
-            $"Omitted hunk count (@@ -1 +1 @@) misparsed: {parsed[10]}, {parsed[11]}");
-    }
-
-    private static async Task RejectAsync(Func<Task> action)
-    {
-        try { await action(); }
-        catch (InvalidDataException) { return; }
-        throw new InvalidOperationException("Accepted an invalid recovery request.");
     }
 }

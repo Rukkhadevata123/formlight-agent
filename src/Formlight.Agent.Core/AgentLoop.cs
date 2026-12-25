@@ -6,6 +6,9 @@ namespace Formlight.Agent.Core;
 /// <summary>Runs sequential tool batches for a single user turn with a bounded model request count.</summary>
 public sealed class AgentLoop
 {
+    /// <summary>Maximum read-only tool calls dispatched together in one parallel wave.</summary>
+    public const int MaxParallelReads = 4;
+
     private readonly IModelClient _model;
     private readonly Dictionary<string, IAgentTool> _tools;
     private readonly ImmutableArray<ToolDefinition> _definitions;

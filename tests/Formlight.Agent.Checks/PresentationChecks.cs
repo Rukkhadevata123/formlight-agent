@@ -219,7 +219,7 @@ internal static class PresentationChecks
             -old
             +new
             """;
-        var parsed = DiffText.Parse(cppAndMarkdownDiff);
+        var parsed = DiffParser.Parse(cppAndMarkdownDiff);
         Expect(parsed[0] is { Kind: "meta", Gutter: "" } && parsed[1] is { Kind: "meta", Gutter: "" },
             "File headers before hunk should be meta.");
         Expect(parsed[4] is { Kind: "removed", Gutter: "  2    ", Text: "----" },

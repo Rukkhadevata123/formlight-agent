@@ -62,8 +62,6 @@ internal sealed class ToolBatch
                 new(ToolStatus.Skipped, "Not executed: another call had invalid arguments.")))], []);
     }
 
-    private const int MaxParallelReads = 4;
-
     private static bool CanParallelize(IAgentTool tool)
     {
         return !tool.Definition.MayWrite && tool.Definition.ParallelReadOnly;
@@ -80,7 +78,7 @@ internal sealed class ToolBatch
             if (CanParallelize(Operations[i].Tool))
             {
                 var end = i + 1;
-                while (end < Operations.Count && end - i < MaxParallelReads && CanParallelize(Operations[end].Tool))
+                while (end < Operations.Count && end - i < AgentLoop.MaxParallelReads && CanParallelize(Operations[end].Tool))
                     end++;
                 if (end - i > 1)
                 {

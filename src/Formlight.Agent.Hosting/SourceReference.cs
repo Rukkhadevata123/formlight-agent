@@ -67,24 +67,33 @@ public sealed record SourcePreview(WorkspaceBinding Target, SourceReference Loca
     /// <summary>Use the same line endings and UTF-16 offsets as the browser text area.</summary>
     public string Text { get; } = File.Content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 
-    /// <summary>Optional half-open character interval within the preview.</summary>
-    public SourceSelection Select(int start = 0, int? end = null)
+    /// <summary>Select the full referenced file or line range, excluding any surrounding preview context.</summary>
+    public SourceSelection Select()
     {
-        if (start == 0 && end is null && HasContextPadding)
-            return NarrowToLocation().Select();
-        var stop = end ?? Text.Length;
-        if (File.Truncated && end is null)
-            throw new InvalidDataException("预览未显示全文，请缩小行范围或选择一段文字。");
-        if (start < 0 || stop <= start || stop > Text.Length || !Utf16Text.IsBoundary(Text, start) ||
-            !Utf16Text.IsBoundary(Text, stop))
+        var target = HasContextPadding ? NarrowToLocation() : this;
+        return target.File.Truncated
+            ? throw new InvalidDataException("预览未显示全文，请缩小行范围或选择一段文字。")
+            : target.CreateSelection(0, target.Text.Length);
+    }
+
+    /// <summary>Select a half-open UTF-16 character interval within this preview.</summary>
+    public SourceSelection Select(int start, int end)
+    {
+        return CreateSelection(start, end);
+    }
+
+    private SourceSelection CreateSelection(int start, int end)
+    {
+        if (start < 0 || end <= start || end > Text.Length || !Utf16Text.IsBoundary(Text, start) ||
+            !Utf16Text.IsBoundary(Text, end))
         {
             throw new InvalidDataException("请选择一段完整文字。");
         }
         var first = File.StartLine + Text.AsSpan(0, start).Count('\n');
-        var last = first + Text.AsSpan(start, stop - start - 1).Count('\n');
+        var last = first + Text.AsSpan(start, end - start - 1).Count('\n');
         var range = first == last ? $"{first}" : $"{first}-{last}";
-        var part = start != 0 || stop != Text.Length || File.Truncated ? $" · 片段 {stop - start} 字符" : "";
-        return new(this, start, stop, $"{File.Path}:{range}{part}");
+        var part = start != 0 || end != Text.Length || File.Truncated ? $" · 片段 {end - start} 字符" : "";
+        return new(this, start, end, $"{File.Path}:{range}{part}");
     }
 
     private bool HasContextPadding =>

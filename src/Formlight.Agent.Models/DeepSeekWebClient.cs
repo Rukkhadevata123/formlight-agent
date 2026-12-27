@@ -84,10 +84,8 @@ public sealed class DeepSeekWebClient
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var operation = fetch ? "fetch" : "search";
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.deepseek.com/v1/tools/" + operation)
-        {
-            Content = fetch ? JsonContent.Create(new { url = value }) : JsonContent.Create(new { query = value, count = 5 })
-        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.deepseek.com/v1/tools/" + operation);
+        request.Content = fetch ? JsonContent.Create(new { url = value }) : JsonContent.Create(new { query = value, count = 5 });
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _key);
         try
         {

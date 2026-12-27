@@ -57,25 +57,16 @@ public static partial class MemoryCandidates
         ("http", "https")
     ];
 
-    /// <summary>Check whether candidate extraction was disabled for this turn by policy or mode.</summary>
-    public static bool AllowedForTurn(TurnRecord turn, bool currentPolicyPropose = true)
-    {
-        if (turn.Review is not null || turn.Planning || turn.AutomaticJob.HasValue || turn.Answer is null || turn.NeedsReview ||
-            turn.Inherited is not null || ContextCheckpoint.Focus(turn.Prompt) is not null)
-        {
-            return false;
-        }
-        var recorded = turn.Settings.FirstOrDefault(s => s.Name == "proposeMemories");
-        return recorded is not null ? !recorded.Value.Equals("False", StringComparison.OrdinalIgnoreCase) : currentPolicyPropose;
-    }
-
     /// <summary>Extract bounded, deduplicated candidate memories locally with zero extra model requests.</summary>
     public static MemoryProposalResult Extract(TurnRecord turn, IReadOnlyList<SavedMemory> existing, bool proposeEnabled = true)
     {
         if (turn.Review is not null)
             return new([], 0, "只读审查模式不产出候选记忆。");
-        if (turn.Answer is null || turn.NeedsReview || turn.Inherited is not null || ContextCheckpoint.Focus(turn.Prompt) is not null)
-            return new([], 0, "仅从已完成的普通问答提取候选记忆。");
+        if (turn.Planning || turn.AutomaticJob.HasValue || turn.Answer is null || turn.NeedsReview ||
+            turn.Inherited is not null || ContextCheckpoint.Focus(turn.Prompt) is not null)
+        {
+            return new([], 0, "仅从已完成的普通问答和编辑轮次提取候选记忆。");
+        }
         var recorded = turn.Settings.FirstOrDefault(s => s.Name == "proposeMemories");
         if (!proposeEnabled || recorded?.Value.Equals("False", StringComparison.OrdinalIgnoreCase) == true)
             return new([], 0, "当前策略已关闭候选记忆生成。");

@@ -19,7 +19,7 @@ public sealed class PngInput
     {
         if (bytes.Length > MaxBytes)
             throw new InvalidDataException("单张图片不能超过 4 MiB。");
-        if (bytes.Length < 57 || bytes[0] != 0x89 || !bytes[1..].StartsWith("PNG\r\n\x1a\n\0\0\0\rIHDR"u8) ||
+        if (bytes.Length < 57 || bytes[0] != 0x89 || !bytes[1..].StartsWith("PNG\r\n\u001a\n\0\0\0\rIHDR"u8) ||
             !bytes[^8..].StartsWith("IEND"u8))
         {
             throw new InvalidDataException("图片格式无效，请选择有效的 PNG。");

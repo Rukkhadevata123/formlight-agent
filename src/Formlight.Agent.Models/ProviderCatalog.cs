@@ -23,8 +23,6 @@ public sealed record ProviderChoice(string Id, string Address, string Model, boo
     public ModelSettings Settings { get; init; } = new();
     /// <summary>Effective, merged metadata.</summary>
     public ModelCapabilities Capabilities { get; init; } = new();
-    /// <summary>Last successful directory refresh, if present.</summary>
-    public DateTimeOffset? ListedAt { get; init; }
     /// <summary>An unavailable selection stays visible until the user can correct it.</summary>
     public string? Problem { get; init; }
     /// <summary>Provider defaults before any model or preset limits.</summary>
@@ -299,8 +297,7 @@ public sealed partial class ProviderCatalog
                     Overrides = preset,
                     Problem = problem,
                     ProviderInput = profile.MaxInputTokens,
-                    ProviderOutput = profile.MaxOutputTokens,
-                    ListedAt = remote is null ? null : profile.Directory!.FetchedAt
+                    ProviderOutput = profile.MaxOutputTokens
                 };
             }
         }

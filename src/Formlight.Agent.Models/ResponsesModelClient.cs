@@ -160,11 +160,12 @@ public sealed class ResponsesModelClient : IModelClient
     private async IAsyncEnumerable<ModelEvent> StreamPreparedAsync(ModelRequest request, ResponsesInput input,
         [EnumeratorCancellation] CancellationToken token)
     {
-        yield return input.Measurement is { } measurement ? measurement with { ModelLabel = ModelLabel ?? _model } : throw new InvalidDataException(
+        var measurement = input.Measurement ?? throw new InvalidDataException(
             request.Context.Pins.IsEmpty
                 ? $"Estimated input exceeds {_maxInputTokens} tokens. Cannot fit required context and receipts. Shorten the request or tool output."
                 : $"固定消息与必要上下文超出 {_maxInputTokens} token 输入预算，请取消部分固定或缩短问题。");
-        var checkpoint = input.Measurement.Compaction is not null;
+        yield return measurement with { ModelLabel = ModelLabel ?? _model };
+        var checkpoint = measurement.Compaction is not null;
         yield return new RequestSending();
         await using var stream = await _client.CreateResponseStreamingAsync(input.Options, token);
         var state = new ResponsesStream();

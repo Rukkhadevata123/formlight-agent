@@ -460,11 +460,15 @@ internal sealed class AgentDesk : IAsyncDisposable
         string question, string? effort, CancellationToken cancellation)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, cancellation);
-        var history = conversation is { } id ? Read(id, 3) : [];
-        return history.LastOrDefault()?.TurnId == expected && conversation.HasValue == expected.HasValue
-            ? await SideQuestion.AskAsync(Providers, _http, choice, question,
-                conversation is { } source ? _store.AsideHistory(source, history.Reverse()) : [], effort, linked.Token)
-            : throw new InvalidDataException("对话已更新，请核对临时问题。");
+        TurnRecord[] recent;
+        lock (_history)
+        {
+            var history = conversation is { } id ? Read(id, 3) : [];
+            if (history.LastOrDefault()?.TurnId != expected || conversation.HasValue != expected.HasValue)
+                throw new InvalidDataException("对话已更新，请核对临时问题。");
+            recent = conversation is { } source ? [.. _store.AsideHistory(source, history.Reverse())] : [];
+        }
+        return await SideQuestion.AskAsync(Providers, _http, choice, question, recent, effort, linked.Token);
     }
 
     internal Guid Fork(TurnLocation location)
@@ -511,7 +515,7 @@ internal sealed class AgentDesk : IAsyncDisposable
     }
 
     internal async Task<SavedMemory> RememberAsync(TurnRecord source, MemoryScope scope, string text,
-        MemoryKind kind, IEnumerable<string>? paths, CancellationToken token)
+        MemoryKind kind, IReadOnlyList<string> paths, CancellationToken token)
     {
         var (liveTarget, workspace) = await ResolveLiveWorkspaceAsync(source.Target, token);
         var stamps = kind == MemoryKind.Fact
@@ -949,13 +953,13 @@ internal sealed class AgentDesk : IAsyncDisposable
             if (_shutdown.IsCancellationRequested)
                 return;
             _jobFollowUps.RemoveWhere(t => t.IsCompleted);
-            _jobFollowUps.Add(ContinueJobAsync(job));
+            // Track the task before shutdown can snapshot it, without entering _history on this stack.
+            _jobFollowUps.Add(Task.Run(() => ContinueJobAsync(job)));
         }
     }
 
     private async Task ContinueJobAsync(JobRecord job)
     {
-        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         var completion = new BackgroundCompletion(job.JobId, job.OperationId, job.TurnId, job.Outcome!, job.Cleanup, job.ExitCode);
         try
         {

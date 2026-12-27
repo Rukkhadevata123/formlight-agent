@@ -122,6 +122,9 @@ internal static class MemoryChecks
             initialProposals.Candidates.Any(c => c.Kind == MemoryKind.Fact && c.Paths.Contains("Session.cs", StringComparer.Ordinal) &&
                 c.Text.Contains("Lazy<Task>", StringComparison.Ordinal)),
             "Candidate extraction missed user preference or file-linked repository fact.");
+        Expect(MemoryCandidates.Extract(originTurn with { Planning = true }, []).Candidates.IsEmpty &&
+            MemoryCandidates.Extract(originTurn with { AutomaticJob = Guid.NewGuid() }, []).Candidates.IsEmpty,
+            "Planning or automatic job continuation produced candidate memories.");
 
         // 2. Read-only Review mode must disable ProposeMemories and yield zero candidates.
         var reviewId = await desk.StartAsync(new("审查未提交改动", "local", choice, false, null, null, false,

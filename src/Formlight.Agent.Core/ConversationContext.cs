@@ -58,7 +58,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
     /// <summary>Selected historical prose, even outside the recent window.</summary>
     public ImmutableArray<(int Sequence, string Text)> Pins { get; private init; } = [];
 
-    private FactSet State { get; init; } = FactSet.Empty;
+    private FactSet State { get; init; } = FactSet.Initial;
 
     /// <summary>Bounded facts for the retained history.</summary>
     public string Facts => State.Text;
@@ -104,8 +104,8 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
             pins.Add((number, HistoryTurn.WithoutHandles(text, handles)));
         }
         var exchange = "";
-        var first = last;
-        var facts = FactSet.Empty;
+        int first;
+        var facts = FactSet.Initial;
         var turns = ImmutableArray.CreateBuilder<HistoryTurn>();
         do
         {
@@ -151,7 +151,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
     private static FactSet DescribeFacts(TurnRecord turn, int limit, ICollection<Guid> handles, ContextCheckpoint? prior)
     {
         var result = turn.Result;
-        var facts = prior?.Split() ?? FactSet.Empty;
+        var facts = prior?.Split() ?? FactSet.Initial;
         var details = new StringBuilder(facts.Details);
         var correction = facts.Correction;
         foreach (var instruction in turn.Instructions)
@@ -234,7 +234,7 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
     // Reserve room before truncating, without interpreting labels in untrusted tool output.
     internal sealed record FactSet(string Details, string Outcome, string Correction, bool Uncertain)
     {
-        internal static FactSet Empty { get; } = new("", "", "", false);
+        internal static FactSet Initial { get; } = new("", "", "", false);
         private const string Warning = "Uncertain effects. Do not replay. Inspect the current state.\n";
         internal string Text => Details + Outcome + (Uncertain ? Warning : "") + Correction;
 
@@ -260,9 +260,9 @@ public sealed record ConversationContext(int FirstTurn, int LastTurn, ImmutableA
 
         internal FactSet Prepend(FactSet older, int limit)
         {
-            if (older == Empty)
+            if (older == Initial)
                 return this;
-            if (this == Empty)
+            if (this == Initial)
                 return older;
             var details = older.Details + (Outcome.Length > 0 ? older.Outcome : "") +
                 (Correction.Length > 0 ? older.Correction : "") + Details;

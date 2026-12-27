@@ -352,7 +352,7 @@ public sealed partial class ConversationStore
         foreach (var receipt in receipts)
         {
             // Never recursively index prior retrievals or promote saved skill/web bodies to model history.
-            if (scope?.ActiveTurn is not null && receipt.ToolName is not ("read_file" or "find_files" or "search_text" or "bash" or "commit_patch"))
+            if (scope?.ActiveTurn is not null && receipt.ToolName is not ("read_file" or "read_image" or "find_files" or "search_text" or "bash" or "commit_patch"))
                 continue;
             if (includeToolPaths)
             {

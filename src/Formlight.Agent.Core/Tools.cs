@@ -16,7 +16,7 @@ public sealed record ToolCall(string Id, string Name, string Arguments)
 
     /// <summary>Current-source or command output eligible for historical evidence, including its saved pages.</summary>
     [JsonIgnore]
-    public bool IsWorkspaceEvidence => Name is "read_file" or "find_files" or "search_text" or "bash";
+    public bool IsWorkspaceEvidence => Name is "read_file" or "read_image" or "find_files" or "search_text" or "bash";
 }
 
 /// <summary>Terminal state of one accepted call.</summary>
@@ -38,9 +38,37 @@ public enum ToolStatus
     InvalidArguments
 }
 
+/// <summary>Validated visual payload returned by a tool for the immediate model request only.</summary>
+public sealed class ToolImage(string mediaType, ReadOnlyMemory<byte> bytes, int width, int height, int estimatedTokens)
+{
+    /// <summary>MIME media type (image/png, image/jpeg or image/webp).</summary>
+    public string MediaType { get; } = mediaType;
+
+    /// <summary>Raw encoded image bytes.</summary>
+    public ReadOnlyMemory<byte> Bytes { get; } = bytes;
+
+    /// <summary>Image width in pixels.</summary>
+    public int Width { get; } = width;
+
+    /// <summary>Image height in pixels.</summary>
+    public int Height { get; } = height;
+
+    /// <summary>Local pixel-based token estimate used for input budgeting.</summary>
+    public int EstimatedTokens { get; } = estimatedTokens;
+
+    /// <summary>Local allowance per 32px tile plus the envelope. Providers report actual usage independently.</summary>
+    public static int EstimateTokens(int width, int height)
+    {
+        return 128 + 2 * ((width + 31) / 32) * ((height + 31) / 32);
+    }
+}
+
 /// <summary>Tool output or a diagnostic that can be sent to the model.</summary>
 public sealed record ToolResult(ToolStatus Status, string Content)
 {
+    /// <summary>Validated visual payload used only for the immediate model request. Never persisted.</summary>
+    [JsonIgnore]
+    public ToolImage? Image { get; init; }
     /// <summary>Public sources and separate usage for an attempted or reused web lookup.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WebReceipt? Web { get; init; }

@@ -50,6 +50,7 @@ internal sealed record EvidenceWindow(AgentStep? Checkpoint, AgentStep[] Steps, 
     internal readonly record struct Pair(string Text, string? Note, string? Origin)
     {
         internal IReadOnlyList<DiffRange> Diffs { get; init; } = [];
+        internal ToolImage? Image { get; init; }
     }
 
     internal static Pair Message(ToolExchange exchange, (string Text, string? Note) output, bool compact)
@@ -67,7 +68,8 @@ internal sealed record EvidenceWindow(AgentStep? Checkpoint, AgentStep[] Steps, 
 
     // Only for detached inputs. Fit complete pairs in priority order, then restore chronology.
     // Render independently so dropping a source cannot leave a dangling reused range.
-    internal IEnumerable<Pair> FitPairs(int available, HarnessPolicy policy, CancellationToken token)
+    internal IEnumerable<Pair> FitPairs(int available, HarnessPolicy policy, CancellationToken token,
+        bool allowImages = false, int inputLimit = 0)
     {
         var selected = new SortedDictionary<int, Pair>();
         var remaining = available - 64;
@@ -81,6 +83,34 @@ internal sealed record EvidenceWindow(AgentStep? Checkpoint, AgentStep[] Steps, 
             var size = InputTokenEstimate.CountText(pair.Text, remaining, token) + 16;
             if (size > remaining)
                 continue;
+            if (exchange.Result.Image is { } image && inputLimit > 0)
+            {
+                if (allowImages && size + image.EstimatedTokens <= remaining)
+                {
+                    var imageNote = $"图片 · {image.Width} × {image.Height} · 按像素估算";
+                    pair = pair with
+                    {
+                        Image = image,
+                        Note = pair.Note is null ? imageNote : $"{imageNote} · {pair.Note}"
+                    };
+                    size += image.EstimatedTokens;
+                }
+                else
+                {
+                    var degradedText = pair.Text + "\n" + ResponsesInput.OmittedImageNotice(image, inputLimit);
+                    var degradedSize = InputTokenEstimate.CountText(degradedText, remaining, token) + 16;
+                    // If the omission notice cannot fit, count the whole pair as missing.
+                    if (degradedSize > remaining)
+                        continue;
+                    var omittedNote = ResponsesInput.OmittedImageNote(image);
+                    pair = pair with
+                    {
+                        Text = degradedText,
+                        Note = pair.Note is null ? omittedNote : $"{omittedNote} · {pair.Note}"
+                    };
+                    size = degradedSize;
+                }
+            }
             remaining -= size;
             bodies -= output.Spent;
             selected.Add(index, pair with { Diffs = output.Diffs });

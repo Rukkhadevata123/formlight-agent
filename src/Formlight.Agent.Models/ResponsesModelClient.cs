@@ -124,6 +124,11 @@ public sealed class ResponsesModelClient : IModelClient
         {
             input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token, reduced: true, plan);
         }
+        if (input.Measurement is null && plan is null && ResponsesInput.HasPendingToolImage(request))
+        {
+            input = new ResponsesInput(this, request, _model, _maxInputTokens, _maxOutputTokens, _apiKey, token,
+                reduced: !request.History.IsEmpty, plan: null, omitToolImages: true);
+        }
         return input;
 
         ResponsesInput Fit(ModelRequest source, CompactionPlan? checkpoint = null)

@@ -95,6 +95,7 @@ dotnet run --project src/Formlight.Agent.Web -c Release --no-build -- --root /pa
 | `find_files` | `{"directory":"src","name":"AgentLoop","glob":"*.cs","max_depth":2}` | 路径包含指定文字的 C# 文件。路径筛选忽略大小写，深度 0 只查指定目录的直接子文件 |
 | `search_text` | `{"query":"new AgentLoop(","glob":"**/*.cs","context_lines":1}` | 每个命中行的相对路径、行号和前后各一行。默认按字面区分大小写，可用 `case_sensitive: false` 忽略大小写，或用 `regex: true` 开启 .NET 非回溯正则 |
 | `read_file` | `{"path":"src/Formlight.Agent.Core/AgentLoop.cs","start_line":1,"end_line":20}` | 从第 1 行到第 20 行的原文，用于核对命中处的上下文 |
+| `read_image` | `{"path":"artifacts/render.png"}` | 仅当所选模型声明图片输入时提供；读取工作区内 PNG/JPEG/WebP（上限 4 MiB、4,096px、1,200 万像素，每批最多 4 张 / 12 MiB），原始字节仅送入紧邻的下一次模型请求，不写入历史或录制 |
 
 文件查找默认返回 100 项，文本搜索默认返回 50 项，两者都可用 `limit` 调到 1 至 200。文本搜索逐行匹配，`context_lines` 可设为 0 至 5。扫描会跳过隐藏项、链接、受保护文件和常见构建、依赖目录。单个文件须在 256 KiB 以内，文本搜索只读 UTF-8。
 
@@ -123,9 +124,9 @@ dotnet run --project src/Formlight.Agent.Web -c Release --no-build -- --root /pa
 
 | 模式 | 默认工具（按需另开联网） | 使用建议 |
 | --- | --- | --- |
-| 问答 | `find_files`、`search_text`、`read_file`、`bash`（存在未清除目标时关闭）、`read_output`、`job_status`、`search_history`、`read_history`、`ask_user`，有技能时另有 `read_skill` | 先问一个能核对的问题，例如某个测试在哪里注册、究竟断言了什么 |
-| 审查 | `find_files`、`search_text`、`read_file`、`read_output`，有技能时另有 `read_skill` | 选择本机 Git 差异，按严重程度核对回归。模型无法执行 Bash、启动任务或写入补丁 |
-| 计划 | `find_files`、`search_text`、`read_file`、`read_output`、`search_history`、`read_history`、`update_plan`、`ask_user`，有技能时另有 `read_skill` | 不运行命令或写入工作区，调查后提出目标、验收条件和任务清单 |
+| 问答 | `find_files`、`search_text`、`read_file`、`bash`（存在未清除目标时关闭）、`read_output`、`job_status`、`search_history`、`read_history`、`ask_user`，视觉模型另有 `read_image`，有技能时另有 `read_skill` | 先问一个能核对的问题，例如某个测试在哪里注册、究竟断言了什么 |
+| 审查 | `find_files`、`search_text`、`read_file`、`read_output`，视觉模型另有 `read_image`，有技能时另有 `read_skill` | 选择本机 Git 差异，按严重程度核对回归。模型无法执行 Bash、启动任务或写入补丁 |
+| 计划 | `find_files`、`search_text`、`read_file`、`read_output`、`search_history`、`read_history`、`update_plan`、`ask_user`，视觉模型另有 `read_image`，有技能时另有 `read_skill` | 不运行命令或写入工作区，调查后提出目标、验收条件和任务清单 |
 | 编辑 | 问答的全部工具，加上 `apply_patch`、`commit_patch`、`start_job`；已确认目标另有 `update_plan` | 说清允许修改的文件、验证命令和是否需要后台运行 |
 
 按 Enter 发送，Shift+Enter 换行。任务运行时，可以选两种发送方式。

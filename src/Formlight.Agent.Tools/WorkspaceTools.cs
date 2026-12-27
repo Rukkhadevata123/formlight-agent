@@ -46,7 +46,7 @@ public static partial class WorkspaceTools
     /// <summary>Patch dispatch is opt-in. Output lookups use only the current turn.</summary>
     public static IAgentTool[] Create(IWorkspaceSession session, bool includePatch = false, Func<string, string>? redact = null,
         JobTools? jobs = null, SkillReader? skills = null, bool reviewing = false, bool planning = false, bool jobStatusOnly = false,
-        IReadOnlySet<string>? openedSkills = null)
+        IReadOnlySet<string>? openedSkills = null, bool includeImage = false)
     {
         IAgentTool[] tools =
         [
@@ -55,6 +55,7 @@ public static partial class WorkspaceTools
                 var result = await session.ReadFileAsync(path, start, end, token);
                 return ForModel(result) with { Observation = new ToolObservation.Read(path, start, end, ResultHash(result)) };
             }, parallelReadOnly: true),
+            .. includeImage ? [new ReadImageTool(session)] : Array.Empty<IAgentTool>(),
             new FindFilesTool(session),
             new SearchTextTool(session),
             .. reviewing || planning ? Array.Empty<IAgentTool>() : [new BashTool(session)],

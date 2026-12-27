@@ -82,6 +82,14 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding
         }, false, cancellationToken);
     }
 
+    public Task<WorkspaceResult<ImageReadResult>> ReadImageAsync(string path, CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync<ImageReadResult>("read_image", new()
+        {
+            ["path"] = path
+        }, false, cancellationToken, expectedPath: path);
+    }
+
     public Task<WorkspaceResult<BashResult>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
         CancellationToken cancellationToken = default)
     {
@@ -107,7 +115,7 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding
     }
 
     private async Task<WorkspaceResult<T>> ExecuteAsync<T>(string name, Dictionary<string, object?> arguments,
-        bool mayWrite, CancellationToken token, bool? dryRun = null) where T : class
+        bool mayWrite, CancellationToken token, bool? dryRun = null, string? expectedPath = null) where T : class
     {
         ObjectDisposedException.ThrowIf(_close.IsValueCreated, this);
         token.ThrowIfCancellationRequested();
@@ -134,7 +142,7 @@ internal sealed class MiniMcpWorkspaceSession(McpClient client, WorkspaceBinding
                 await _close.Value.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 reply = await pending;
             }
-            return MiniMcpResults.Decode<T>(reply, Target, dryRun);
+            return MiniMcpResults.Decode<T>(reply, Target, dryRun, expectedPath);
         }
         catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {

@@ -130,7 +130,11 @@ public sealed class AgentLoop
         var measurements = new TurnMeasurements(_maxRequests, turn, _record, _clock, Activity);
         var progress = new TurnProgress((turn?.Policy ?? HarnessPolicy.Default).RepeatLimit);
         var result = await RunRequestsAsync(prompt, turn, measurements, progress, cancellationToken);
-        return measurements.Finish(result with { Evidence = progress.Evidence });
+        return measurements.Finish(result with
+        {
+            Steps = StripToolImages(result.Steps),
+            Evidence = progress.Evidence
+        });
     }
 
     private async Task<TurnResult> RunRequestsAsync(string prompt, ConversationTurn? turn, TurnMeasurements measurements,
@@ -164,7 +168,7 @@ public sealed class AgentLoop
                 if (response.Compaction is not null || manual)
                 {
                     var summary = Summary(response);
-                    var compacted = history.Add(summary);
+                    var compacted = StripToolImages(history, summary.Compaction?.ThroughStep).Add(summary);
                     activity.Move(RequestPhase.Saving);
                     if (turn is not null && !turn.TryCompact(number, compacted))
                         return new(TurnStatus.Cancelled, number, history);
@@ -242,7 +246,9 @@ public sealed class AgentLoop
                 continue;
             }
 
-            var (step, stop) = await batch.ExecuteAsync(request, response, turn, measurements, Notify, cancellationToken);
+            // Prior tool images have now been consumed by the completed model request.
+            history = StripToolImages(history);
+            var (step, stop) = await batch.ExecuteAsync(request with { History = history }, response, turn, measurements, Notify, cancellationToken);
             continuation = response.Completion!.Continuation;
             history = history.Add(step);
             measurements.ObserveResults(step);
@@ -258,6 +264,32 @@ public sealed class AgentLoop
         }
 
         return new(TurnStatus.RequestLimit, _maxRequests, history, "Model request limit reached.");
+    }
+
+    private static ImmutableArray<AgentStep> StripToolImages(ImmutableArray<AgentStep> steps, int? count = null)
+    {
+        var limit = Math.Min(steps.Length, count ?? steps.Length);
+        ImmutableArray<AgentStep>.Builder? builder = null;
+        for (var i = 0; i < limit; i++)
+        {
+            var step = steps[i];
+            ImmutableArray<ToolExchange>.Builder? exchanges = null;
+            for (var j = 0; j < step.Exchanges.Length; j++)
+            {
+                var exchange = step.Exchanges[j];
+                if (exchange.Result.Image is null)
+                    continue;
+                exchanges ??= step.Exchanges.ToBuilder();
+                exchanges[j] = exchange with { Result = exchange.Result with { Image = null } };
+            }
+
+            if (exchanges is null)
+                continue;
+            builder ??= steps.ToBuilder();
+            builder[i] = step with { Exchanges = exchanges.MoveToImmutable() };
+        }
+
+        return builder is null ? steps : builder.MoveToImmutable();
     }
 
     private int RetryDelay(ModelHttpException error, ModelRequest request, TurnMeasurements measurements, long started)

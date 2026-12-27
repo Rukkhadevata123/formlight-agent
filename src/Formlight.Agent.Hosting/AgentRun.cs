@@ -138,7 +138,8 @@ public sealed class AgentRun : IDisposable
             var automatic = request.AutomaticJob.HasValue;
             var jobs = review is null && !request.Planning && !readOnlyGoal ? bindJobs?.Invoke(turn.Snapshot, provider.Redact) : null;
             var tools = WorkspaceTools.Create(session, request.Editing, provider.Redact.Json, jobs, guidance.Reader, review is not null,
-                request.Planning || readOnlyGoal || automatic, jobStatusOnly: automatic, openedSkills: guidance.OpenedSkills);
+                request.Planning || readOnlyGoal || automatic, jobStatusOnly: automatic, openedSkills: guidance.OpenedSkills,
+                includeImage: request.Provider.Capabilities.AcceptsImages && !compact);
             if (request.Planning || request.Editing && turn.Snapshot.Plan is { Status: PlanStatus.Active })
                 tools = [.. tools, new PlanTool(turn, provider.Redact.Text)];
             if (review is null && !compact)

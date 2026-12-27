@@ -168,7 +168,7 @@ public sealed class ToolDisplay
     internal string Detail => PageSource is not null && !Attention && !Pending ? Summary : Status;
     internal string Label => Name switch
     {
-        "read_file" => Path.GetFileName(Argument),
+        "read_file" or "read_image" => Path.GetFileName(Argument),
         "find_files" => $"查找 · {Summary}",
         "search_text" => $"搜索 · {Summary}",
         "web_search" => $"联网 · {Summary}",
@@ -195,6 +195,7 @@ public sealed class ToolDisplay
     internal string Icon => Name switch
     {
         "read_file" or "read_output" or "read_skill" or "find_files" or "search_text" => "search",
+        "read_image" => "image",
         "web_search" or "web_fetch" => "globe",
         "apply_patch" or "commit_patch" => "stack",
         _ => "terminal"
@@ -228,7 +229,7 @@ public sealed class ToolDisplay
         Argument = Name switch
         {
             "bash" or "start_job" => String(args, "command") ?? call.Arguments,
-            "read_file" => String(args, "path") ?? call.Arguments,
+            "read_file" or "read_image" => String(args, "path") ?? call.Arguments,
             "web_search" => String(args, "query") ?? call.Arguments,
             "web_fetch" => String(args, "url") ?? call.Arguments,
             "read_skill" => result.SkillSource ?? call.Arguments,
@@ -349,6 +350,18 @@ public sealed class ToolDisplay
                     Summary = $"{field} [{start}, {end})";
                 }
             }
+        }
+        else if (Name == "read_image" &&
+            Property(data, "width") is { ValueKind: JsonValueKind.Number } width &&
+            Property(data, "height") is { ValueKind: JsonValueKind.Number } height &&
+            Property(data, "byteCount") is { ValueKind: JsonValueKind.Number } byteCount)
+        {
+            var kib = (byteCount.GetInt64() + 1023) / 1024;
+            var mediaType = String(data, "mediaType") ?? "image";
+            Status = $"{width.GetInt32()} × {height.GetInt32()} · {kib} KiB";
+            var sha = String(data, "sha256");
+            var header = $"{String(data, "path") ?? Argument} · {mediaType} · {width.GetInt32()} × {height.GetInt32()} · {kib} KiB";
+            Output = sha is null ? header : $"{header}\nSHA-256: {sha}";
         }
         else if (Name is "apply_patch" or "commit_patch" && String(data, "diff") is not null)
         {

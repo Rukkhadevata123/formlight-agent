@@ -29,14 +29,14 @@ internal readonly record struct ToolGroup(ArraySegment<ToolDisplay> Items)
 
     private static bool IsParallelRead(ToolDisplay call)
     {
-        return call.Name is "read_file" or "find_files" or "search_text" or "list_directory";
+        return call.Name is "read_file" or "read_image" or "find_files" or "search_text" or "list_directory";
     }
 
     private static bool CanStartGroup(ToolDisplay call, bool sidebar)
     {
         return !call.Pending && !call.Attention &&
             (call.Name is "read_output" or "read_skill" or "find_files" or "search_text" ||
-                (!sidebar && call.Name is "read_file" or "list_directory" or "bash"));
+                (!sidebar && call.Name is "read_file" or "read_image" or "list_directory" or "bash"));
     }
 
     private static bool CanJoinGroup(ToolDisplay first, ToolDisplay candidate, bool parallelRead)
@@ -101,6 +101,7 @@ internal readonly record struct ToolGroup(ArraySegment<ToolDisplay> Items)
                 : firstName switch
                 {
                     "read_file" => $"查阅文件 · {Items.Count} 次",
+                    "read_image" => $"查看图片 · {Items.Count} 次",
                     "find_files" or "search_text" => $"{(firstName == "find_files" ? "查找文件" : "搜索文本")} · {Items.Count} 次" +
                         (PartialSearch ? " · 仅部分结果" : ""),
                     "list_directory" => $"列出目录 · {Items.Count} 次",

@@ -11,6 +11,9 @@ public abstract record ToolObservation
     /// <summary>A file range and the observed result, excluding the unique dispatch ID.</summary>
     public sealed record Read(string Path, int Start, int? End, int ResultHash) : ToolObservation;
 
+    /// <summary>A workspace image read with its content digest, excluding raw bytes and call ID.</summary>
+    public sealed record Image(string Path, string? Sha256, int ResultHash) : ToolObservation;
+
     /// <summary>Normalized query and results, independent of the call ID and JSON field order.</summary>
     public sealed record Search(int QueryHash, int ResultHash) : ToolObservation;
 

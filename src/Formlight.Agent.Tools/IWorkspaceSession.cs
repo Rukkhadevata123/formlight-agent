@@ -51,6 +51,13 @@ public interface IWorkspaceSession : IAsyncDisposable
     Task<WorkspaceResult<ReadResult>> ReadFileAsync(string path, int startLine = 1, int? endLine = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Read a bounded PNG, JPEG or WebP image from a relative workspace path.</summary>
+    Task<WorkspaceResult<ImageReadResult>> ReadImageAsync(string path, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(new WorkspaceResult<ImageReadResult>(ToolStatus.Failed, null, "NotSupported",
+            "NotStarted", null, "Image reading is not supported by this workspace session."));
+    }
+
     /// <summary>Run one non-interactive command in a relative directory.</summary>
     Task<WorkspaceResult<BashResult>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
         CancellationToken cancellationToken = default);

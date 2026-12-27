@@ -157,6 +157,7 @@ public static class ToolReceiptText
             switch (call.Name)
             {
                 case "read_file":
+                case "read_image":
                     var readPath = GetString(args, "path");
                     addPath(readPath);
                     return readPath;
@@ -263,6 +264,17 @@ public static class ToolReceiptText
                 return (content, truncated);
             if (GetString(data, "diff") is { } diff)
                 return (diff, truncated);
+            if (GetString(data, "mediaType") is { } mediaType &&
+                data.TryGetProperty("width", out var width) && width.ValueKind == JsonValueKind.Number &&
+                data.TryGetProperty("height", out var height) && height.ValueKind == JsonValueKind.Number &&
+                data.TryGetProperty("byteCount", out var byteCount) && byteCount.ValueKind == JsonValueKind.Number)
+            {
+                var path = GetString(data, "path") ?? "image";
+                var kib = (byteCount.GetInt64() + 1023) / 1024;
+                var sha = GetString(data, "sha256");
+                var summaryText = $"{path} · {mediaType} · {width.GetInt32()} × {height.GetInt32()} · {kib} KiB";
+                return (sha is null ? summaryText : $"{summaryText}\nSHA-256: {sha}", truncated);
+            }
             if (GetString(root, "error") is { } rootError)
                 return (rootError, truncated);
             return (result.Content, truncated);

@@ -54,6 +54,11 @@ internal sealed class LocalWorkspaceSession(ExecutionRuntime.ExecutionSession se
             static read => read.File, cancellationToken);
     }
 
+    public Task<WorkspaceResult<ImageReadResult>> ReadImageAsync(string path, CancellationToken cancellationToken = default)
+    {
+        return ExecuteAsync(() => session.ReadImage(path, cancellationToken), static read => read.Image, cancellationToken);
+    }
+
     public async Task<WorkspaceResult<BashResult>> BashAsync(string command, string workdir = ".", int timeoutSeconds = 30,
         CancellationToken cancellationToken = default)
     {

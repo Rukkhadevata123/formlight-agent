@@ -167,6 +167,8 @@ if (args is ["--local"] or ["--folio", _] or ["--evaluate"])
         new(OutputChecks.ReadCoverage),
         new(OutputChecks.SearchPages),
         new(OutputChecks.EmptySearchFilters),
+        new(ImageToolChecks.ReadImageFlow),
+        new(ImageToolChecks.ReadImageCompaction),
         new(WebChecks.WebLookup),
         new(WebChecks.WebBoundaries),
         new(OutputChecks.PageLimits),

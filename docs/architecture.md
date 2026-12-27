@@ -92,7 +92,7 @@ Agent 按项目优先级和预算合并目录。[read_skill](../src/Formlight.Ag
 
 模型可能先请求读取 README 和检查测试入口。流式参数可以交错到达，[ModelResponse](../src/Formlight.Agent.Core/Loop/ModelResponse.cs) 按调用 ID 归并，限制为 32 个调用，文本、工具名、ID 和参数共享 4 Mi 个 UTF-16 代码单元的上限。
 
-[AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 通过 `CreateRequest` 组装本次输入，`ConsumeAsync` 读完整个流后才交给 [ToolBatch.Bind](../src/Formlight.Agent.Core/Loop/ToolBatch.cs) 校验。批次通过后由 `ExecuteAsync` 分派：相邻的纯只读工具（`read_file`、`find_files`、`search_text`、`read_output`、`read_skill`、`search_history`、`read_history`、`web_search`、`web_fetch`）按每波最多 4 项并发执行并按原调用顺序归位结果；`bash`、补丁、计划、提问与作业状态等写入或有状态工具仍作为串行屏障。未知工具、重复 ID 或参数格式错误会阻止整批分派。参数已经拼成合法 JSON 时如果断流，同样不会执行。模型文本中的调用标记不会被解释成命令。
+[AgentLoop](../src/Formlight.Agent.Core/AgentLoop.cs) 通过 `CreateRequest` 组装本次输入，`ConsumeAsync` 读完整个流后才交给 [ToolBatch.Bind](../src/Formlight.Agent.Core/Loop/ToolBatch.cs) 校验。批次通过后由 `ExecuteAsync` 分派：相邻的纯只读工具（`read_file`、`read_image`、`find_files`、`search_text`、`read_output`、`read_skill`、`search_history`、`read_history`、`web_search`、`web_fetch`）按每波最多 4 项并发执行并按原调用顺序归位结果；`bash`、补丁、计划、提问与作业状态等写入或有状态工具仍作为串行屏障。其中 `read_image` 仅在所选模型声明图片输入时注册，通过 OpenAI Responses API 的多模态 `function_call_output` 数组把图片送入紧邻的下一次请求，按像素估算视觉 token（不把 Base64 当文本分词），并在模型消费后立刻从续接与内存步骤释放原始字节、历史与录制仅保留元数据回执。未知工具、重复 ID 或参数格式错误会阻止整批分派。参数已经拼成合法 JSON 时如果断流，同样不会执行。模型文本中的调用标记不会被解释成命令。
 
 已知工具可以用 `ToolArgumentException` 指定可纠正的字段和安全提示，例如 `read_output` 的输出编号、字段或范围。发生这种错误时，整批执行零次。有误的项收到 `InvalidArguments`，其他项收到 `Skipped`。模型续接保留每个调用 ID 的配对。续接、独立总结、压缩和跨轮历史都省略被拒批次的所有函数参数，保留工具名、状态和纠错提示。本机回执仍保留同批合法但未执行的调用参数。新请求使用原有预算，模型可以更正或总结。同类错误按工具名和字段计入重复检测。未知工具、协议异常和未明确分类的参数错误仍会终止本轮。
 

@@ -44,6 +44,8 @@ internal static class MiniMcpChecks
             var actual = await PatchChecks.RunAsync(first, files.First, token);
             Expect(expected == actual, "Different patch, test output or file bytes across adapters.");
             Console.WriteLine("PASS identical local and MiniMcp version-checked edits, stale conflicts and test results");
+            await CheckImagesAsync(local, reference.First, first, files.First, probe, token);
+            Console.WriteLine("PASS identical local and MiniMcp read_image metadata, bytes, path check and rejections");
             var envResult = await first.BashAsync(@"env -0 | tr '\n\0' ' \n'", cancellationToken: token);
             Expect(envResult is { Status: ToolStatus.Completed, Outcome: "Completed", Cleanup: "Complete", Data.ExitCode: 0 },
                 $"MiniMcp environment probe failed: {envResult}");
@@ -58,6 +60,33 @@ internal static class MiniMcpChecks
         Console.WriteLine("PASS MiniMcp project rules, skill precedence, references and host-owned global skills");
         await CheckRestartAsync(server, client, files.First, conversations, token);
         Console.WriteLine("PASS rejected stale session after listener restart and explicit rebind");
+    }
+
+    private static async Task CheckImagesAsync(IWorkspaceSession local, string localRoot,
+        IWorkspaceSession remote, string remoteRoot, ResponseProbe probe, CancellationToken token)
+    {
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        await File.WriteAllBytesAsync(Path.Combine(localRoot, "sample.png"), png, token);
+        await File.WriteAllBytesAsync(Path.Combine(remoteRoot, "sample.png"), png, token);
+
+        var localRead = await local.ReadImageAsync("sample.png", token);
+        var remoteRead = await remote.ReadImageAsync("./sample.png", token);
+        Expect(localRead.Status == ToolStatus.Completed && remoteRead.Status == ToolStatus.Completed &&
+            localRead.Data is { } localImg && remoteRead.Data is { } remoteImg &&
+            localImg.Metadata == remoteImg.Metadata && localImg.Bytes.Span.SequenceEqual(remoteImg.Bytes.Span),
+            "Local and MiniMcp read_image returned inconsistent metadata or bytes.");
+
+        probe.SwapImagePath = true;
+        var swapped = await remote.ReadImageAsync("sample.png", token);
+        Expect(swapped is { Status: ToolStatus.Unavailable, Data: null },
+            "MiniMcp read_image accepted metadata for a different relative path.");
+
+        var localBad = await local.ReadImageAsync("guide.txt", token);
+        var remoteBad = await remote.ReadImageAsync("guide.txt", token);
+        Expect(localBad is { Status: ToolStatus.Failed, Outcome: "Rejected", Data: null } &&
+            remoteBad is { Status: ToolStatus.Failed, Outcome: "Rejected", Data: null },
+            "Non-image rejection differed between local and MiniMcp.");
     }
 
     private static async Task LostCloseAsync(MiniMcpClient client, string root, ResponseProbe probe, CancellationToken token)
@@ -159,6 +188,7 @@ internal static class MiniMcpChecks
     private sealed class ResponseProbe : DelegatingHandler
     {
         internal bool SwapTarget { get; set; }
+        internal bool SwapImagePath { get; set; }
         internal bool DropNextReply { get; set; }
         internal bool BadCredential { get; set; }
 
@@ -183,6 +213,14 @@ internal static class MiniMcpChecks
                 using var original = response.Content;
                 var content = await original.ReadAsStringAsync(token);
                 response.Content = new StringContent(content.Replace("alpha", "beta", StringComparison.Ordinal), Encoding.UTF8);
+                response.Content.Headers.ContentType = original.Headers.ContentType;
+            }
+            if (SwapImagePath)
+            {
+                SwapImagePath = false;
+                using var original = response.Content;
+                var content = await original.ReadAsStringAsync(token);
+                response.Content = new StringContent(content.Replace("sample.png", "other.png", StringComparison.Ordinal), Encoding.UTF8);
                 response.Content.Headers.ContentType = original.Headers.ContentType;
             }
             return response;

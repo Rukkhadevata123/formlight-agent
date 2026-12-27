@@ -107,7 +107,7 @@ public static class InputTokenEstimate
                     if (source.Source == InputSource.Image)
                         remaining -= source.Tokens; // Visual estimate includes the envelope. Never tokenize the data URL.
                     else
-                        Count(item);
+                        Count(item, source.Tokens);
                     if (remaining < 0)
                         return null;
                     if (source.Source == InputSource.Evidence)
@@ -143,10 +143,19 @@ public static class InputTokenEstimate
                 capture?.Add(parts.Count - 1, part.Source, value);
         }
 
-        void Count(JsonElement value)
+        void Count(JsonElement value, int imageTokens = 0)
         {
             if (remaining < 0)
                 return;
+            if (value.ValueKind == JsonValueKind.Object &&
+                value.TryGetProperty("type", out var type) &&
+                type.ValueKind == JsonValueKind.String &&
+                type.ValueEquals("input_image"))
+            {
+                // Charge the pixel-based visual estimate without tokenizing the embedded base64 data URL.
+                remaining -= imageTokens;
+                return;
+            }
             // Account for item boundaries and field names. The actual framing is provider-specific.
             remaining--;
             switch (value.ValueKind)
@@ -155,12 +164,12 @@ public static class InputTokenEstimate
                     foreach (var property in value.EnumerateObject())
                     {
                         remaining -= CountText(property.Name, remaining, token);
-                        Count(property.Value);
+                        Count(property.Value, imageTokens);
                     }
                     break;
                 case JsonValueKind.Array:
                     foreach (var item in value.EnumerateArray())
-                        Count(item);
+                        Count(item, imageTokens);
                     break;
                 case JsonValueKind.String:
                     remaining -= CountText(value.GetString()!, remaining, token);

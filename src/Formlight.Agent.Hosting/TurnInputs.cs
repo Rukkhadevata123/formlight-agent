@@ -36,8 +36,7 @@ public sealed class PngInput
 
     internal TurnAttachment.Image ForRequest(int number)
     {
-        // A local allowance per 32px tile plus the envelope. Providers report actual usage independently.
-        var estimate = 128 + 2 * ((_width + 31) / 32) * ((_height + 31) / 32);
+        var estimate = ToolImage.EstimateTokens(_width, _height);
         return new($"图片 {number} · {Description}", _bytes, estimate);
     }
 }

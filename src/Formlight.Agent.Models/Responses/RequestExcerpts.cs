@@ -23,9 +23,9 @@ internal sealed partial class RequestExcerpts(string key)
         {
             InputSource.Instructions => value.GetString(),
             InputSource.Tools => value.GetRawText(),
-            InputSource.Evidence when value.TryGetProperty("output", out var result) => result.GetString(),
+            InputSource.Evidence when value.TryGetProperty("output", out var result) => ExtractOutputText(result),
             InputSource.History or InputSource.Prompt or InputSource.Correction or InputSource.Evidence or InputSource.Budget
-                => value.GetProperty("content")[0].GetProperty("text").GetString(),
+                when value.TryGetProperty("content", out var content) => ExtractOutputText(content),
             _ => null
         };
         if (text is null)
@@ -54,6 +54,34 @@ internal sealed partial class RequestExcerpts(string key)
     internal ImmutableArray<InputExcerpt> Finish()
     {
         return [.. _items];
+    }
+
+    private static string? ExtractOutputText(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.String)
+            return value.GetString();
+        if (value.ValueKind != JsonValueKind.Array)
+            return null;
+
+        List<string> parts = [];
+        var omittedImage = false;
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                continue;
+            if (item.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String &&
+                type.ValueEquals("input_image"))
+            {
+                omittedImage = true;
+                continue;
+            }
+            if (item.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
+                parts.Add(text.GetString()!);
+        }
+
+        if (omittedImage)
+            parts.Add("[image omitted]");
+        return parts.Count == 0 ? null : string.Join('\n', parts);
     }
 
     [GeneratedRegex(@"(?i)authorization|bearer\s|session[ _-]?(id|key|handle)|api[ _-]?key|password|secret|credential|cookie|access[ _-]?(token|code)|private[ _-]?key|encrypted_content|sk-[\w-]{8,}", RegexOptions.CultureInvariant)]

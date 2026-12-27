@@ -1,15 +1,20 @@
 using System.ClientModel.Primitives;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using Formlight.Agent.Core;
 using OpenAI.Responses;
 
 namespace Formlight.Agent.Models.Responses;
 
-#pragma warning disable OPENAI001 // Responses SDK request items are experimental.
+#pragma warning disable OPENAI001,SCME0001 // Responses SDK request items and JsonPatch are experimental.
 
 internal sealed class ResponsesInput
 {
+    private sealed record ToolImageFallback(string CallId, string Text);
+
     private sealed record Item(ResponseItem Value, InputSource Source, string? Note = null, string? Origin = null,
-        int ImageTokens = 0, ToolExchange? LargeRead = null, int BodyTokens = 0, TurnLocation? Location = null);
+        int ImageTokens = 0, ToolExchange? LargeRead = null, int BodyTokens = 0, TurnLocation? Location = null,
+        ToolImageFallback? ImageFallback = null);
 
     private sealed class Continuation(ResponsesModelClient owner, Item[] items, int lastResponse, OutputCoverage coverage) : ModelContinuation
     {
@@ -64,8 +69,29 @@ internal sealed class ResponsesInput
         };
     }
 
+    internal static bool HasPendingToolImage(ModelRequest request)
+    {
+        var checkpoint = request.History.LastOrDefault(s => s.Compaction is not null);
+        var through = checkpoint?.Compaction?.ThroughStep ?? 0;
+        return request.History.Skip(through).Where(s => s.Compaction is null)
+            .SelectMany(s => s.Exchanges).Any(e => e.Result.Image is not null);
+    }
+
+    internal static string OmittedImageNotice(ToolImage image, int inputLimit)
+    {
+        return $"[Image omitted: The image ({image.Width}x{image.Height}, ~{image.EstimatedTokens} visual tokens) was read successfully, " +
+            $"but could not fit within the current input budget ({inputLimit} tokens). No image pixels were provided. " +
+            "Do not guess visual contents; inspect fewer images, use a smaller image, or report this budget limitation.]";
+    }
+
+    internal static string OmittedImageNote(ToolImage image)
+    {
+        return $"图片已省略（超出输入预算 · 约 {image.EstimatedTokens} token）";
+    }
+
     internal ResponsesInput(ResponsesModelClient owner, ModelRequest request, string model, int inputLimit, int outputLimit,
-        string key, CancellationToken token, bool reduced = false, CompactionPlan? plan = null, int? budget = null)
+        string key, CancellationToken token, bool reduced = false, CompactionPlan? plan = null, int? budget = null,
+        bool omitToolImages = false)
     {
         _owner = owner;
         var editing = request.Tools.Any(t => t.Name == "apply_patch");
@@ -133,6 +159,25 @@ internal sealed class ResponsesInput
                     Status: ToolStatus.Completed, SkillSource: null, OutputId: not null,
                     Observation: ToolObservation.Read or ToolObservation.Search or ToolObservation.Command { Verify: false, ExitCode: 0 }
                 };
+                if (exchange.Result.Image is { } image)
+                {
+                    if (omitToolImages)
+                    {
+                        var degraded = text + "\n" + OmittedImageNotice(image, inputLimit);
+                        var omittedNote = note is null ? OmittedImageNote(image) : $"{OmittedImageNote(image)} · {note}";
+                        _items.Add(new(ResponseItem.CreateFunctionCallOutputItem(exchange.Call.Id, degraded),
+                            InputSource.Evidence, omittedNote, exchange.Result.SkillSource));
+                    }
+                    else
+                    {
+                        var imageNote = $"图片 · {image.Width} × {image.Height} · 按像素估算";
+                        var fullNote = note is null ? imageNote : $"{imageNote} · {note}";
+                        _items.Add(new(CreateFunctionOutputWithImage(exchange.Call.Id, text, image), InputSource.Evidence,
+                            fullNote, exchange.Result.SkillSource, ImageTokens: image.EstimatedTokens,
+                            ImageFallback: new(exchange.Call.Id, text)));
+                    }
+                    continue;
+                }
                 _items.Add(new(ResponseItem.CreateFunctionCallOutputItem(exchange.Call.Id, text), InputSource.Evidence,
                     note, exchange.Result.SkillSource, LargeRead: largeRead ? exchange : null, BodyTokens: spent));
             }
@@ -147,6 +192,27 @@ internal sealed class ResponsesInput
             foreach (var (index, exchange) in exchanges.Index())
             {
                 var message = EvidenceWindow.Message(exchange, outputs.Render(index, historical: true), plan is not null);
+                if (plan is null && exchange.Result.Image is { } image)
+                {
+                    if (omitToolImages)
+                    {
+                        var degraded = message.Text + "\n" + OmittedImageNotice(image, inputLimit);
+                        var omittedNote = message.Note is null ? OmittedImageNote(image) : $"{OmittedImageNote(image)} · {message.Note}";
+                        _items.Add(new(ResponseItem.CreateUserMessageItem(degraded), InputSource.Evidence, omittedNote, message.Origin));
+                    }
+                    else
+                    {
+                        var imageNote = $"图片 · {image.Width} × {image.Height} · 按像素估算";
+                        var fullNote = message.Note is null ? imageNote : $"{imageNote} · {message.Note}";
+                        var value = ResponseItem.CreateUserMessageItem(
+                        [
+                            ResponseContentPart.CreateInputTextPart(message.Text),
+                            ResponseContentPart.CreateInputImagePart(new BinaryData(image.Bytes, image.MediaType))
+                        ]);
+                        _items.Add(new(value, InputSource.Evidence, fullNote, message.Origin, ImageTokens: image.EstimatedTokens));
+                    }
+                    continue;
+                }
                 _items.Add(new(ResponseItem.CreateUserMessageItem(message.Text), InputSource.Evidence, message.Note, message.Origin));
             }
         }
@@ -166,10 +232,18 @@ internal sealed class ResponsesInput
             var available = inputLimit - required.EstimatedTokens;
             if (checkpoint is null && !request.Context.Turns.IsEmpty)
                 available -= Math.Min(1024, available / 3);
-            foreach (var message in evidence.FitPairs(available, policy, token))
+            foreach (var message in evidence.FitPairs(available, policy, token,
+                allowImages: plan is null && !omitToolImages, inputLimit: plan is null ? inputLimit : 0))
             {
-                var value = ResponseItem.CreateUserMessageItem(message.Text);
-                _items.Add(new(value, InputSource.Evidence, message.Note, message.Origin));
+                var value = message.Image is { } image
+                    ? ResponseItem.CreateUserMessageItem(
+                    [
+                        ResponseContentPart.CreateInputTextPart(message.Text),
+                        ResponseContentPart.CreateInputImagePart(new BinaryData(image.Bytes, image.MediaType))
+                    ])
+                    : ResponseItem.CreateUserMessageItem(message.Text);
+                _items.Add(new(value, InputSource.Evidence, message.Note, message.Origin,
+                    ImageTokens: message.Image?.EstimatedTokens ?? 0));
                 Options.InputItems.Insert(Options.InputItems.Count - 1, value);
                 outputs.Diffs.AddRange(message.Diffs);
             }
@@ -240,6 +314,16 @@ internal sealed class ResponsesInput
 
     internal ModelContinuation Continue(ResponseResult result)
     {
+        var strippedImages = false;
+        for (var i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].ImageFallback is not { } fallback)
+                continue;
+            _items[i] = new(ResponseItem.CreateFunctionCallOutputItem(fallback.CallId, fallback.Text),
+                InputSource.Evidence, "续接已释放图片字节，如需再次查看可重新调用 read_image");
+            strippedImages = true;
+        }
+
         var lastResponse = _items.Count;
         foreach (var item in result.OutputItems)
         {
@@ -257,9 +341,26 @@ internal sealed class ResponsesInput
         }
         return new Continuation(_owner, [.. _items], lastResponse, _coverage)
         {
-            MeasuredPrefix = [.. Measurement!.Parts.Where(p => p.Source is not
+            MeasuredPrefix = strippedImages ? [] : [.. Measurement!.Parts.Where(p => p.Source is not
                 (InputSource.Instructions or InputSource.Tools or InputSource.Budget))]
         };
+    }
+
+    private static readonly JsonSerializerOptions PatchJson = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static ResponseItem CreateFunctionOutputWithImage(string callId, string text, ToolImage image)
+    {
+        var output = ResponseItem.CreateFunctionCallOutputItem(callId, text);
+        var url = $"data:{image.MediaType};base64,{Convert.ToBase64String(image.Bytes.Span)}";
+        output.Patch.Set("$.output"u8, BinaryData.FromObjectAsJson(new object[]
+        {
+            new { type = "input_text", text },
+            new { type = "input_image", image_url = url, detail = "auto" }
+        }, PatchJson));
+        return output;
     }
 
     private void AddContext(ModelRequest request, AgentStep? checkpoint, AgentStep[] steps, CompactionPlan? plan,
@@ -363,4 +464,4 @@ internal sealed class ResponsesInput
         return text[..count] + "\n[omitted]\n" + text[end..];
     }
 }
-#pragma warning restore OPENAI001
+#pragma warning restore OPENAI001,SCME0001

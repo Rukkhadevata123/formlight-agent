@@ -203,37 +203,34 @@ function refreshClock() {
 const positions = new Map();
 let viewport, thread;
 function trackReader() {
-    const pinned = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 2;
+    const top = viewport.scrollTop;
+    const pinned = viewport.scrollHeight - top - viewport.clientHeight <= 2;
     if (pinned) positions.delete(thread);
-    else positions.set(thread, viewport.scrollTop);
+    else positions.set(thread, top);
     const jump = document.querySelector('.jump');
-    if (jump) jump.hidden = pinned;
+    if (jump && jump.hidden !== pinned) jump.hidden = pinned;
 }
 
-function followStream() {
-    if (viewport && !positions.has(thread)) viewport.scrollTop = viewport.scrollHeight;
-}
-
-const sizeObserver = new ResizeObserver(followStream);
-new MutationObserver(records => {
+// ResizeObserver runs after layout. A clock tick or a partial line of streamed
+// text no longer forces a synchronous layout to check the transcript's height.
+const sizeObserver = new ResizeObserver(() => {
+    if (!viewport) return;
+    if (!positions.has(thread)) viewport.scrollTop = viewport.scrollHeight;
+    else trackReader();
+});
+new MutationObserver(() => {
     if (!clockTimer && document.querySelector('.status-line time[data-start], .progress time[data-elapsed]')) refreshClock();
     const next = document.querySelector('.scroll');
     const changed = next !== viewport || next?.dataset.thread !== thread;
-    if (next !== viewport) {
-        viewport?.removeEventListener('scroll', trackReader);
-        sizeObserver.disconnect();
-        viewport = next;
-        if (viewport) {
-            viewport.addEventListener('scroll', trackReader);
-            sizeObserver.observe(viewport);
-        }
-    }
+    if (!changed) return;
+    viewport?.removeEventListener('scroll', trackReader);
+    sizeObserver.disconnect();
+    viewport = next;
+    thread = viewport?.dataset.thread;
     if (!viewport) return;
-    if (changed) {
-        thread = viewport.dataset.thread;
-        viewport.scrollTop = positions.get(thread) ?? viewport.scrollHeight;
-        trackReader();
-    } else if (records.some(record => viewport.contains(record.target))) {
-        followStream();
-    }
-}).observe(page, { subtree: true, childList: true, characterData: true, attributeFilter: ['data-thread'] });
+    viewport.addEventListener('scroll', trackReader, {passive: true});
+    sizeObserver.observe(viewport);
+    sizeObserver.observe(viewport.querySelector('.transcript'));
+    viewport.scrollTop = positions.get(thread) ?? viewport.scrollHeight;
+    trackReader();
+}).observe(page, { subtree: true, childList: true, attributeFilter: ['data-thread'] });

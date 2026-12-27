@@ -51,4 +51,21 @@
     [Parameter] public bool AllowQuote { get; set; }
     [Parameter] public EventCallback<QuotePreset> Quote { get; set; }
     [Parameter, EditorRequired] public ToolDisplay[] Calls { get; set; } = [];
+
+    // TurnDetails reuses completed read batches. Jobs and diagnostic links also
+    // read live host state on parameter updates, so never cache those batches.
+    private (ToolDisplay[] Calls, bool AllowQuote, EventCallback<QuotePreset> Quote,
+        Guid Conversation, int Sequence, Guid Turn, WorkspaceBinding? Target)? _previous;
+    private bool _changed;
+
+    protected override void OnParametersSet()
+    {
+        var next = (Calls, AllowQuote, Quote, Conversation, Sequence, Turn, Target);
+        _changed = _previous is not { } previous || !previous.Equals(next);
+        if (_changed)
+            _previous = Calls.All(call => call.Name is "read_file" or "read_image" or "find_files"
+                or "search_text" or "read_skill" or "read_output" or "list_directory") ? next : null;
+    }
+
+    protected override bool ShouldRender() => _changed;
 }

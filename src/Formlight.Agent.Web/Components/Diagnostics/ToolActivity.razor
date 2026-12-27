@@ -25,9 +25,16 @@
             @foreach (var call in group.Items)
             {
                 <button @key="call.Anchor" class="activity @(group.Items.Count > 1 ? "activity-page" : "")"
-                        data-reveal="@call.Anchor" title="@(call.Name == "read_file" ? call.Argument : call.Summary)">
+                        data-reveal="@call.Anchor" title="@(call.Name is "read_file" or "read_image" ? call.Argument : call.Summary)">
                     <Icon Name="@call.Icon"/><span>@call.Label</span>
-                    <small class="@(call.Attention ? "danger" : call.Pending ? "accent" : "")">@call.Detail</small>
+                    @if (!call.Attention && call.Detail == "Completed")
+                    {
+                        <small class="success" title="已完成" aria-label="已完成">✓</small>
+                    }
+                    else
+                    {
+                        <small class="@(call.Attention ? "danger" : call.Pending ? "accent" : "")">@call.Detail</small>
+                    }
                 </button>
             }
         }
@@ -40,9 +47,13 @@
     private ToolGroup[] _groups = [];
     private bool _all;
     private int _older;
+    private ToolDisplay[]? _previousCalls;
 
     protected override void OnParametersSet()
     {
+        if (ReferenceEquals(_previousCalls, Calls))
+            return;
+        _previousCalls = Calls;
         _groups = [.. ToolGroup.Collect(Calls, sidebar: true)];
         _older = _groups.Index().Count(pair => CanHide(pair.Index, pair.Item.First));
     }

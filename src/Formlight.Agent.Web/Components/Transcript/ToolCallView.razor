@@ -69,7 +69,11 @@
             <DiagnosticLinks Target="binding" Turn="Turn" Log="@(Tool.Output + "\n" + Tool.Error)" Workdir="@Tool.Workdir" />
         }
         <footer>
-            <span>@Tool.Receipt</span>
+            <details class="receipt-meta">
+                <summary><Icon Name="down"/>调用详情</summary>
+                @if (!string.IsNullOrEmpty(Tool.Receipt)) { <div>@Tool.Receipt</div> }
+                <div>工具调用 ID · @Tool.Exchange.Call.Id</div>
+            </details>
             <span class="tool-footer-right">
                 @if (AllowQuote && Tool.CanQuote && Quote.HasDelegate)
                 {
@@ -78,7 +82,6 @@
                         <Icon Name="quote"/>引用回执
                     </button>
                 }
-                <span>@Tool.Exchange.Call.Id</span>
             </span>
         </footer>
     </div>

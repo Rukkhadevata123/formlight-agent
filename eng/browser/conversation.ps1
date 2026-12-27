@@ -27,6 +27,8 @@ $null = Invoke-BrowserCommand $b Emulation.setDeviceMetricsOverride @{width=390;
 $null = Invoke-Page $b "document.querySelector('.theme').click()"
 Wait-PageState $b "document.documentElement.scrollWidth <= innerWidth && document.querySelector('.send').getBoundingClientRect().right<=innerWidth"
 Save-View $b 'mobile'
+$null = Invoke-Page $b "document.querySelector('.tool[data-call=build] .receipt-meta:not([open]) summary').click()"
+Wait-PageState $b "document.querySelector('.receipt-meta[open]')?.innerText.includes('build') && document.documentElement.scrollWidth <= innerWidth"
 'PASS mobile layout and theme switch'
 $signal = Join-Path $root release
 Remove-Item -LiteralPath $signal

@@ -212,7 +212,7 @@
             }
             @if (Record.Inherited is null && Details.Usage is { } usage)
             {
-                <span> · @usage.Input 输入 / @usage.Output 输出</span>
+                <span class="turn-usage" title="输入 / 输出 token">↑ @usage.Input.ToString("N0")　↓ @usage.Output.ToString("N0")</span>
             }
             else if (Record.Inherited is null)
             {
@@ -257,10 +257,12 @@
             }
             @if (Record.Answer is not null && !Record.NeedsReview)
             {
-                <button class="quote-turn" title="引用本轮内容" disabled="@Locked"
-                        @onclick="() => Quote.InvokeAsync(new(Record.ConversationId, Record.Sequence, QuoteKind.Answer))"><Icon Name="quote"/>引用</button>
-                <button class="remember" title="从本轮保存记忆" disabled="@Locked" @onclick="() => _remember = true"><Icon Name="bookmark"/>记住</button>
-                <button class="fork" disabled="@Locked" title="从本轮创建独立对话，不回滚文件" @onclick="() => _fork = true"><Icon Name="branch"/>分叉</button>
+                <span class="turn-actions">
+                    <button class="quote-turn" title="引用本轮内容" disabled="@Locked"
+                            @onclick="() => Quote.InvokeAsync(new(Record.ConversationId, Record.Sequence, QuoteKind.Answer))"><Icon Name="quote"/>引用</button>
+                    <button class="remember" title="从本轮保存记忆" disabled="@Locked" @onclick="() => _remember = true"><Icon Name="bookmark"/>记住</button>
+                    <button class="fork" disabled="@Locked" title="从本轮创建独立对话，不回滚文件" @onclick="() => _fork = true"><Icon Name="branch"/>分叉</button>
+                </span>
             }
         </small>
         @if (!QueueStarted)

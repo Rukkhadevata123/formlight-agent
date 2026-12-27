@@ -34,13 +34,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Rukkhadevata123/formlight-execution
-          ref: 13ab5d109b77661bd625dabd917a9404cfc72f20
+          ref: 54b16dfd9b1f188058f8d90dd6e28399c50567c9
           path: formlight-execution
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Rukkhadevata123/formlight-minimcp
-          ref: cfd7841d05d9bff34d8c62f38b479e260e00fa88
+          ref: e8924861d3a84891b19f0c6d0054cdf665a5d3cf
           path: formlight-minimcp
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
